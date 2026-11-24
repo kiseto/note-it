@@ -4,6 +4,8 @@ import { attachDatabasePool } from "@vercel/functions";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
+export class DatabaseConfigurationError extends Error {}
+
 let database: ReturnType<typeof drizzle> | undefined;
 
 export function getDatabase() {
@@ -11,7 +13,7 @@ export function getDatabase() {
 
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
-    throw new Error("DATABASE_URL is required to connect to Postgres.");
+    throw new DatabaseConfigurationError("DATABASE_URL is required to connect to Postgres.");
   }
 
   const url = new URL(connectionString);
