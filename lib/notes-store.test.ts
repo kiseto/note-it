@@ -1,0 +1,1127 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  NOTE_DEFAULTS,
+  NOTE_ERROR_CODES,
+  NOTE_LIMITS,
+  type CreateNoteRequest,
+  type NoteDTO,
+  type UpdateNoteRequest,
+} from "./contracts/notes";
+import {
+  NotesApiError,
+  clampCoordinate,
+  createHttpNotesApi,
+  type NotesApiAdapter,
+} from "./notes-client";
+import {
+  NotesStore,
+  computeReachablePosition,
+  getCascadePosition,
+  getOffscreenNoteIds,
+} from "./notes-store";
+
+interface MockRequestLog {
+  method: "GET" | "POST" | "PATCH";
+  id?: string;
+  payload?: unknown;
+}
+
+class ContractMockBackend implements NotesApiAdapter {
+  readonly notes = new Map<string, NoteDTO>();
+  readonly requests: MockRequestLog[] = [];
+  private zCounter = 1;
+  private failNextCreate: NotesApiError | null = null;
+  private failAfterCreateCommit: NotesApiError | null = null;
+  private failNextUpdate: NotesApiError | null = null;
+  private failAfterUpdateCommit: NotesApiError | null = null;
+  private failNextList: NotesApiError | null = null;
+  private createGate: (() => Promise<void>) | null = null;
+  private updateGate: (() => Promise<void>) | null = null;
+  private listGate: (() => Promise<void>) | null = null;
+
+  seed(note: NoteDTO): void {
+    this.notes.set(note.id, { ...note });
+    this.zCounter = Math.max(this.zCounter, note.zIndex + 1);
+  }
+
+  setFailNextList(error: NotesApiError | null): void {
+    this.failNextList = error;
+  }
+
+  setFailNextCreate(error: NotesApiError | null): void {
+    this.failNextCreate = error;
+  }
+
+  setFailAfterCreateCommit(error: NotesApiError | null): void {
+    this.failAfterCreateCommit = error;
+  }
+
+  setFailNextUpdate(error: NotesApiError | null): void {
+    this.failNextUpdate = error;
+  }
+
+  setFailAfterUpdateCommit(error: NotesApiError | null): void {
+    this.failAfterUpdateCommit = error;
+  }
+
+  setCreateGate(gate: (() => Promise<void>) | null): void {
+    this.createGate = gate;
+  }
+
+  setUpdateGate(gate: (() => Promise<void>) | null): void {
+    this.updateGate = gate;
+  }
+
+  setListGate(gate: (() => Promise<void>) | null): void {
+    this.listGate = gate;
+  }
+
+  async listNotes(): Promise<NoteDTO[]> {
+    this.requests.push({ method: "GET" });
+    const snapshot = Array.from(this.notes.values())
+      .map((n) => ({ ...n }))
+      .sort((a, b) => a.zIndex - b.zIndex || a.id.localeCompare(b.id));
+    if (this.listGate) {
+      const gate = this.listGate;
+      this.listGate = null;
+      await gate();
+    }
+    if (this.failNextList) {
+      const err = this.failNextList;
+      this.failNextList = null;
+      throw err;
+    }
+    return snapshot;
+  }
+
+  async createNote(payload: CreateNoteRequest): Promise<NoteDTO> {
+    this.requests.push({ method: "POST", id: payload.id, payload });
+    if (this.createGate) {
+      const gate = this.createGate;
+      this.createGate = null;
+      await gate();
+    }
+    if (this.failNextCreate) {
+      const err = this.failNextCreate;
+      this.failNextCreate = null;
+      throw err;
+    }
+    const existing = this.notes.get(payload.id);
+    if (existing) {
+      return { ...existing };
+    }
+    const now = new Date().toISOString();
+    const created: NoteDTO = {
+      id: payload.id,
+      title: payload.title ?? NOTE_DEFAULTS.title,
+      content: payload.content ?? NOTE_DEFAULTS.content,
+      color: payload.color ?? NOTE_DEFAULTS.color,
+      status: payload.status ?? NOTE_DEFAULTS.status,
+      x: payload.x ?? NOTE_DEFAULTS.x,
+      y: payload.y ?? NOTE_DEFAULTS.y,
+      zIndex: this.zCounter++,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.notes.set(created.id, created);
+    if (this.failAfterCreateCommit) {
+      const err = this.failAfterCreateCommit;
+      this.failAfterCreateCommit = null;
+      throw err;
+    }
+    return { ...created };
+  }
+
+  async updateNote(id: string, payload: UpdateNoteRequest): Promise<NoteDTO> {
+    this.requests.push({ method: "PATCH", id, payload });
+    if (this.updateGate) {
+      const gate = this.updateGate;
+      this.updateGate = null;
+      await gate();
+    }
+    if (this.failNextUpdate) {
+      const err = this.failNextUpdate;
+      this.failNextUpdate = null;
+      throw err;
+    }
+    const existing = this.notes.get(id);
+    if (!existing) {
+      throw new NotesApiError({
+        status: 404,
+        code: NOTE_ERROR_CODES.NOT_FOUND,
+        message: "Note not found",
+      });
+    }
+    const updated: NoteDTO = {
+      ...existing,
+      ...(payload.title !== undefined ? { title: payload.title } : {}),
+      ...(payload.content !== undefined ? { content: payload.content } : {}),
+      ...(payload.color !== undefined ? { color: payload.color } : {}),
+      ...(payload.status !== undefined ? { status: payload.status } : {}),
+      ...(payload.x !== undefined && payload.y !== undefined
+        ? { x: payload.x, y: payload.y }
+        : {}),
+      ...(payload.bringToFront ? { zIndex: this.zCounter++ } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+    this.notes.set(id, updated);
+    if (this.failAfterUpdateCommit) {
+      const err = this.failAfterUpdateCommit;
+      this.failAfterUpdateCommit = null;
+      throw err;
+    }
+    return { ...updated };
+  }
+}
+
+describe("createHttpNotesApi (same-origin fetch adapter)", () => {
+  it("uses same-origin /api/notes endpoints with no-store and parses responses", async () => {
+    const calls: Array<{ url: string; method: string; body?: string }> = [];
+    const sampleNote: NoteDTO = {
+      id: "11111111-1111-4111-8111-111111111111",
+      title: "Groceries",
+      content: "Milk and coffee",
+      color: "yellow",
+      status: "todo",
+      x: 40,
+      y: 60,
+      zIndex: 1,
+      createdAt: "2026-11-24T09:00:00.000Z",
+      updatedAt: "2026-11-24T09:00:00.000Z",
+    };
+
+    const fakeFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      calls.push({ url, method, body: init?.body ? String(init.body) : undefined });
+      assert.equal(init?.cache, "no-store");
+
+      if (method === "GET") {
+        return new Response(JSON.stringify({ data: [sampleNote] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (method === "POST") {
+        return new Response(JSON.stringify({ data: sampleNote }), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(
+        JSON.stringify({ data: { ...sampleNote, title: "Updated" } }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+
+    const api = createHttpNotesApi(fakeFetch);
+    const list = await api.listNotes();
+    assert.equal(list.length, 1);
+    assert.equal(list[0].id, sampleNote.id);
+
+    const created = await api.createNote({ id: sampleNote.id, title: "Groceries" });
+    assert.equal(created.title, "Groceries");
+
+    const updated = await api.updateNote(sampleNote.id, { title: "Updated" });
+    assert.equal(updated.title, "Updated");
+
+    assert.deepEqual(
+      calls.map((c) => `${c.method} ${c.url}`),
+      [
+        "GET /api/notes",
+        "POST /api/notes",
+        `PATCH /api/notes/${sampleNote.id}`,
+      ]
+    );
+  });
+
+  it("surfaces contract error codes, fieldErrors, and network failures truthfully", async () => {
+    const validationFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "Invalid title",
+            fieldErrors: { title: ["Too long"] },
+          },
+        }),
+        { status: 422, headers: { "Content-Type": "application/json" } }
+      );
+
+    const api = createHttpNotesApi(validationFetch);
+    await assert.rejects(
+      () => api.updateNote("id-1", { title: "x" }),
+      (err: unknown) => {
+        assert.ok(err instanceof NotesApiError);
+        assert.equal(err.code, NOTE_ERROR_CODES.VALIDATION_ERROR);
+        assert.deepEqual(err.fieldErrors, { title: ["Too long"] });
+        return true;
+      }
+    );
+
+    const offlineApi = createHttpNotesApi(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    await assert.rejects(
+      () => offlineApi.listNotes(),
+      (err: unknown) => {
+        assert.ok(err instanceof NotesApiError);
+        assert.equal(err.code, NOTE_ERROR_CODES.DATABASE_UNAVAILABLE);
+        assert.equal(err.isNetworkError, true);
+        return true;
+      }
+    );
+  });
+});
+
+describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () => {
+  it("supports create, edit (title/content/color/status), move, and refresh persistence", async () => {
+    const backend = new ContractMockBackend();
+    const store = new NotesStore(backend, {
+      generateId: () => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    });
+
+    await store.loadNotes();
+    assert.equal(store.getSnapshot().boardStatus, "ready");
+    assert.equal(store.getSnapshot().notes.length, 0);
+
+    const id = store.createNote({ color: "sage", x: 50, y: 80 });
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "saving");
+    await store.waitForAll();
+
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "saved");
+    assert.equal(store.getSnapshot().notes[0].note.color, "sage");
+
+    store.updateNote(id, {
+      title: "Launch checklist",
+      content: "Verify drag-end persistence",
+      color: "lavender",
+      status: "in_progress",
+    });
+    await store.waitForAll();
+
+    const afterEdit = store.getSnapshot().notes[0];
+    assert.equal(afterEdit.syncStatus, "saved");
+    assert.equal(afterEdit.note.title, "Launch checklist");
+    assert.equal(afterEdit.note.color, "lavender");
+    assert.equal(afterEdit.note.status, "in_progress");
+
+    // Drag-end move: exactly ONE PATCH request
+    const patchesBeforeMove = backend.requests.filter((r) => r.method === "PATCH").length;
+    store.moveNote(id, 320.6, 510.2, { bringToFront: true });
+    await store.waitForAll();
+    const patchesAfterMove = backend.requests.filter((r) => r.method === "PATCH");
+    assert.equal(patchesAfterMove.length - patchesBeforeMove, 1);
+    assert.deepEqual(patchesAfterMove[patchesAfterMove.length - 1].payload, {
+      x: 321,
+      y: 510,
+      bringToFront: true,
+    });
+
+    // Simulate full page refresh with a fresh store instance
+    const refreshedStore = new NotesStore(backend);
+    await refreshedStore.loadNotes();
+    const loaded = refreshedStore.getSnapshot().notes;
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0].note.id, id);
+    assert.equal(loaded[0].note.title, "Launch checklist");
+    assert.equal(loaded[0].note.color, "lavender");
+    assert.equal(loaded[0].note.status, "in_progress");
+    assert.equal(loaded[0].note.x, 321);
+    assert.equal(loaded[0].note.y, 510);
+  });
+
+  it("retries failed create with the exact same UUID and preserves edits", async () => {
+    const backend = new ContractMockBackend();
+    backend.setFailNextCreate(
+      new NotesApiError({
+        status: 503,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Database unavailable",
+      })
+    );
+
+    const store = new NotesStore(backend, {
+      generateId: () => "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    });
+    await store.loadNotes();
+
+    const id = store.createNote({ title: "Draft note", x: 40, y: 40 });
+    await store.waitForAll();
+
+    const failed = store.getSnapshot().notes[0];
+    assert.equal(failed.syncStatus, "error");
+    assert.equal(failed.isCreatedOnServer, false);
+    assert.equal(failed.note.title, "Draft note");
+
+    // Retry reuses the exact same UUID
+    store.retryNote(id);
+    await store.waitForAll();
+
+    const recovered = store.getSnapshot().notes[0];
+    assert.equal(recovered.syncStatus, "saved");
+    assert.equal(recovered.isCreatedOnServer, true);
+
+    const postRequests = backend.requests.filter((r) => r.method === "POST");
+    assert.equal(postRequests.length, 2);
+    assert.equal(postRequests[0].id, id);
+    assert.equal(postRequests[1].id, id);
+  });
+
+  it("retains failed PATCH edits for retry and does not lose newer changes", async () => {
+    const backend = new ContractMockBackend();
+    const store = new NotesStore(backend, {
+      generateId: () => "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    });
+    await store.loadNotes();
+
+    const id = store.createNote({ title: "Initial", x: 10, y: 10 });
+    await store.waitForAll();
+
+    backend.setFailNextUpdate(
+      new NotesApiError({
+        status: 503,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Temporary failure",
+      })
+    );
+
+    store.updateNote(id, { title: "Unsaved edit", status: "done" });
+    await store.waitForAll();
+
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "error");
+    assert.equal(store.getSnapshot().notes[0].hasUnsavedChanges, true);
+
+    store.retryNote(id);
+    await store.waitForAll();
+
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "saved");
+    assert.equal(store.getSnapshot().notes[0].note.title, "Unsaved edit");
+    assert.equal(store.getSnapshot().notes[0].note.status, "done");
+  });
+
+  it("preserves newer local edits when an earlier PATCH response arrives (stale write protection)", async () => {
+    const backend = new ContractMockBackend();
+    const store = new NotesStore(backend, {
+      generateId: () => "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    });
+    await store.loadNotes();
+
+    const id = store.createNote({ title: "v0", x: 20, y: 20 });
+    await store.waitForAll();
+
+    let releaseFirstPatch!: () => void;
+    const firstPatchStarted = new Promise<void>((resolve) => {
+      backend.setUpdateGate(
+        () =>
+          new Promise<void>((release) => {
+            releaseFirstPatch = release;
+            resolve();
+          })
+      );
+    });
+
+    // Fire PATCH #1 ("v1") and wait until it is in-flight
+    store.updateNote(id, { title: "v1" });
+    await firstPatchStarted;
+
+    // While PATCH #1 is in-flight, user types "v2"
+    store.updateNote(id, { title: "v2" });
+    assert.equal(store.getSnapshot().notes[0].note.title, "v2");
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "saving");
+
+    // Release PATCH #1 ("v1") — must NOT overwrite "v2" and must flush "v2" next
+    releaseFirstPatch();
+    await store.waitForAll();
+
+    const finalRecord = store.getSnapshot().notes[0];
+    assert.equal(finalRecord.syncStatus, "saved");
+    assert.equal(finalRecord.note.title, "v2");
+    assert.equal(backend.notes.get(id)?.title, "v2");
+
+    const patches = backend.requests.filter((r) => r.method === "PATCH");
+    assert.equal(patches.length, 2);
+    assert.deepEqual(patches[0].payload, { title: "v1" });
+    assert.deepEqual(patches[1].payload, { title: "v2" });
+  });
+
+  it("blocks invalid field lengths client-side without sending invalid PATCH requests", async () => {
+    const backend = new ContractMockBackend();
+    const store = new NotesStore(backend, {
+      generateId: () => "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    });
+    await store.loadNotes();
+
+    const id = store.createNote({ title: "Short", x: 12, y: 12 });
+    await store.waitForAll();
+
+    const tooLongTitle = "a".repeat(NOTE_LIMITS.titleLength + 1);
+    store.updateNote(id, { title: tooLongTitle });
+    await store.waitForAll();
+
+    const record = store.getSnapshot().notes[0];
+    assert.equal(record.syncStatus, "error");
+    assert.equal(record.error?.code, NOTE_ERROR_CODES.VALIDATION_ERROR);
+    assert.equal(backend.requests.filter((r) => r.method === "PATCH").length, 0);
+  });
+
+  it("surfaces unavailable board state on initial load failure and recovers on retry", async () => {
+    const backend = new ContractMockBackend();
+    backend.setFailNextList(
+      new NotesApiError({
+        status: 503,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Service offline",
+      })
+    );
+
+    const store = new NotesStore(backend);
+    await store.loadNotes();
+    assert.equal(store.getSnapshot().boardStatus, "unavailable");
+    assert.equal(store.getSnapshot().boardError, "Service offline");
+
+    await store.loadNotes();
+    assert.equal(store.getSnapshot().boardStatus, "ready");
+    assert.equal(store.getSnapshot().boardError, null);
+  });
+
+  it("clamps coordinates and computes reachable positions for narrow screens", () => {
+    assert.equal(clampCoordinate(-50), 0);
+    assert.equal(clampCoordinate(5000), 4096);
+    assert.equal(clampCoordinate(123.7), 124);
+
+    const farNote: NoteDTO = {
+      id: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+      title: "Far away",
+      content: "",
+      color: "peach",
+      status: "todo",
+      x: 2400,
+      y: 1800,
+      zIndex: 1,
+      createdAt: "2026-11-24T09:00:00.000Z",
+      updatedAt: "2026-11-24T09:00:00.000Z",
+    };
+
+    const offscreen = getOffscreenNoteIds([farNote], { width: 390, height: 700 });
+    assert.deepEqual(offscreen, [farNote.id]);
+
+    const reachable = computeReachablePosition(farNote, { width: 390, height: 700 });
+    assert.ok(reachable.x >= 0 && reachable.x <= 390);
+    assert.ok(reachable.y >= 0 && reachable.y <= 700);
+
+    const cascade = getCascadePosition([farNote], { width: 1200, height: 720 });
+    assert.ok(cascade.x >= 0 && cascade.x <= 4096);
+    assert.ok(cascade.y >= 0 && cascade.y <= 4096);
+  });
+
+  it("reconciles same-UUID create replay after lost response, serializes follow-up PATCH, and preserves newer edits without overwriting unrelated server fields", async () => {
+    const backend = new ContractMockBackend();
+    backend.setFailAfterCreateCommit(
+      new NotesApiError({
+        status: 0,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Connection lost after commit",
+        isNetworkError: true,
+      })
+    );
+
+    const store = new NotesStore(backend, {
+      generateId: () => "11111111-2222-4333-8444-555555555555",
+    });
+    await store.loadNotes();
+
+    const id = store.createNote({ title: "Original", color: "yellow", x: 50, y: 80 });
+    await store.waitForAll();
+
+    // Server committed original note, but client lost the response
+    assert.equal(backend.notes.get(id)?.title, "Original");
+    assert.equal(store.getSnapshot().notes[0].isCreatedOnServer, false);
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "error");
+
+    // Simulate unrelated server-side changes on fields the user did not edit locally
+    const serverRow = backend.notes.get(id)!;
+    backend.notes.set(id, {
+      ...serverRow,
+      color: "lavender",
+      content: "Updated on server",
+    });
+
+    // Hold the replay POST so we can also edit while replay is in flight
+    let releaseReplay!: () => void;
+    const replayStarted = new Promise<void>((resolve) => {
+      backend.setCreateGate(
+        () =>
+          new Promise<void>((release) => {
+            releaseReplay = release;
+            resolve();
+          })
+      );
+    });
+
+    // Hold the follow-up PATCH so we can edit while PATCH is in flight
+    let releaseFirstPatch!: () => void;
+    const firstPatchStarted = new Promise<void>((resolve) => {
+      backend.setUpdateGate(
+        () =>
+          new Promise<void>((release) => {
+            releaseFirstPatch = release;
+            resolve();
+          })
+      );
+    });
+
+    // User edits title and moves note with bringToFront before replay completes
+    store.updateNote(id, { title: "Edited before replay", x: 200, y: 300, bringToFront: true });
+    await replayStarted;
+
+    // User edits title again while replay POST is in flight
+    store.updateNote(id, { title: "Edited during replay" });
+
+    // Release replay POST — returns persisted original ("Original", "lavender", "Updated on server", 50, 80)
+    releaseReplay();
+    await firstPatchStarted;
+
+    // After replay resolves and while follow-up PATCH is in flight:
+    // must NOT say "saved", must preserve local edits AND unrelated server fields
+    const midRecord = store.getSnapshot().notes[0];
+    assert.equal(midRecord.isCreatedOnServer, true);
+    assert.equal(midRecord.syncStatus, "saving");
+    assert.equal(midRecord.hasUnsavedChanges, true);
+    assert.equal(midRecord.note.title, "Edited during replay");
+    assert.equal(midRecord.note.x, 200);
+    assert.equal(midRecord.note.y, 300);
+    assert.equal(midRecord.note.color, "lavender");
+    assert.equal(midRecord.note.content, "Updated on server");
+
+    // Edit status while follow-up PATCH is in flight
+    store.updateNote(id, { status: "done" });
+
+    releaseFirstPatch();
+    await store.waitForAll();
+
+    const finalRecord = store.getSnapshot().notes[0];
+    assert.equal(finalRecord.syncStatus, "saved");
+    assert.equal(finalRecord.hasUnsavedChanges, false);
+    assert.equal(finalRecord.note.title, "Edited during replay");
+    assert.equal(finalRecord.note.status, "done");
+    assert.equal(finalRecord.note.x, 200);
+    assert.equal(finalRecord.note.y, 300);
+    assert.equal(finalRecord.note.color, "lavender");
+    assert.equal(finalRecord.note.content, "Updated on server");
+
+    const patches = backend.requests.filter((r) => r.method === "PATCH");
+    assert.equal(patches.length, 2);
+    assert.deepEqual(patches[0].payload, {
+      title: "Edited during replay",
+      x: 200,
+      y: 300,
+      bringToFront: true,
+    });
+    assert.deepEqual(patches[1].payload, { status: "done" });
+
+    assert.equal(backend.notes.get(id)?.color, "lavender");
+    assert.equal(backend.notes.get(id)?.content, "Updated on server");
+    assert.equal(backend.notes.get(id)?.title, "Edited during replay");
+    assert.equal(backend.notes.get(id)?.status, "done");
+  });
+
+  it("retains follow-up PATCH failure for retry after same-UUID create replay", async () => {
+    const backend = new ContractMockBackend();
+    backend.setFailAfterCreateCommit(
+      new NotesApiError({
+        status: 0,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Lost response",
+        isNetworkError: true,
+      })
+    );
+
+    const store = new NotesStore(backend, {
+      generateId: () => "11111111-3333-4444-8555-666666666666",
+    });
+    await store.loadNotes();
+
+    const id = store.createNote({ title: "Original", x: 10, y: 20 });
+    await store.waitForAll();
+
+    backend.setFailNextUpdate(
+      new NotesApiError({
+        status: 503,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Follow-up PATCH failed",
+      })
+    );
+
+    store.updateNote(id, { title: "Must persist on retry" });
+    await store.waitForAll();
+
+    const failedRecord = store.getSnapshot().notes[0];
+    assert.equal(failedRecord.isCreatedOnServer, true);
+    assert.equal(failedRecord.syncStatus, "error");
+    assert.equal(failedRecord.hasUnsavedChanges, true);
+    assert.equal(failedRecord.note.title, "Must persist on retry");
+    assert.equal(backend.notes.get(id)?.title, "Original");
+
+    const postsBeforeRetry = backend.requests.filter((r) => r.method === "POST").length;
+    store.retryNote(id);
+    await store.waitForAll();
+
+    const recovered = store.getSnapshot().notes[0];
+    assert.equal(recovered.syncStatus, "saved");
+    assert.equal(recovered.note.title, "Must persist on retry");
+    assert.equal(backend.notes.get(id)?.title, "Must persist on retry");
+    assert.equal(
+      backend.requests.filter((r) => r.method === "POST").length,
+      postsBeforeRetry
+    );
+  });
+
+  it("preserves failed PATCH dirty fields and retry state across workspace Refresh", async () => {
+    const backend = new ContractMockBackend();
+    const existingId = "22222222-1111-4111-8111-111111111111";
+    const otherId = "22222222-2222-4222-8222-222222222222";
+    backend.seed({
+      id: existingId,
+      title: "Server title",
+      content: "Server body",
+      color: "yellow",
+      status: "todo",
+      x: 40,
+      y: 60,
+      zIndex: 1,
+      createdAt: "2026-11-24T09:00:00.000Z",
+      updatedAt: "2026-11-24T09:00:00.000Z",
+    });
+
+    const store = new NotesStore(backend);
+    await store.loadNotes();
+
+    backend.setFailNextUpdate(
+      new NotesApiError({
+        status: 503,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Temporary write failure",
+      })
+    );
+
+    store.updateNote(existingId, { title: "Unsaved local title", status: "done" });
+    await store.waitForAll();
+
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "error");
+    assert.equal(store.getSnapshot().notes[0].hasUnsavedChanges, true);
+
+    // Server receives an unrelated update and another note before user clicks Refresh
+    const serverRow = backend.notes.get(existingId)!;
+    backend.notes.set(existingId, { ...serverRow, color: "peach" });
+    backend.seed({
+      id: otherId,
+      title: "New server note",
+      content: "",
+      color: "sage",
+      status: "todo",
+      x: 120,
+      y: 120,
+      zIndex: 2,
+      createdAt: "2026-11-24T09:05:00.000Z",
+      updatedAt: "2026-11-24T09:05:00.000Z",
+    });
+
+    await store.loadNotes();
+
+    const refreshedNote = store.getSnapshot().notes.find((r) => r.note.id === existingId)!;
+    assert.equal(store.getSnapshot().notes.length, 2);
+    assert.equal(refreshedNote.syncStatus, "error");
+    assert.equal(refreshedNote.error?.code, NOTE_ERROR_CODES.DATABASE_UNAVAILABLE);
+    assert.equal(refreshedNote.hasUnsavedChanges, true);
+    assert.equal(refreshedNote.note.title, "Unsaved local title");
+    assert.equal(refreshedNote.note.status, "done");
+    assert.equal(refreshedNote.note.color, "peach");
+
+    // Retry still sends the preserved dirty fields and succeeds
+    store.retryNote(existingId);
+    await store.waitForAll();
+
+    const retriedNote = store.getSnapshot().notes.find((r) => r.note.id === existingId)!;
+    assert.equal(retriedNote.syncStatus, "saved");
+    assert.equal(retriedNote.hasUnsavedChanges, false);
+    assert.equal(retriedNote.note.title, "Unsaved local title");
+    assert.equal(retriedNote.note.status, "done");
+    assert.equal(retriedNote.note.color, "peach");
+    assert.equal(backend.notes.get(existingId)?.title, "Unsaved local title");
+    assert.equal(backend.notes.get(existingId)?.status, "done");
+  });
+
+  it("reconciles same-ID unconfirmed draft returned by GET after ambiguous create", async () => {
+    const backend = new ContractMockBackend();
+    backend.setFailAfterCreateCommit(
+      new NotesApiError({
+        status: 0,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Lost create response",
+        isNetworkError: true,
+      })
+    );
+
+    const store = new NotesStore(backend, {
+      generateId: () => "33333333-1111-4111-8111-111111111111",
+    });
+    await store.loadNotes();
+
+    const id = store.createNote({ title: "Original draft", color: "yellow", x: 30, y: 40 });
+    await store.waitForAll();
+
+    // User edits draft while still offline (replay fails too)
+    backend.setFailNextCreate(
+      new NotesApiError({
+        status: 503,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Still offline",
+      })
+    );
+    store.updateNote(id, { title: "Edited while unconfirmed" });
+    await store.waitForAll();
+
+    assert.equal(store.getSnapshot().notes[0].isCreatedOnServer, false);
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "error");
+
+    // Server also has an unrelated color change; user clicks Refresh
+    const serverRow = backend.notes.get(id)!;
+    backend.notes.set(id, { ...serverRow, color: "sage" });
+
+    await store.loadNotes();
+
+    const afterRefresh = store.getSnapshot().notes[0];
+    assert.equal(afterRefresh.isCreatedOnServer, true);
+    assert.equal(afterRefresh.syncStatus, "error");
+    assert.equal(afterRefresh.hasUnsavedChanges, true);
+    assert.equal(afterRefresh.note.title, "Edited while unconfirmed");
+    assert.equal(afterRefresh.note.color, "sage");
+
+    const postsBeforeRetry = backend.requests.filter((r) => r.method === "POST").length;
+    store.retryNote(id);
+    await store.waitForAll();
+
+    const afterRetry = store.getSnapshot().notes[0];
+    assert.equal(afterRetry.syncStatus, "saved");
+    assert.equal(afterRetry.note.title, "Edited while unconfirmed");
+    assert.equal(afterRetry.note.color, "sage");
+    assert.equal(backend.notes.get(id)?.title, "Edited while unconfirmed");
+    assert.equal(
+      backend.requests.filter((r) => r.method === "POST").length,
+      postsBeforeRetry
+    );
+  });
+
+  it("handles GET resolving while a PATCH is in-flight and after a newer write acknowledgement", async () => {
+    const backend = new ContractMockBackend();
+    const noteId = "44444444-1111-4111-8111-111111111111";
+    const createdId = "44444444-2222-4222-8222-222222222222";
+    backend.seed({
+      id: noteId,
+      title: "v1",
+      content: "Initial body",
+      color: "yellow",
+      status: "todo",
+      x: 20,
+      y: 20,
+      zIndex: 1,
+      createdAt: "2026-11-24T09:00:00.000Z",
+      updatedAt: "2026-11-24T09:00:00.000Z",
+    });
+
+    const store = new NotesStore(backend, {
+      generateId: () => createdId,
+    });
+    await store.loadNotes();
+
+    // Part A: GET resolves WHILE a PATCH is in-flight
+    let releasePatch!: () => void;
+    const patchStarted = new Promise<void>((resolve) => {
+      backend.setUpdateGate(
+        () =>
+          new Promise<void>((release) => {
+            releasePatch = release;
+            resolve();
+          })
+      );
+    });
+
+    store.updateNote(noteId, { title: "v2" });
+    await patchStarted;
+
+    // Server has stale title ("v1") but updated color ("peach") while PATCH is still running
+    const row = backend.notes.get(noteId)!;
+    backend.notes.set(noteId, { ...row, color: "peach" });
+
+    await store.loadNotes();
+
+    const duringPatch = store.getSnapshot().notes.find((r) => r.note.id === noteId)!;
+    assert.equal(duringPatch.syncStatus, "saving");
+    assert.equal(duringPatch.hasUnsavedChanges, true);
+    assert.equal(duringPatch.note.title, "v2");
+    assert.equal(duringPatch.note.color, "peach");
+
+    releasePatch();
+    await store.waitForAll();
+
+    const afterPatch = store.getSnapshot().notes.find((r) => r.note.id === noteId)!;
+    assert.equal(afterPatch.syncStatus, "saved");
+    assert.equal(afterPatch.note.title, "v2");
+    assert.equal(afterPatch.note.color, "peach");
+    assert.equal(backend.notes.get(noteId)?.title, "v2");
+
+    // Part B: GET starts BEFORE writes, and resolves AFTER a newer PATCH and POST are acknowledged
+    let releaseStaleList!: () => void;
+    const staleListStarted = new Promise<void>((resolve) => {
+      backend.setListGate(
+        () =>
+          new Promise<void>((release) => {
+            releaseStaleList = release;
+            resolve();
+          })
+      );
+    });
+
+    const staleLoadPromise = store.loadNotes();
+    await staleListStarted;
+
+    // Complete a PATCH on noteId and a POST for createdId while the stale GET is paused
+    store.updateNote(noteId, { title: "v3" });
+    const newId = store.createNote({ title: "Created during GET", x: 100, y: 100 });
+    await store.waitForAll();
+
+    // Now release the stale GET (which captured only noteId with title "v2")
+    releaseStaleList();
+    await staleLoadPromise;
+
+    const finalNotes = store.getSnapshot().notes;
+    const finalExisting = finalNotes.find((r) => r.note.id === noteId)!;
+    const finalCreated = finalNotes.find((r) => r.note.id === newId)!;
+    assert.equal(finalExisting.note.title, "v3");
+    assert.equal(finalExisting.syncStatus, "saved");
+    assert.ok(finalCreated);
+    assert.equal(finalCreated.note.title, "Created during GET");
+    assert.equal(finalCreated.syncStatus, "saved");
+  });
+
+  it("preserves pending edit back to A and retry state when GET begun before an ambiguous PATCH returns stale A", async () => {
+    const backend = new ContractMockBackend();
+    const noteId = "55555555-1111-4111-8111-111111111111";
+    backend.seed({
+      id: noteId,
+      title: "A",
+      content: "Original body",
+      color: "yellow",
+      status: "todo",
+      x: 20,
+      y: 20,
+      zIndex: 1,
+      createdAt: "2026-11-24T09:00:00.000Z",
+      updatedAt: "2026-11-24T09:00:00.000Z",
+    });
+
+    const store = new NotesStore(backend);
+    await store.loadNotes();
+
+    // Unrelated server-side color update before Refresh GET captures snapshot with title "A"
+    backend.notes.set(noteId, {
+      ...backend.notes.get(noteId)!,
+      color: "peach",
+    });
+
+    let releaseList!: () => void;
+    const listStarted = new Promise<void>((resolve) => {
+      backend.setListGate(
+        () =>
+          new Promise<void>((release) => {
+            releaseList = release;
+            resolve();
+          })
+      );
+    });
+
+    // 1. GET Refresh begins and captures { title: "A", color: "peach" }
+    const refreshPromise = store.loadNotes();
+    await listStarted;
+
+    // 2. PATCH commits "B" on server and loses response, while local edit back to "A" is queued
+    let releasePatchB!: () => void;
+    const patchBStarted = new Promise<void>((resolve) => {
+      backend.setUpdateGate(
+        () =>
+          new Promise<void>((release) => {
+            releasePatchB = release;
+            resolve();
+          })
+      );
+    });
+    backend.setFailAfterUpdateCommit(
+      new NotesApiError({
+        status: 0,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Connection lost after PATCH commit",
+        isNetworkError: true,
+      })
+    );
+
+    store.updateNote(noteId, { title: "B" });
+    await patchBStarted;
+
+    // User edits back to "A" while PATCH B is in flight
+    store.updateNote(noteId, { title: "A" });
+
+    // PATCH B commits "B" on server, then fails with lost response
+    releasePatchB();
+    await store.waitForAll();
+
+    assert.equal(backend.notes.get(noteId)?.title, "B");
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "error");
+    assert.equal(store.getSnapshot().notes[0].hasUnsavedChanges, true);
+    assert.equal(store.getSnapshot().notes[0].note.title, "A");
+
+    // 3. Older GET returns stale "A" (plus unrelated color "peach") after failed PATCH
+    releaseList();
+    await refreshPromise;
+
+    const afterStaleGet = store.getSnapshot().notes.find((r) => r.note.id === noteId)!;
+    assert.equal(afterStaleGet.syncStatus, "error");
+    assert.equal(afterStaleGet.error?.code, NOTE_ERROR_CODES.DATABASE_UNAVAILABLE);
+    assert.equal(afterStaleGet.hasUnsavedChanges, true);
+    assert.equal(afterStaleGet.note.title, "A");
+    assert.equal(afterStaleGet.note.color, "peach");
+    assert.equal(backend.notes.get(noteId)?.title, "B");
+
+    // 4. Retry sends PATCH { title: "A" } and server + reloaded view confirm "A"
+    const patchesBeforeRetry = backend.requests.filter((r) => r.method === "PATCH").length;
+    store.retryNote(noteId);
+    await store.waitForAll();
+
+    const patches = backend.requests.filter((r) => r.method === "PATCH");
+    assert.equal(patches.length, patchesBeforeRetry + 1);
+    assert.deepEqual(patches[patches.length - 1].payload, { title: "A" });
+
+    const afterRetry = store.getSnapshot().notes.find((r) => r.note.id === noteId)!;
+    assert.equal(afterRetry.syncStatus, "saved");
+    assert.equal(afterRetry.hasUnsavedChanges, false);
+    assert.equal(afterRetry.note.title, "A");
+    assert.equal(afterRetry.note.color, "peach");
+    assert.equal(backend.notes.get(noteId)?.title, "A");
+    assert.equal(backend.notes.get(noteId)?.color, "peach");
+
+    const reloadedStore = new NotesStore(backend);
+    await reloadedStore.loadNotes();
+    const reloadedNote = reloadedStore.getSnapshot().notes.find((r) => r.note.id === noteId)!;
+    assert.equal(reloadedNote.note.title, "A");
+    assert.equal(reloadedNote.note.color, "peach");
+  });
+
+  it("preserves pending edit back to A and retry state when GET begun during an in-flight ambiguous PATCH returns stale A", async () => {
+    const backend = new ContractMockBackend();
+    const noteId = "66666666-1111-4111-8111-111111111111";
+    backend.seed({
+      id: noteId,
+      title: "A",
+      content: "Original body",
+      color: "yellow",
+      status: "todo",
+      x: 20,
+      y: 20,
+      zIndex: 1,
+      createdAt: "2026-11-24T09:00:00.000Z",
+      updatedAt: "2026-11-24T09:00:00.000Z",
+    });
+
+    const store = new NotesStore(backend);
+    await store.loadNotes();
+
+    // 1. Start PATCH B (in flight) and queue local edit back to "A" BEFORE Refresh GET starts
+    let releasePatchB!: () => void;
+    const patchBStarted = new Promise<void>((resolve) => {
+      backend.setUpdateGate(
+        () =>
+          new Promise<void>((release) => {
+            releasePatchB = release;
+            resolve();
+          })
+      );
+    });
+    backend.setFailAfterUpdateCommit(
+      new NotesApiError({
+        status: 0,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Connection lost after PATCH commit",
+        isNetworkError: true,
+      })
+    );
+
+    store.updateNote(noteId, { title: "B" });
+    await patchBStarted;
+    store.updateNote(noteId, { title: "A" });
+
+    // Unrelated server-side color update before Refresh GET captures snapshot with title "A"
+    backend.notes.set(noteId, {
+      ...backend.notes.get(noteId)!,
+      color: "lavender",
+    });
+
+    let releaseList!: () => void;
+    const listStarted = new Promise<void>((resolve) => {
+      backend.setListGate(
+        () =>
+          new Promise<void>((release) => {
+            releaseList = release;
+            resolve();
+          })
+      );
+    });
+
+    // 2. GET Refresh starts WHILE PATCH B is already in flight (and local edit A is already queued)
+    const refreshPromise = store.loadNotes();
+    await listStarted;
+
+    // 3. PATCH B commits "B" on server and loses response
+    releasePatchB();
+    await store.waitForAll();
+
+    assert.equal(backend.notes.get(noteId)?.title, "B");
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "error");
+    assert.equal(store.getSnapshot().notes[0].hasUnsavedChanges, true);
+
+    // 4. Overlapping GET returns stale "A" (plus unrelated color "lavender")
+    releaseList();
+    await refreshPromise;
+
+    const afterOverlappingGet = store.getSnapshot().notes.find((r) => r.note.id === noteId)!;
+    assert.equal(afterOverlappingGet.syncStatus, "error");
+    assert.equal(afterOverlappingGet.error?.code, NOTE_ERROR_CODES.DATABASE_UNAVAILABLE);
+    assert.equal(afterOverlappingGet.hasUnsavedChanges, true);
+    assert.equal(afterOverlappingGet.note.title, "A");
+    assert.equal(afterOverlappingGet.note.color, "lavender");
+    assert.equal(backend.notes.get(noteId)?.title, "B");
+
+    // 5. Retry sends PATCH { title: "A" } and server + reloaded view confirm "A"
+    const patchesBeforeRetry = backend.requests.filter((r) => r.method === "PATCH").length;
+    store.retryNote(noteId);
+    await store.waitForAll();
+
+    const patches = backend.requests.filter((r) => r.method === "PATCH");
+    assert.equal(patches.length, patchesBeforeRetry + 1);
+    assert.deepEqual(patches[patches.length - 1].payload, { title: "A" });
+
+    const afterRetry = store.getSnapshot().notes.find((r) => r.note.id === noteId)!;
+    assert.equal(afterRetry.syncStatus, "saved");
+    assert.equal(afterRetry.hasUnsavedChanges, false);
+    assert.equal(afterRetry.note.title, "A");
+    assert.equal(afterRetry.note.color, "lavender");
+    assert.equal(backend.notes.get(noteId)?.title, "A");
+    assert.equal(backend.notes.get(noteId)?.color, "lavender");
+
+    const reloadedStore = new NotesStore(backend);
+    await reloadedStore.loadNotes();
+    const reloadedNote = reloadedStore.getSnapshot().notes.find((r) => r.note.id === noteId)!;
+    assert.equal(reloadedNote.note.title, "A");
+    assert.equal(reloadedNote.note.color, "lavender");
+  });
+});
