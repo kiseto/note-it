@@ -39,3 +39,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+.neon
+
+# Documentation exports
+/note-it-docs*.zip
+/docs/**/*.zip
