@@ -1,0 +1,203 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import type { NoteDTO } from "./contracts/notes";
+import {
+  DEFAULT_ZOOM,
+  MAX_ZOOM,
+  MIN_ZOOM,
+  WORLD_CENTER_X,
+  WORLD_CENTER_Y,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  applyPinchGesture,
+  clampCamera,
+  clampNoteToWorldBounds,
+  computeReachablePositionForCamera,
+  createCenteredCamera,
+  getOffscreenNoteIdsForCamera,
+  getViewportWorldCenter,
+  getVisibleSpawnPosition,
+  getVisibleWorldRect,
+  panCameraBy,
+  preserveCameraOnResize,
+  revealNoteInCamera,
+  zoomCameraAtPoint,
+} from "./canvas-viewport";
+
+function makeNote(overrides: Partial<NoteDTO> = {}): NoteDTO {
+  return {
+    id: overrides.id ?? "note-1",
+    title: overrides.title ?? "Test",
+    content: overrides.content ?? "",
+    color: overrides.color ?? "yellow",
+    status: overrides.status ?? "todo",
+    x: overrides.x ?? 2000,
+    y: overrides.y ?? 2000,
+    zIndex: overrides.zIndex ?? 1,
+    createdAt: overrides.createdAt ?? "2026-11-24T00:00:00.000Z",
+    updatedAt: overrides.updatedAt ?? "2026-11-24T00:00:00.000Z",
+  };
+}
+
+describe("canvas-viewport finite 4096x4096 camera and bounds", () => {
+  it("initializes fresh workspace centered at (2048, 2048) at 100% zoom", () => {
+    const viewport = { width: 1280, height: 720 };
+    const camera = createCenteredCamera(viewport);
+    assert.equal(camera.zoom, DEFAULT_ZOOM);
+    const center = getViewportWorldCenter(camera, viewport);
+    assert.equal(Math.round(center.x), WORLD_CENTER_X);
+    assert.equal(Math.round(center.y), WORLD_CENTER_Y);
+  });
+
+  it("bounds panning smoothly in all four directions to [0..4096]", () => {
+    const viewport = { width: 1000, height: 600 };
+    const start = createCenteredCamera(viewport);
+
+    // Pan far toward top-left corner (positive screen delta)
+    const topLeft = panCameraBy(start, 10_000, 10_000, viewport);
+    assert.equal(topLeft.panX, 0);
+    assert.equal(topLeft.panY, 0);
+
+    // Pan far toward bottom-right corner (negative screen delta)
+    const bottomRight = panCameraBy(start, -10_000, -10_000, viewport);
+    assert.equal(bottomRight.panX, viewport.width - WORLD_WIDTH);
+    assert.equal(bottomRight.panY, viewport.height - WORLD_HEIGHT);
+  });
+
+  it("keeps the anchored world point fixed during cursor zoom and midpoint pinch zoom", () => {
+    const viewport = { width: 1200, height: 800 };
+    const start = createCenteredCamera(viewport);
+    const anchorX = 320;
+    const anchorY = 240;
+
+    const worldBefore = {
+      x: (anchorX - start.panX) / start.zoom,
+      y: (anchorY - start.panY) / start.zoom,
+    };
+
+    const zoomed = zoomCameraAtPoint(start, 1.5, anchorX, anchorY, viewport);
+    assert.equal(zoomed.zoom, 1.5);
+    const worldAfter = {
+      x: (anchorX - zoomed.panX) / zoomed.zoom,
+      y: (anchorY - zoomed.panY) / zoomed.zoom,
+    };
+    assert.ok(Math.abs(worldAfter.x - worldBefore.x) < 0.01);
+    assert.ok(Math.abs(worldAfter.y - worldBefore.y) < 0.01);
+
+    // Midpoint-anchored pinch zoom with simultaneous midpoint shift
+    const prevMid = { x: 400, y: 300 };
+    const currMid = { x: 440, y: 270 };
+    const pinchWorldBefore = {
+      x: (prevMid.x - start.panX) / start.zoom,
+      y: (prevMid.y - start.panY) / start.zoom,
+    };
+    const pinched = applyPinchGesture(start, prevMid, currMid, 1.25, viewport);
+    assert.equal(pinched.zoom, 1.25);
+    const pinchWorldAfter = {
+      x: (currMid.x - pinched.panX) / pinched.zoom,
+      y: (currMid.y - pinched.panY) / pinched.zoom,
+    };
+    assert.ok(Math.abs(pinchWorldAfter.x - pinchWorldBefore.x) < 0.01);
+    assert.ok(Math.abs(pinchWorldAfter.y - pinchWorldBefore.y) < 0.01);
+  });
+
+  it("clamps zoom to [MIN_ZOOM, MAX_ZOOM]", () => {
+    const viewport = { width: 1200, height: 800 };
+    const low = clampCamera({ panX: 0, panY: 0, zoom: 0.05 }, viewport);
+    const high = clampCamera({ panX: 0, panY: 0, zoom: 9 }, viewport);
+    assert.equal(low.zoom, MIN_ZOOM);
+    assert.equal(high.zoom, MAX_ZOOM);
+  });
+
+  it("preserves world center and zoom across viewport resizes", () => {
+    const prevViewport = { width: 1280, height: 720 };
+    const nextViewport = { width: 390, height: 844 };
+    const camera = createCenteredCamera(prevViewport, { x: 1620, y: 2310 }, 1.25);
+
+    const resized = preserveCameraOnResize(camera, prevViewport, nextViewport);
+    assert.equal(resized.zoom, 1.25);
+    const nextCenter = getViewportWorldCenter(resized, nextViewport);
+    assert.ok(Math.abs(nextCenter.x - 1620) < 1);
+    assert.ok(Math.abs(nextCenter.y - 2310) < 1);
+  });
+
+  it("spawns new notes inside the visible viewport including narrow screens and panned/zoomed views", () => {
+    const desktopViewport = { width: 1280, height: 720 };
+    const pannedCamera = createCenteredCamera(desktopViewport, { x: 900, y: 3100 }, 1.25);
+    const visible = getVisibleWorldRect(pannedCamera, desktopViewport);
+
+    const pos = getVisibleSpawnPosition([], pannedCamera, desktopViewport);
+    assert.ok(pos.x >= visible.left && pos.x + 280 <= visible.right);
+    assert.ok(pos.y >= visible.top && pos.y + 250 <= visible.bottom);
+
+    // Narrow mobile viewport (e.g. creating from List view)
+    const mobileViewport = { width: 375, height: 667 };
+    const mobileCamera = createCenteredCamera(mobileViewport);
+    const mobileVisible = getVisibleWorldRect(mobileCamera, mobileViewport);
+    const mobilePos = getVisibleSpawnPosition([], mobileCamera, mobileViewport);
+    assert.ok(mobilePos.x >= mobileVisible.left && mobilePos.x + 280 <= mobileVisible.right);
+    assert.ok(mobilePos.y >= mobileVisible.top && mobilePos.y + 250 <= mobileVisible.bottom);
+  });
+
+  it("clamps dragged notes to bounded world using actual note dimensions", () => {
+    const clamped = clampNoteToWorldBounds(4096, 4096, 280, 340);
+    assert.equal(clamped.x, 4096 - 280);
+    assert.equal(clamped.y, 4096 - 340);
+
+    const clampedLow = clampNoteToWorldBounds(-50, -120, 280, 340);
+    assert.equal(clampedLow.x, 0);
+    assert.equal(clampedLow.y, 0);
+  });
+
+  it("detects off-screen notes relative to camera and brings them into the visible viewport", () => {
+    const viewport = { width: 1200, height: 700 };
+    const camera = createCenteredCamera(viewport);
+    const visibleNote = makeNote({ id: "vis", x: 1950, y: 1950 });
+    const legacyEdgeNote = makeNote({ id: "edge", x: 4096, y: 4096 });
+
+    const offscreen = getOffscreenNoteIdsForCamera(
+      [visibleNote, legacyEdgeNote],
+      camera,
+      viewport
+    );
+    assert.deepEqual(offscreen, ["edge"]);
+
+    const reachable = computeReachablePositionForCamera(legacyEdgeNote, camera, viewport, 0);
+    const rect = getVisibleWorldRect(camera, viewport);
+    assert.ok(reachable.x >= rect.left && reachable.x + 280 <= rect.right);
+    assert.ok(reachable.y >= rect.top && reachable.y + 250 <= rect.bottom);
+  });
+
+  it("reveals off-screen focused notes via bounded camera pan while leaving visible notes untouched", () => {
+    const viewport = { width: 1280, height: 800 };
+    const centered = createCenteredCamera(viewport);
+
+    // Already comfortably visible note should not shift camera
+    const visibleNote = { x: 1920, y: 1920, width: 280, height: 250 };
+    const unchanged = revealNoteInCamera(centered, viewport, visibleNote);
+    assert.strictEqual(unchanged, centered);
+
+    // Off-screen note at (3600, 3600) should pan camera to bring note fully inside viewport
+    const offscreenNote = { x: 3600, y: 3600, width: 280, height: 250 };
+    const revealed = revealNoteInCamera(centered, viewport, offscreenNote);
+    assert.equal(revealed.zoom, centered.zoom);
+    const visRect = getVisibleWorldRect(revealed, viewport);
+    assert.ok(offscreenNote.x >= visRect.left);
+    assert.ok(offscreenNote.x + offscreenNote.width <= visRect.right);
+    assert.ok(offscreenNote.y >= visRect.top);
+    assert.ok(offscreenNote.y + offscreenNote.height <= visRect.bottom);
+
+    // Calling reveal again once visible is a no-op
+    assert.strictEqual(revealNoteInCamera(revealed, viewport, offscreenNote), revealed);
+
+    // Works at zoomed-in viewports too
+    const zoomed = createCenteredCamera(viewport, { x: WORLD_CENTER_X, y: WORLD_CENTER_Y }, 1.5);
+    const revealedZoomed = revealNoteInCamera(zoomed, viewport, offscreenNote);
+    assert.equal(revealedZoomed.zoom, 1.5);
+    const zoomedRect = getVisibleWorldRect(revealedZoomed, viewport);
+    assert.ok(offscreenNote.x >= zoomedRect.left);
+    assert.ok(offscreenNote.x + offscreenNote.width <= zoomedRect.right);
+    assert.ok(offscreenNote.y >= zoomedRect.top);
+    assert.ok(offscreenNote.y + offscreenNote.height <= zoomedRect.bottom);
+  });
+});

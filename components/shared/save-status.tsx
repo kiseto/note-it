@@ -36,7 +36,10 @@ export function SaveStatus({
           className
         )}
       >
-        <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+        <Loader2
+          className="size-3 shrink-0 animate-spin motion-reduce:animate-none"
+          aria-hidden="true"
+        />
         <span>Saving…</span>
       </span>
     );
