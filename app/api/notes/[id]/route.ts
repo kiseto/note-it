@@ -1,0 +1,33 @@
+import { eq, sql } from "drizzle-orm";
+
+import { getDatabase } from "@/lib/db";
+import { notes } from "@/lib/notes-schema";
+
+import { nextZIndex, stackTransaction, toDTO } from "../persistence";
+import { databaseError, errorResponse, json, readNote, updateNote, uuid } from "../request";
+
+export async function PATCH(request: Request, { params }: RouteContext<"/api/notes/[id]">) {
+  const { id } = await params;
+  if (!uuid.safeParse(id).success) {
+    return errorResponse(400, "BAD_REQUEST", "Note ID must be a valid UUID.");
+  }
+  const parsed = await readNote(request, updateNote);
+  if (parsed.response) return parsed.response;
+
+  const { bringToFront, ...fields } = parsed.data;
+
+  try {
+    const update = (db: Pick<ReturnType<typeof getDatabase>, "update">) =>
+      db.update(notes).set({
+        ...fields,
+        updatedAt: sql`clock_timestamp()`,
+        ...(bringToFront ? { zIndex: nextZIndex } : {}),
+      }).where(eq(notes.id, id)).returning();
+
+    const [updated] = bringToFront ? await stackTransaction(update) : await update(getDatabase());
+    if (!updated) return errorResponse(404, "NOT_FOUND", "Note was not found.");
+    return json({ data: toDTO(updated) });
+  } catch (error) {
+    return databaseError(error);
+  }
+}
