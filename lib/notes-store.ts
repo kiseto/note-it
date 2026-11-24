@@ -1,0 +1,942 @@
+import {
+  NOTE_DEFAULTS,
+  NOTE_ERROR_CODES,
+  type CreateNoteRequest,
+  type NoteColor,
+  type NoteDTO,
+  type NoteStatus,
+  type UpdateNoteRequest,
+} from "./contracts/notes";
+import {
+  NotesApiError,
+  clampCoordinate,
+  validateNotePatch,
+  type NotesApiAdapter,
+} from "./notes-client";
+
+export type NoteSyncStatus = "idle" | "saving" | "saved" | "error";
+export type BoardStatus = "loading" | "ready" | "unavailable";
+
+export type EditableField = "title" | "content" | "color" | "status" | "position";
+
+export interface NoteErrorState {
+  code: string;
+  message: string;
+  fieldErrors?: Record<string, string[]>;
+}
+
+export interface NoteRecord {
+  note: NoteDTO;
+  confirmed: NoteDTO | null;
+  isCreatedOnServer: boolean;
+  syncStatus: NoteSyncStatus;
+  error: NoteErrorState | null;
+  hasUnsavedChanges: boolean;
+}
+
+export interface NotesWorkspaceSnapshot {
+  boardStatus: BoardStatus;
+  boardError: string | null;
+  notes: NoteRecord[];
+  activeNoteId: string | null;
+}
+
+interface InternalNoteState {
+  note: NoteDTO;
+  confirmed: NoteDTO | null;
+  isCreatedOnServer: boolean;
+  syncStatus: NoteSyncStatus;
+  error: NoteErrorState | null;
+  inFlight: boolean;
+  inFlightPatch: UpdateNoteRequest | null;
+  pendingPatch: UpdateNoteRequest | null;
+  fieldRevisions: Record<EditableField, number>;
+  revision: number;
+  createdEpoch: number;
+  lastConfirmedEpoch: number;
+  lastWriteActivityEpoch: number;
+}
+
+export interface CreateNoteInput {
+  id?: string;
+  title?: string;
+  content?: string;
+  color?: NoteColor;
+  status?: NoteStatus;
+  x?: number;
+  y?: number;
+}
+
+export interface ViewportSize {
+  width: number;
+  height: number;
+}
+
+export const NOTE_CARD_WIDTH = 280;
+export const NOTE_CARD_ESTIMATED_HEIGHT = 250;
+
+function generateUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  // Fallback RFC4122 v4 UUID for environments without crypto.randomUUID
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (char) => {
+    const rand = Math.floor(Math.random() * 16);
+    const value = char === "x" ? rand : (rand & 0x3) | 0x8;
+    return value.toString(16);
+  });
+}
+
+function sortNotes(a: InternalNoteState, b: InternalNoteState): number {
+  if (a.note.zIndex !== b.note.zIndex) {
+    return a.note.zIndex - b.note.zIndex;
+  }
+  return a.note.id.localeCompare(b.note.id);
+}
+
+function mergePatches(
+  base: UpdateNoteRequest | null,
+  incoming: UpdateNoteRequest
+): UpdateNoteRequest {
+  const merged: Record<string, unknown> = { ...(base ?? {}) };
+
+  if (incoming.title !== undefined) merged.title = incoming.title;
+  if (incoming.content !== undefined) merged.content = incoming.content;
+  if (incoming.color !== undefined) merged.color = incoming.color;
+  if (incoming.status !== undefined) merged.status = incoming.status;
+  if (incoming.x !== undefined && incoming.y !== undefined) {
+    merged.x = incoming.x;
+    merged.y = incoming.y;
+  }
+  if (incoming.bringToFront) {
+    merged.bringToFront = true;
+  }
+
+  return merged as UpdateNoteRequest;
+}
+
+function hasPatchFields(patch: UpdateNoteRequest | null): boolean {
+  if (!patch) return false;
+  return (
+    patch.title !== undefined ||
+    patch.content !== undefined ||
+    patch.color !== undefined ||
+    patch.status !== undefined ||
+    (patch.x !== undefined && patch.y !== undefined) ||
+    patch.bringToFront === true
+  );
+}
+
+function mergeOptionalPatches(
+  base: UpdateNoteRequest | null,
+  incoming: UpdateNoteRequest | null
+): UpdateNoteRequest | null {
+  if (!base && !incoming) return null;
+  if (!base) return { ...incoming! };
+  if (!incoming) return { ...base };
+  return mergePatches(base, incoming);
+}
+
+function reconcilePatchAgainstServer(
+  patch: UpdateNoteRequest | null,
+  serverNote: NoteDTO
+): UpdateNoteRequest | null {
+  if (!patch) return null;
+  const remaining: Record<string, unknown> = {};
+
+  if (patch.title !== undefined && patch.title !== serverNote.title) {
+    remaining.title = patch.title;
+  }
+  if (patch.content !== undefined && patch.content !== serverNote.content) {
+    remaining.content = patch.content;
+  }
+  if (patch.color !== undefined && patch.color !== serverNote.color) {
+    remaining.color = patch.color;
+  }
+  if (patch.status !== undefined && patch.status !== serverNote.status) {
+    remaining.status = patch.status;
+  }
+  if (
+    patch.x !== undefined &&
+    patch.y !== undefined &&
+    (patch.x !== serverNote.x || patch.y !== serverNote.y)
+  ) {
+    remaining.x = patch.x;
+    remaining.y = patch.y;
+  }
+  if (patch.bringToFront === true) {
+    remaining.bringToFront = true;
+  }
+
+  const candidate = remaining as UpdateNoteRequest;
+  return hasPatchFields(candidate) ? candidate : null;
+}
+
+function applyOverlayToServerNote(
+  serverNote: NoteDTO,
+  overlay: UpdateNoteRequest | null,
+  currentLocalZIndex: number
+): NoteDTO {
+  const merged: NoteDTO = { ...serverNote };
+  if (!overlay) return merged;
+
+  if (overlay.title !== undefined) merged.title = overlay.title;
+  if (overlay.content !== undefined) merged.content = overlay.content;
+  if (overlay.color !== undefined) merged.color = overlay.color;
+  if (overlay.status !== undefined) merged.status = overlay.status;
+  if (overlay.x !== undefined && overlay.y !== undefined) {
+    merged.x = overlay.x;
+    merged.y = overlay.y;
+  }
+  if (overlay.bringToFront) {
+    merged.zIndex = Math.max(serverNote.zIndex, currentLocalZIndex);
+  }
+
+  return merged;
+}
+
+function toNoteError(error: unknown): NoteErrorState {
+  if (error instanceof NotesApiError) {
+    return {
+      code: error.code,
+      message: error.message,
+      fieldErrors: error.fieldErrors,
+    };
+  }
+  if (error instanceof Error) {
+    return {
+      code: NOTE_ERROR_CODES.INTERNAL_ERROR,
+      message: error.message || "Could not save your changes.",
+    };
+  }
+  return {
+    code: NOTE_ERROR_CODES.INTERNAL_ERROR,
+    message: "Could not save your changes.",
+  };
+}
+
+export function getCascadePosition(
+  existingNotes: readonly NoteDTO[],
+  viewport: ViewportSize
+): { x: number; y: number } {
+  const padding = 28;
+  const stepX = 32;
+  const stepY = 28;
+  const usableWidth = Math.max(NOTE_CARD_WIDTH + padding, viewport.width - padding);
+  const usableHeight = Math.max(NOTE_CARD_ESTIMATED_HEIGHT + padding, viewport.height - padding);
+  const maxX = Math.max(padding, usableWidth - NOTE_CARD_WIDTH);
+  const maxY = Math.max(padding, usableHeight - NOTE_CARD_ESTIMATED_HEIGHT);
+
+  const index = existingNotes.length;
+  const columns = Math.max(1, Math.floor((maxX - padding) / stepX) + 1);
+  const rows = Math.max(1, Math.floor((maxY - padding) / stepY) + 1);
+
+  const rawX = padding + ((index % columns) * stepX);
+  const rawY = padding + ((Math.floor(index / columns) % rows) * stepY) + ((index % 4) * 10);
+
+  return {
+    x: clampCoordinate(Math.min(rawX, maxX)),
+    y: clampCoordinate(Math.min(rawY, maxY)),
+  };
+}
+
+export function getOffscreenNoteIds(
+  notes: readonly NoteDTO[],
+  viewport: ViewportSize,
+  scroll: { left: number; top: number } = { left: 0, top: 0 }
+): string[] {
+  if (viewport.width <= 0 || viewport.height <= 0) {
+    return [];
+  }
+  const viewLeft = scroll.left;
+  const viewTop = scroll.top;
+  const viewRight = scroll.left + viewport.width;
+  const viewBottom = scroll.top + viewport.height;
+
+  return notes
+    .filter((note) => {
+      const noteRight = note.x + NOTE_CARD_WIDTH;
+      const noteBottom = note.y + NOTE_CARD_ESTIMATED_HEIGHT;
+      const horizontallyOutside = noteRight < viewLeft + 48 || note.x > viewRight - 48;
+      const verticallyOutside = noteBottom < viewTop + 48 || note.y > viewBottom - 48;
+      return horizontallyOutside || verticallyOutside;
+    })
+    .map((note) => note.id);
+}
+
+export function computeReachablePosition(
+  note: NoteDTO,
+  viewport: ViewportSize
+): { x: number; y: number } {
+  const margin = 24;
+  const maxX = Math.max(margin, viewport.width - NOTE_CARD_WIDTH - margin);
+  const maxY = Math.max(margin, viewport.height - NOTE_CARD_ESTIMATED_HEIGHT - margin);
+  return {
+    x: clampCoordinate(Math.min(Math.max(note.x, margin), maxX)),
+    y: clampCoordinate(Math.min(Math.max(note.y, margin), maxY)),
+  };
+}
+
+export class NotesStore {
+  private readonly api: NotesApiAdapter;
+  private readonly idGenerator: () => string;
+  private boardStatus: BoardStatus = "loading";
+  private boardError: string | null = null;
+  private activeNoteId: string | null = null;
+  private readonly entries = new Map<string, InternalNoteState>();
+  private readonly listeners = new Set<() => void>();
+  private snapshot: NotesWorkspaceSnapshot;
+  private activeFlushPromises = new Map<string, Promise<void>>();
+  private writeEpoch = 0;
+  private loadRequestSeq = 0;
+
+  constructor(api: NotesApiAdapter, options?: { generateId?: () => string }) {
+    this.api = api;
+    this.idGenerator = options?.generateId ?? generateUuid;
+    this.snapshot = this.buildSnapshot();
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  getSnapshot = (): NotesWorkspaceSnapshot => {
+    return this.snapshot;
+  };
+
+  private emit(): void {
+    this.snapshot = this.buildSnapshot();
+    for (const listener of this.listeners) {
+      listener();
+    }
+  }
+
+  private buildSnapshot(): NotesWorkspaceSnapshot {
+    const ordered = Array.from(this.entries.values())
+      .sort(sortNotes)
+      .map<NoteRecord>((entry) => ({
+        note: entry.note,
+        confirmed: entry.confirmed,
+        isCreatedOnServer: entry.isCreatedOnServer,
+        syncStatus: entry.syncStatus,
+        error: entry.error,
+        hasUnsavedChanges:
+          !entry.isCreatedOnServer ||
+          entry.inFlight ||
+          hasPatchFields(entry.pendingPatch) ||
+          entry.syncStatus === "error",
+      }));
+
+    return {
+      boardStatus: this.boardStatus,
+      boardError: this.boardError,
+      notes: ordered,
+      activeNoteId: this.activeNoteId,
+    };
+  }
+
+  private nextLocalZIndex(): number {
+    let maxZ = 0;
+    for (const entry of this.entries.values()) {
+      if (entry.note.zIndex > maxZ) {
+        maxZ = entry.note.zIndex;
+      }
+    }
+    return maxZ + 1;
+  }
+
+  setActiveNote(id: string | null): void {
+    if (this.activeNoteId === id) return;
+    this.activeNoteId = id;
+    this.emit();
+  }
+
+  async loadNotes(): Promise<void> {
+    const loadId = ++this.loadRequestSeq;
+    const loadStartEpoch = this.writeEpoch;
+    const inFlightIdsAtLoadStart = new Set<string>();
+    for (const [id, entry] of this.entries.entries()) {
+      if (entry.inFlight) {
+        inFlightIdsAtLoadStart.add(id);
+      }
+    }
+
+    this.boardStatus = "loading";
+    this.boardError = null;
+    this.emit();
+
+    try {
+      const serverNotes = await this.api.listNotes();
+      if (loadId !== this.loadRequestSeq) {
+        return;
+      }
+
+      const seenServerIds = new Set<string>();
+
+      for (const dto of serverNotes) {
+        seenServerIds.add(dto.id);
+        const existing = this.entries.get(dto.id);
+
+        if (!existing) {
+          this.entries.set(dto.id, {
+            note: { ...dto },
+            confirmed: { ...dto },
+            isCreatedOnServer: true,
+            syncStatus: "idle",
+            error: null,
+            inFlight: false,
+            inFlightPatch: null,
+            pendingPatch: null,
+            fieldRevisions: {
+              title: 0,
+              content: 0,
+              color: 0,
+              status: 0,
+              position: 0,
+            },
+            revision: 0,
+            createdEpoch: 0,
+            lastConfirmedEpoch: 0,
+            lastWriteActivityEpoch: 0,
+          });
+          continue;
+        }
+
+        // Ignore stale list data if a newer write acknowledgement happened after this GET began
+        if (existing.lastConfirmedEpoch > loadStartEpoch) {
+          continue;
+        }
+
+        const overlappedWrite =
+          inFlightIdsAtLoadStart.has(dto.id) ||
+          existing.lastWriteActivityEpoch > loadStartEpoch;
+
+        // Unconfirmed local draft whose UUID already exists on server (e.g. after ambiguous create)
+        if (!existing.isCreatedOnServer) {
+          if (existing.inFlight) {
+            // Retain identity and let the in-flight POST finish and reconcile cleanly
+            continue;
+          }
+
+          existing.isCreatedOnServer = true;
+          existing.confirmed = { ...dto };
+          if (overlappedWrite) {
+            existing.note = applyOverlayToServerNote(
+              dto,
+              existing.pendingPatch,
+              existing.note.zIndex
+            );
+            if (!hasPatchFields(existing.pendingPatch)) {
+              existing.syncStatus = "idle";
+              existing.error = null;
+            }
+            continue;
+          }
+
+          const remainingPatch = reconcilePatchAgainstServer(existing.pendingPatch, dto);
+          existing.pendingPatch = remainingPatch;
+          existing.note = applyOverlayToServerNote(dto, remainingPatch, existing.note.zIndex);
+
+          if (!hasPatchFields(remainingPatch)) {
+            existing.syncStatus = "idle";
+            existing.error = null;
+          }
+          continue;
+        }
+
+        // Existing server-backed note: retain object identity in-place
+        if (existing.inFlight) {
+          const combinedDirty = mergeOptionalPatches(
+            existing.inFlightPatch,
+            existing.pendingPatch
+          );
+          existing.confirmed = { ...dto };
+          existing.note = applyOverlayToServerNote(dto, combinedDirty, existing.note.zIndex);
+          continue;
+        }
+
+        if (hasPatchFields(existing.pendingPatch) || existing.syncStatus === "error") {
+          existing.confirmed = { ...dto };
+          if (overlappedWrite) {
+            // GET overlapped an unacknowledged write; do not strip pendingPatch or clear
+            // error/retry state because the snapshot may predate a committed server mutation.
+            existing.note = applyOverlayToServerNote(
+              dto,
+              existing.pendingPatch,
+              existing.note.zIndex
+            );
+            continue;
+          }
+
+          const remainingPatch = reconcilePatchAgainstServer(existing.pendingPatch, dto);
+          existing.pendingPatch = remainingPatch;
+          existing.note = applyOverlayToServerNote(dto, remainingPatch, existing.note.zIndex);
+
+          if (!hasPatchFields(remainingPatch)) {
+            existing.syncStatus = "idle";
+            existing.error = null;
+          }
+          continue;
+        }
+
+        existing.note = { ...dto };
+        existing.confirmed = { ...dto };
+        existing.syncStatus = "idle";
+        existing.error = null;
+      }
+
+      // Remove only clean notes that disappeared on the server and weren't created/confirmed after GET started
+      for (const [id, existing] of Array.from(this.entries.entries())) {
+        if (seenServerIds.has(id)) {
+          continue;
+        }
+        const shouldPreserve =
+          !existing.isCreatedOnServer ||
+          existing.inFlight ||
+          hasPatchFields(existing.pendingPatch) ||
+          existing.syncStatus === "error" ||
+          existing.createdEpoch > loadStartEpoch ||
+          existing.lastConfirmedEpoch > loadStartEpoch;
+
+        if (!shouldPreserve) {
+          this.entries.delete(id);
+        }
+      }
+
+      this.boardStatus = "ready";
+      this.boardError = null;
+      this.emit();
+    } catch (error) {
+      if (loadId !== this.loadRequestSeq) {
+        return;
+      }
+      const err = toNoteError(error);
+      this.boardStatus = "unavailable";
+      this.boardError = err.message;
+      this.emit();
+    }
+  }
+
+  createNote(input: CreateNoteInput = {}): string {
+    const id = input.id ?? this.idGenerator();
+    const x = clampCoordinate(input.x ?? NOTE_DEFAULTS.x);
+    const y = clampCoordinate(input.y ?? NOTE_DEFAULTS.y);
+    const nowIso = new Date().toISOString();
+
+    const draft: NoteDTO = {
+      id,
+      title: input.title ?? NOTE_DEFAULTS.title,
+      content: input.content ?? NOTE_DEFAULTS.content,
+      color: input.color ?? NOTE_DEFAULTS.color,
+      status: input.status ?? NOTE_DEFAULTS.status,
+      x,
+      y,
+      zIndex: this.nextLocalZIndex(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const validation = validateNotePatch({
+      title: draft.title,
+      content: draft.content,
+      color: draft.color,
+      status: draft.status,
+      x: draft.x,
+      y: draft.y,
+    });
+
+    const createdEpoch = ++this.writeEpoch;
+    const entry: InternalNoteState = {
+      note: draft,
+      confirmed: null,
+      isCreatedOnServer: false,
+      syncStatus: validation.valid ? "saving" : "error",
+      error: validation.valid
+        ? null
+        : {
+            code: NOTE_ERROR_CODES.VALIDATION_ERROR,
+            message: validation.message ?? "Invalid note values.",
+            fieldErrors: validation.fieldErrors,
+          },
+      inFlight: false,
+      inFlightPatch: null,
+      pendingPatch: null,
+      fieldRevisions: {
+        title: 0,
+        content: 0,
+        color: 0,
+        status: 0,
+        position: 0,
+      },
+      revision: 0,
+      createdEpoch,
+      lastConfirmedEpoch: 0,
+      lastWriteActivityEpoch: createdEpoch,
+    };
+
+    this.entries.set(id, entry);
+    this.activeNoteId = id;
+    if (this.boardStatus !== "ready") {
+      this.boardStatus = "ready";
+      this.boardError = null;
+    }
+    this.emit();
+
+    if (validation.valid) {
+      void this.flushNote(id);
+    }
+
+    return id;
+  }
+
+  updateNote(id: string, patch: UpdateNoteRequest): void {
+    const entry = this.entries.get(id);
+    if (!entry) return;
+
+    const normalizedPatch: UpdateNoteRequest = { ...patch };
+    if (normalizedPatch.x !== undefined || normalizedPatch.y !== undefined) {
+      const nextX = clampCoordinate(normalizedPatch.x ?? entry.note.x);
+      const nextY = clampCoordinate(normalizedPatch.y ?? entry.note.y);
+      normalizedPatch.x = nextX;
+      normalizedPatch.y = nextY;
+    }
+
+    // Apply optimistic local state immediately so typing & dragging feel instant
+    const nextNote: NoteDTO = { ...entry.note };
+    if (normalizedPatch.title !== undefined) {
+      nextNote.title = normalizedPatch.title;
+      entry.revision += 1;
+      entry.fieldRevisions.title = entry.revision;
+    }
+    if (normalizedPatch.content !== undefined) {
+      nextNote.content = normalizedPatch.content;
+      entry.revision += 1;
+      entry.fieldRevisions.content = entry.revision;
+    }
+    if (normalizedPatch.color !== undefined) {
+      nextNote.color = normalizedPatch.color;
+      entry.revision += 1;
+      entry.fieldRevisions.color = entry.revision;
+    }
+    if (normalizedPatch.status !== undefined) {
+      nextNote.status = normalizedPatch.status;
+      entry.revision += 1;
+      entry.fieldRevisions.status = entry.revision;
+    }
+    if (normalizedPatch.x !== undefined && normalizedPatch.y !== undefined) {
+      nextNote.x = normalizedPatch.x;
+      nextNote.y = normalizedPatch.y;
+      entry.revision += 1;
+      entry.fieldRevisions.position = entry.revision;
+    }
+    if (normalizedPatch.bringToFront) {
+      nextNote.zIndex = this.nextLocalZIndex();
+      this.activeNoteId = id;
+    }
+
+    entry.note = nextNote;
+    entry.lastWriteActivityEpoch = ++this.writeEpoch;
+
+    // Validate full current note state before queueing a server write
+    const validation = validateNotePatch({
+      title: entry.note.title,
+      content: entry.note.content,
+      color: entry.note.color,
+      status: entry.note.status,
+      x: entry.note.x,
+      y: entry.note.y,
+    });
+
+    // Always track outstanding field intent, including before create confirmation
+    // so same-UUID POST replays can reconcile and serialize a follow-up PATCH.
+    entry.pendingPatch = mergePatches(entry.pendingPatch, normalizedPatch);
+
+    if (!validation.valid) {
+      entry.syncStatus = "error";
+      entry.error = {
+        code: NOTE_ERROR_CODES.VALIDATION_ERROR,
+        message: validation.message ?? "Please fix the highlighted fields.",
+        fieldErrors: validation.fieldErrors,
+      };
+      this.emit();
+      return;
+    }
+
+    entry.error = null;
+    entry.syncStatus = "saving";
+    this.emit();
+
+    void this.flushNote(id);
+  }
+
+  moveNote(
+    id: string,
+    x: number,
+    y: number,
+    options: { bringToFront?: boolean } = {}
+  ): void {
+    const clampedX = clampCoordinate(x);
+    const clampedY = clampCoordinate(y);
+    const entry = this.entries.get(id);
+    if (!entry) return;
+
+    const positionChanged = entry.note.x !== clampedX || entry.note.y !== clampedY;
+    const shouldBringToFront = options.bringToFront === true;
+
+    if (!positionChanged && !shouldBringToFront) {
+      return;
+    }
+
+    const patch: UpdateNoteRequest = positionChanged
+      ? {
+          x: clampedX,
+          y: clampedY,
+          ...(shouldBringToFront ? { bringToFront: true } : {}),
+        }
+      : { bringToFront: true };
+
+    this.updateNote(id, patch);
+  }
+
+  bringToFront(id: string): void {
+    const entry = this.entries.get(id);
+    if (!entry) return;
+    this.activeNoteId = id;
+
+    let isAlreadyTop = true;
+    for (const other of this.entries.values()) {
+      if (other.note.id !== id && other.note.zIndex >= entry.note.zIndex) {
+        isAlreadyTop = false;
+        break;
+      }
+    }
+
+    if (isAlreadyTop) {
+      this.emit();
+      return;
+    }
+
+    this.updateNote(id, { bringToFront: true });
+  }
+
+  retryNote(id: string): void {
+    const entry = this.entries.get(id);
+    if (!entry) return;
+
+    const validation = validateNotePatch({
+      title: entry.note.title,
+      content: entry.note.content,
+      color: entry.note.color,
+      status: entry.note.status,
+      x: entry.note.x,
+      y: entry.note.y,
+    });
+
+    if (!validation.valid) {
+      entry.syncStatus = "error";
+      entry.error = {
+        code: NOTE_ERROR_CODES.VALIDATION_ERROR,
+        message: validation.message ?? "Please fix the highlighted fields.",
+        fieldErrors: validation.fieldErrors,
+      };
+      this.emit();
+      return;
+    }
+
+    entry.error = null;
+    entry.syncStatus = "saving";
+    entry.lastWriteActivityEpoch = ++this.writeEpoch;
+    this.emit();
+    void this.flushNote(id);
+  }
+
+  waitForNote(id: string): Promise<void> {
+    return this.activeFlushPromises.get(id) ?? Promise.resolve();
+  }
+
+  async waitForAll(): Promise<void> {
+    while (this.activeFlushPromises.size > 0) {
+      await Promise.all(Array.from(this.activeFlushPromises.values()));
+    }
+  }
+
+  private flushNote(id: string): Promise<void> {
+    const entry = this.entries.get(id);
+    if (!entry) return Promise.resolve();
+    if (entry.inFlight) {
+      return this.activeFlushPromises.get(id) ?? Promise.resolve();
+    }
+
+    const run = this.runSerialFlush(id).finally(() => {
+      if (this.activeFlushPromises.get(id) === run) {
+        this.activeFlushPromises.delete(id);
+      }
+    });
+    this.activeFlushPromises.set(id, run);
+    return run;
+  }
+
+  private async runSerialFlush(id: string): Promise<void> {
+    while (true) {
+      const entry = this.entries.get(id);
+      if (!entry) return;
+
+      // Re-validate before sending anything
+      const validation = validateNotePatch({
+        title: entry.note.title,
+        content: entry.note.content,
+        color: entry.note.color,
+        status: entry.note.status,
+        x: entry.note.x,
+        y: entry.note.y,
+      });
+      if (!validation.valid) {
+        entry.inFlight = false;
+        entry.syncStatus = "error";
+        entry.error = {
+          code: NOTE_ERROR_CODES.VALIDATION_ERROR,
+          message: validation.message ?? "Invalid note fields.",
+          fieldErrors: validation.fieldErrors,
+        };
+        this.emit();
+        return;
+      }
+
+      // Case 1: Initial creation (or create retry using the exact same UUID)
+      if (!entry.isCreatedOnServer) {
+        const createPayload: CreateNoteRequest = {
+          id: entry.note.id,
+          title: entry.note.title,
+          content: entry.note.content,
+          color: entry.note.color,
+          status: entry.note.status,
+          x: clampCoordinate(entry.note.x),
+          y: clampCoordinate(entry.note.y),
+        };
+
+        entry.inFlight = true;
+        entry.inFlightPatch = null;
+        entry.syncStatus = "saving";
+        entry.error = null;
+        this.emit();
+
+        try {
+          const confirmed = await this.api.createNote(createPayload);
+          entry.inFlight = false;
+          entry.isCreatedOnServer = true;
+          entry.confirmed = confirmed;
+          entry.lastConfirmedEpoch = ++this.writeEpoch;
+          entry.lastWriteActivityEpoch = entry.lastConfirmedEpoch;
+
+          // Reconcile any outstanding local field intent against server confirmation.
+          // Only fields the user actually modified after initial creation are kept
+          // when they differ from the server state (plus queued bringToFront intent),
+          // so unrelated server changes are never overwritten by stale defaults.
+          const remainingPatch = reconcilePatchAgainstServer(entry.pendingPatch, confirmed);
+          entry.pendingPatch = remainingPatch;
+          entry.note = applyOverlayToServerNote(
+            confirmed,
+            remainingPatch,
+            entry.note.zIndex
+          );
+
+          if (hasPatchFields(remainingPatch)) {
+            entry.syncStatus = "saving";
+            this.emit();
+            continue;
+          }
+
+          entry.syncStatus = "saved";
+          entry.error = null;
+          this.emit();
+          return;
+        } catch (error) {
+          entry.inFlight = false;
+          entry.syncStatus = "error";
+          entry.error = toNoteError(error);
+          entry.lastWriteActivityEpoch = ++this.writeEpoch;
+          this.emit();
+          return;
+        }
+      }
+
+      // Case 2: Serialized PATCH for an existing note
+      if (!hasPatchFields(entry.pendingPatch)) {
+        entry.inFlight = false;
+        entry.inFlightPatch = null;
+        return;
+      }
+
+      const payload = entry.pendingPatch!;
+      entry.pendingPatch = null;
+      entry.inFlightPatch = payload;
+      const sentRevisions = { ...entry.fieldRevisions };
+
+      entry.inFlight = true;
+      entry.syncStatus = "saving";
+      entry.error = null;
+      this.emit();
+
+      try {
+        const confirmed = await this.api.updateNote(id, payload);
+        entry.inFlight = false;
+        entry.inFlightPatch = null;
+        entry.confirmed = confirmed;
+        entry.lastConfirmedEpoch = ++this.writeEpoch;
+        entry.lastWriteActivityEpoch = entry.lastConfirmedEpoch;
+
+        // Preserve any newer local field edits that happened while this PATCH was in flight
+        const merged: NoteDTO = {
+          ...confirmed,
+        };
+
+        if (entry.fieldRevisions.title !== sentRevisions.title) {
+          merged.title = entry.note.title;
+        }
+        if (entry.fieldRevisions.content !== sentRevisions.content) {
+          merged.content = entry.note.content;
+        }
+        if (entry.fieldRevisions.color !== sentRevisions.color) {
+          merged.color = entry.note.color;
+        }
+        if (entry.fieldRevisions.status !== sentRevisions.status) {
+          merged.status = entry.note.status;
+        }
+        if (entry.fieldRevisions.position !== sentRevisions.position) {
+          merged.x = entry.note.x;
+          merged.y = entry.note.y;
+        }
+        const pendingAfterAwait = entry.pendingPatch as UpdateNoteRequest | null;
+        if (pendingAfterAwait?.bringToFront) {
+          merged.zIndex = Math.max(confirmed.zIndex, entry.note.zIndex);
+        }
+
+        entry.note = merged;
+
+        if (hasPatchFields(pendingAfterAwait)) {
+          entry.syncStatus = "saving";
+          this.emit();
+          continue;
+        }
+
+        entry.syncStatus = "saved";
+        entry.error = null;
+        this.emit();
+        return;
+      } catch (error) {
+        entry.inFlight = false;
+        entry.inFlightPatch = null;
+        // Retain failed fields underneath any newer pending edits so retry never loses edits
+        entry.pendingPatch = mergePatches(payload, entry.pendingPatch ?? {});
+        entry.syncStatus = "error";
+        entry.error = toNoteError(error);
+        entry.lastWriteActivityEpoch = ++this.writeEpoch;
+        this.emit();
+        return;
+      }
+    }
+  }
+}
