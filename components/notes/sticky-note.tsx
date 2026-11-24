@@ -20,8 +20,19 @@ import {
   type NoteStatus,
   type UpdateNoteRequest,
 } from "@/lib/contracts/notes";
-import { clampCoordinate, formatManilaTimestamp } from "@/lib/notes-client";
-import { NOTE_CARD_WIDTH, type NoteRecord } from "@/lib/notes-store";
+import {
+  WORLD_CENTER_X,
+  WORLD_CENTER_Y,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  clampNoteToWorldBounds,
+} from "@/lib/canvas-viewport";
+import { formatManilaTimestamp } from "@/lib/notes-client";
+import {
+  NOTE_CARD_ESTIMATED_HEIGHT,
+  NOTE_CARD_WIDTH,
+  type NoteRecord,
+} from "@/lib/notes-store";
 import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
@@ -54,13 +65,15 @@ export interface StickyNoteProps {
   mode: "canvas" | "stack";
   isActive: boolean;
   reducedMotion: boolean;
-  canvasBoundsRef: React.RefObject<HTMLDivElement | null>;
   onFocusNote: (id: string) => void;
   onUpdate: (id: string, patch: UpdateNoteRequest) => void;
   onMoveEnd: (id: string, x: number, y: number) => void;
   onBringToFront: (id: string) => void;
   onRetry: (id: string) => void;
   onOpenEditor: (id: string) => void;
+  onClaimNoteGesture?: (id: string) => boolean;
+  onReleaseNoteGesture?: (id: string) => void;
+  isBackgroundGestureActive?: () => boolean;
 }
 
 const DEBOUNCE_MS = 450;
@@ -70,67 +83,154 @@ export function StickyNote({
   mode,
   isActive,
   reducedMotion,
-  canvasBoundsRef,
   onFocusNote,
   onUpdate,
   onMoveEnd,
   onBringToFront,
   onRetry,
   onOpenEditor,
+  onClaimNoteGesture,
+  onReleaseNoteGesture,
+  isBackgroundGestureActive,
 }: StickyNoteProps) {
   const { note, syncStatus, error } = record;
   const theme = NOTE_COLOR_THEMES[note.color];
   const statusMeta = NOTE_STATUS_META[note.status];
 
+  // Outer cardRef owns ONLY x/y positioning (Draggable + canonical sync).
+  // Inner innerRef owns decorative entrance & drag-lift scale animations so
+  // scale/clearProps can never corrupt GSAP's x/y transform cache.
   const cardRef = React.useRef<HTMLElement | null>(null);
+  const innerRef = React.useRef<HTMLDivElement | null>(null);
   const handleRef = React.useRef<HTMLDivElement | null>(null);
+  const draggableRef = React.useRef<Draggable | null>(null);
+  const isDraggingRef = React.useRef(false);
+  const claimedGestureRef = React.useRef(false);
+  const dragCanceledRef = React.useRef(false);
   const [isDragging, setIsDragging] = React.useState(false);
 
   // Local text draft state keeps typing responsive without interrupting cursor
   const [titleDraft, setTitleDraft] = React.useState(note.title);
   const [contentDraft, setContentDraft] = React.useState(note.content);
+  const titleDraftRef = React.useRef(note.title);
+  const contentDraftRef = React.useRef(note.content);
   const titleTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const contentTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const isEditingTitleRef = React.useRef(false);
   const isEditingContentRef = React.useRef(false);
 
+  const latestNoteRef = React.useRef({
+    id: note.id,
+    title: note.title,
+    content: note.content,
+    x: note.x,
+    y: note.y,
+  });
+
+  // Keep latest callbacks in refs so Draggable and unmount flush never see stale closures
+  const callbacksRef = React.useRef({
+    onFocusNote,
+    onUpdate,
+    onMoveEnd,
+    reducedMotion,
+    onClaimNoteGesture,
+    onReleaseNoteGesture,
+    isBackgroundGestureActive,
+  });
+
+  React.useLayoutEffect(() => {
+    latestNoteRef.current = {
+      id: note.id,
+      title: note.title,
+      content: note.content,
+      x: note.x,
+      y: note.y,
+    };
+    callbacksRef.current = {
+      onFocusNote,
+      onUpdate,
+      onMoveEnd,
+      reducedMotion,
+      onClaimNoteGesture,
+      onReleaseNoteGesture,
+      isBackgroundGestureActive,
+    };
+  }, [
+    note.id,
+    note.title,
+    note.content,
+    note.x,
+    note.y,
+    onFocusNote,
+    onUpdate,
+    onMoveEnd,
+    reducedMotion,
+    onClaimNoteGesture,
+    onReleaseNoteGesture,
+    isBackgroundGestureActive,
+  ]);
+
   // Sync from store when not actively editing that input (e.g. edited via dialog or refreshed)
   React.useEffect(() => {
-    if (!isEditingTitleRef.current) {
+    if (!isEditingTitleRef.current && !titleTimerRef.current) {
       setTitleDraft(note.title);
+      titleDraftRef.current = note.title;
     }
   }, [note.title]);
 
   React.useEffect(() => {
-    if (!isEditingContentRef.current) {
+    if (!isEditingContentRef.current && !contentTimerRef.current) {
       setContentDraft(note.content);
+      contentDraftRef.current = note.content;
     }
   }, [note.content]);
 
-  // Clean up debounce timers on unmount
-  React.useEffect(() => {
-    return () => {
-      if (titleTimerRef.current) clearTimeout(titleTimerRef.current);
-      if (contentTimerRef.current) clearTimeout(contentTimerRef.current);
-    };
+  // Flush any pending pre-queue debounced edits so remounts (e.g. Canvas<->List)
+  // or opening the editor dialog never drop typed text.
+  const flushPendingDrafts = React.useCallback(() => {
+    const patch: UpdateNoteRequest = {};
+    let hasChanges = false;
+
+    if (titleTimerRef.current) {
+      clearTimeout(titleTimerRef.current);
+      titleTimerRef.current = null;
+      if (titleDraftRef.current !== latestNoteRef.current.title) {
+        patch.title = titleDraftRef.current;
+        hasChanges = true;
+      }
+    }
+
+    if (contentTimerRef.current) {
+      clearTimeout(contentTimerRef.current);
+      contentTimerRef.current = null;
+      if (contentDraftRef.current !== latestNoteRef.current.content) {
+        patch.content = contentDraftRef.current;
+        hasChanges = true;
+      }
+    }
+
+    if (hasChanges) {
+      callbacksRef.current.onUpdate(latestNoteRef.current.id, patch);
+    }
   }, []);
 
-  // Keep latest callbacks in refs so Draggable does not recreate on every render
-  const callbacksRef = React.useRef({
-    onFocusNote,
-    onMoveEnd,
-    reducedMotion,
-  });
   React.useEffect(() => {
-    callbacksRef.current = { onFocusNote, onMoveEnd, reducedMotion };
-  }, [onFocusNote, onMoveEnd, reducedMotion]);
+    return () => {
+      flushPendingDrafts();
+    };
+  }, [flushPendingDrafts]);
 
-  // Subtle entrance animation (mount only, respects prefers-reduced-motion)
+  const openEditorWithFlush = React.useCallback(() => {
+    flushPendingDrafts();
+    onOpenEditor(latestNoteRef.current.id);
+  }, [flushPendingDrafts, onOpenEditor]);
+
+  // Subtle entrance animation on inner wrapper (mount only, respects prefers-reduced-motion)
   useGSAP(
     () => {
-      if (!cardRef.current || callbacksRef.current.reducedMotion) return;
+      if (!innerRef.current || callbacksRef.current.reducedMotion) return;
       gsap.fromTo(
-        cardRef.current,
+        innerRef.current,
         { opacity: 0, scale: 0.96 },
         {
           opacity: 1,
@@ -141,17 +241,23 @@ export function StickyNote({
         }
       );
     },
-    { scope: cardRef, dependencies: [] }
+    { scope: innerRef, dependencies: [] }
   );
 
-  // Keep GSAP x/y transform synchronized with canonical store coordinates in canvas mode
-  useGSAP(
-    () => {
-      if (mode !== "canvas" || !cardRef.current || isDragging) return;
-      gsap.set(cardRef.current, { x: note.x, y: note.y });
-    },
-    { scope: cardRef, dependencies: [mode, note.x, note.y, isDragging] }
-  );
+  // Sync canonical store coordinates to outer card transform without reverting on drag state changes
+  React.useLayoutEffect(() => {
+    const cardEl = cardRef.current;
+    if (!cardEl) return;
+
+    if (mode !== "canvas") {
+      gsap.set(cardEl, { clearProps: "transform" });
+      return;
+    }
+
+    if (isDraggingRef.current) return;
+    gsap.set(cardEl, { x: note.x, y: note.y });
+    draggableRef.current?.update(true);
+  }, [mode, note.x, note.y]);
 
   // GSAP Draggable in canvas mode only (stack mode uses native touch scrolling)
   useGSAP(
@@ -159,12 +265,16 @@ export function StickyNote({
       if (mode !== "canvas" || !cardRef.current || !handleRef.current) return;
 
       const cardEl = cardRef.current;
-      gsap.set(cardEl, { x: note.x, y: note.y });
+      gsap.set(cardEl, {
+        x: latestNoteRef.current.x,
+        y: latestNoteRef.current.y,
+      });
 
       const instances = Draggable.create(cardEl, {
         type: "x,y",
         trigger: handleRef.current,
         dragClickables: false,
+        minimumMovement: 1,
         clickableTest: (element: Element) => {
           return Boolean(
             element.closest(
@@ -172,50 +282,123 @@ export function StickyNote({
             )
           );
         },
-        bounds: {
-          minX: NOTE_LIMITS.coordinateMin,
-          maxX: NOTE_LIMITS.coordinateMax,
-          minY: NOTE_LIMITS.coordinateMin,
-          maxY: NOTE_LIMITS.coordinateMax,
+        // Clamp live during user-driven drags using actual rendered note dimensions,
+        // without ever silently relocating untouched legacy edge notes (e.g. 4096,4096).
+        liveSnap: {
+          x(value: number) {
+            const width = cardEl.offsetWidth || NOTE_CARD_WIDTH;
+            const maxX = Math.max(
+              NOTE_LIMITS.coordinateMin,
+              Math.floor(WORLD_WIDTH - width)
+            );
+            return Math.min(maxX, Math.max(NOTE_LIMITS.coordinateMin, value));
+          },
+          y(value: number) {
+            const height = cardEl.offsetHeight || NOTE_CARD_ESTIMATED_HEIGHT;
+            const maxY = Math.max(
+              NOTE_LIMITS.coordinateMin,
+              Math.floor(WORLD_HEIGHT - height)
+            );
+            return Math.min(maxY, Math.max(NOTE_LIMITS.coordinateMin, value));
+          },
         },
-        onPress() {
-          callbacksRef.current.onFocusNote(note.id);
+        onPress(event: MouseEvent | TouchEvent | PointerEvent) {
+          const claim = callbacksRef.current.onClaimNoteGesture;
+          if (claim && !claim(latestNoteRef.current.id)) {
+            claimedGestureRef.current = false;
+            this.endDrag(event);
+            return;
+          }
+          claimedGestureRef.current = true;
+          dragCanceledRef.current = false;
+          event?.stopPropagation?.();
+          callbacksRef.current.onFocusNote(latestNoteRef.current.id);
+        },
+        onRelease() {
+          if (!isDraggingRef.current && claimedGestureRef.current) {
+            claimedGestureRef.current = false;
+            callbacksRef.current.onReleaseNoteGesture?.(latestNoteRef.current.id);
+          }
         },
         onDragStart() {
+          isDraggingRef.current = true;
           setIsDragging(true);
-          if (!callbacksRef.current.reducedMotion) {
-            gsap.to(cardEl, {
+
+          if (!callbacksRef.current.reducedMotion && innerRef.current) {
+            gsap.to(innerRef.current, {
               scale: 1.02,
               duration: 0.14,
               ease: "power2.out",
             });
           }
         },
-        onDragEnd() {
+        onDragEnd(event: MouseEvent | TouchEvent | PointerEvent) {
+          isDraggingRef.current = false;
           setIsDragging(false);
-          const finalX = clampCoordinate(this.x);
-          const finalY = clampCoordinate(this.y);
-          gsap.set(cardEl, { x: finalX, y: finalY });
 
-          if (!callbacksRef.current.reducedMotion) {
-            gsap.to(cardEl, {
+          if (claimedGestureRef.current) {
+            claimedGestureRef.current = false;
+            callbacksRef.current.onReleaseNoteGesture?.(latestNoteRef.current.id);
+          }
+
+          if (!callbacksRef.current.reducedMotion && innerRef.current) {
+            gsap.to(innerRef.current, {
               scale: 1,
               duration: 0.18,
               ease: "power2.out",
+              clearProps: "scale",
             });
           }
 
-          callbacksRef.current.onMoveEnd(note.id, finalX, finalY);
+          const eventType = (
+            event?.type ??
+            (this.pointerEvent as Event | undefined)?.type ??
+            ""
+          ).toLowerCase();
+          const wasCanceled =
+            dragCanceledRef.current || eventType.includes("cancel");
+          dragCanceledRef.current = false;
+
+          if (wasCanceled) {
+            gsap.set(cardEl, {
+              x: latestNoteRef.current.x,
+              y: latestNoteRef.current.y,
+            });
+            this.update(true);
+            return;
+          }
+
+          const width = cardEl.offsetWidth || NOTE_CARD_WIDTH;
+          const height = cardEl.offsetHeight || NOTE_CARD_ESTIMATED_HEIGHT;
+          const clamped = clampNoteToWorldBounds(this.x, this.y, width, height);
+
+          gsap.set(cardEl, { x: clamped.x, y: clamped.y });
+          this.update(true);
+
+          callbacksRef.current.onMoveEnd(
+            latestNoteRef.current.id,
+            clamped.x,
+            clamped.y
+          );
         },
       });
 
+      draggableRef.current = instances[0] ?? null;
+
       return () => {
+        dragCanceledRef.current = true;
+        isDraggingRef.current = false;
+        if (claimedGestureRef.current) {
+          claimedGestureRef.current = false;
+          callbacksRef.current.onReleaseNoteGesture?.(latestNoteRef.current.id);
+        }
+        draggableRef.current = null;
         for (const instance of instances) {
           instance.kill();
         }
       };
     },
-    { scope: cardRef, dependencies: [mode, note.id, canvasBoundsRef] }
+    { scope: cardRef, dependencies: [mode, note.id] }
   );
 
   const commitTitle = React.useCallback(
@@ -247,56 +430,96 @@ export function StickyNote({
   const handleTitleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const next = e.target.value;
     setTitleDraft(next);
+    titleDraftRef.current = next;
     if (titleTimerRef.current) clearTimeout(titleTimerRef.current);
     titleTimerRef.current = setTimeout(() => {
-      onUpdate(note.id, { title: next });
+      titleTimerRef.current = null;
+      callbacksRef.current.onUpdate(latestNoteRef.current.id, { title: next });
     }, DEBOUNCE_MS);
   };
 
   const handleContentChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const next = e.target.value;
     setContentDraft(next);
+    contentDraftRef.current = next;
     if (contentTimerRef.current) clearTimeout(contentTimerRef.current);
     contentTimerRef.current = setTimeout(() => {
-      onUpdate(note.id, { content: next });
+      contentTimerRef.current = null;
+      callbacksRef.current.onUpdate(latestNoteRef.current.id, { content: next });
     }, DEBOUNCE_MS);
+  };
+
+  const getActualDimensions = () => ({
+    width: cardRef.current?.offsetWidth || NOTE_CARD_WIDTH,
+    height: cardRef.current?.offsetHeight || NOTE_CARD_ESTIMATED_HEIGHT,
+  });
+
+  const handleMoveToWorldCenter = () => {
+    const { width, height } = getActualDimensions();
+    const centered = clampNoteToWorldBounds(
+      WORLD_CENTER_X - width / 2,
+      WORLD_CENTER_Y - height / 2,
+      width,
+      height
+    );
+    onMoveEnd(note.id, centered.x, centered.y);
   };
 
   const handleHandleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     if (mode !== "canvas") {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        onOpenEditor(note.id);
+        openEditorWithFlush();
       }
       return;
     }
 
+    const { width, height } = getActualDimensions();
     const step = e.shiftKey ? 80 : 24;
     let nextX = note.x;
     let nextY = note.y;
     let handled = true;
 
     switch (e.key) {
-      case "ArrowLeft":
-        nextX = clampCoordinate(note.x - step);
+      case "ArrowLeft": {
+        const clamped = clampNoteToWorldBounds(note.x - step, note.y, width, height);
+        nextX = clamped.x;
+        nextY = clamped.y;
         break;
-      case "ArrowRight":
-        nextX = clampCoordinate(note.x + step);
+      }
+      case "ArrowRight": {
+        const clamped = clampNoteToWorldBounds(note.x + step, note.y, width, height);
+        nextX = clamped.x;
+        nextY = clamped.y;
         break;
-      case "ArrowUp":
-        nextY = clampCoordinate(note.y - step);
+      }
+      case "ArrowUp": {
+        const clamped = clampNoteToWorldBounds(note.x, note.y - step, width, height);
+        nextX = clamped.x;
+        nextY = clamped.y;
         break;
-      case "ArrowDown":
-        nextY = clampCoordinate(note.y + step);
+      }
+      case "ArrowDown": {
+        const clamped = clampNoteToWorldBounds(note.x, note.y + step, width, height);
+        nextX = clamped.x;
+        nextY = clamped.y;
         break;
-      case "Home":
-        nextX = 28;
-        nextY = 28;
+      }
+      case "Home": {
+        const centered = clampNoteToWorldBounds(
+          WORLD_CENTER_X - width / 2,
+          WORLD_CENTER_Y - height / 2,
+          width,
+          height
+        );
+        nextX = centered.x;
+        nextY = centered.y;
         break;
+      }
       case "Enter":
       case " ":
         e.preventDefault();
-        onOpenEditor(note.id);
+        openEditorWithFlush();
         return;
       default:
         handled = false;
@@ -326,289 +549,302 @@ export function StickyNote({
       data-note-color={note.color}
       data-dragging={isDragging ? "true" : "false"}
       aria-label={note.title.trim() ? `Note: ${note.title}` : "Untitled note"}
-      onPointerDown={() => onFocusNote(note.id)}
+      onPointerDown={() => {
+        if (callbacksRef.current.isBackgroundGestureActive?.()) return;
+        onFocusNote(note.id);
+      }}
       className={cn(
-        "group/note flex flex-col rounded-xl border select-none transition-shadow",
-        mode === "canvas" ? "absolute top-0 left-0" : "relative w-full",
-        isActive
-          ? "ring-2 ring-white/55 ring-offset-2 ring-offset-[var(--workspace-bg)]"
-          : "hover:ring-1 hover:ring-white/25"
+        "group/note select-none",
+        mode === "canvas" ? "absolute top-0 left-0" : "relative w-full"
       )}
       style={{
         width: mode === "canvas" ? `${NOTE_CARD_WIDTH}px` : undefined,
         zIndex: mode === "canvas" ? (isDragging ? note.zIndex + 1000 : note.zIndex) : undefined,
-        backgroundColor: theme.bgVar,
-        borderColor: theme.borderVar,
-        color: theme.inkVar,
-        boxShadow: isDragging
-          ? "var(--note-shadow-dragging)"
-          : isActive
-            ? "var(--note-shadow-active)"
-            : "var(--note-shadow)",
       }}
     >
-      {/* Compact desktop-window header / drag handle */}
       <div
-        ref={handleRef}
-        data-drag-handle="true"
+        ref={innerRef}
         className={cn(
-          "flex items-center justify-between gap-1.5 rounded-t-[11px] border-b px-2.5 py-2",
-          mode === "canvas" ? "cursor-grab active:cursor-grabbing touch-none" : ""
+          "flex flex-col rounded-xl border transition-shadow",
+          isActive
+            ? "ring-2 ring-white/55 ring-offset-2 ring-offset-[var(--workspace-bg)]"
+            : "hover:ring-1 hover:ring-white/25"
         )}
         style={{
-          backgroundColor: theme.headerVar,
+          backgroundColor: theme.bgVar,
           borderColor: theme.borderVar,
+          color: theme.inkVar,
+          boxShadow: isDragging
+            ? "var(--note-shadow-dragging)"
+            : isActive
+              ? "var(--note-shadow-active)"
+              : "var(--note-shadow)",
         }}
       >
-        <div className="flex items-center gap-1.5 min-w-0">
-          <button
-            type="button"
-            onKeyDown={handleHandleKeyDown}
-            onClick={(e) => {
-              e.stopPropagation();
+        {/* Compact desktop-window header / drag handle */}
+        <div
+          ref={handleRef}
+          data-drag-handle="true"
+          className={cn(
+            "flex items-center justify-between gap-1.5 rounded-t-[11px] border-b px-2.5 py-2",
+            mode === "canvas" ? "cursor-grab active:cursor-grabbing touch-none" : ""
+          )}
+          style={{
+            backgroundColor: theme.headerVar,
+            borderColor: theme.borderVar,
+          }}
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onKeyDown={handleHandleKeyDown}
+              onClick={(e) => {
+                e.stopPropagation();
+                onFocusNote(note.id);
+                if (mode === "stack") {
+                  openEditorWithFlush();
+                }
+              }}
+              aria-label={
+                mode === "canvas"
+                  ? `Move note ${note.title || "Untitled"}. Use arrow keys to nudge, Enter to edit.`
+                  : `Open note ${note.title || "Untitled"} editor`
+              }
+              title={
+                mode === "canvas"
+                  ? "Drag to move, or focus and use arrow keys (Shift for larger steps)"
+                  : "Open note editor"
+              }
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-black/55 hover:bg-black/8 hover:text-black/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50"
+            >
+              <GripHorizontal className="size-3.5" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              data-clickable="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                onUpdate(note.id, { status: nextNoteStatus(note.status) });
+              }}
+              title={`Status: ${statusMeta.label}. Click to cycle status.`}
+              aria-label={`Status: ${statusMeta.label}. Activate to change status.`}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50",
+                statusMeta.badgeClass
+              )}
+            >
+              <span
+                className={cn("size-1.5 rounded-full shrink-0", statusMeta.dotClass)}
+                aria-hidden="true"
+              />
+              <span>{statusMeta.label}</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-0.5 shrink-0">
+            <Popover>
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    data-clickable="true"
+                    aria-label="Change note color"
+                    title="Change color"
+                    className="inline-flex size-6 items-center justify-center rounded-md text-black/60 hover:bg-black/8 hover:text-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50"
+                  />
+                }
+              >
+                <Palette className="size-3.5" aria-hidden="true" />
+              </PopoverTrigger>
+              <PopoverContent
+                align="end"
+                className="w-auto p-2.5"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <NoteColorPicker
+                  value={note.color}
+                  onChange={(color: NoteColor) => {
+                    if (color !== note.color) {
+                      onUpdate(note.id, { color });
+                    }
+                  }}
+                  size="sm"
+                />
+              </PopoverContent>
+            </Popover>
+
+            <button
+              type="button"
+              data-clickable="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                openEditorWithFlush();
+              }}
+              aria-label="Edit note details and position"
+              title="Edit details & position"
+              className="inline-flex size-6 items-center justify-center rounded-md text-black/60 hover:bg-black/8 hover:text-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50"
+            >
+              <Pencil className="size-3.5" aria-hidden="true" />
+            </button>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <button
+                    type="button"
+                    data-clickable="true"
+                    aria-label="More note actions"
+                    title="More actions"
+                    className="inline-flex size-6 items-center justify-center rounded-md text-black/60 hover:bg-black/8 hover:text-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50"
+                  />
+                }
+              >
+                <MoreHorizontal className="size-3.5" aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuGroup>
+                  <DropdownMenuItem onClick={openEditorWithFlush}>
+                    <Pencil className="size-3.5" />
+                    Edit note
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => onBringToFront(note.id)}>
+                    <Layers className="size-3.5" />
+                    Bring to front
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={handleMoveToWorldCenter}>
+                    <RotateCcw className="size-3.5" />
+                    Move to center
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Status</DropdownMenuLabel>
+                  {NOTE_STATUSES.map((statusId: NoteStatus) => (
+                    <DropdownMenuItem
+                      key={statusId}
+                      onClick={() => {
+                        if (statusId !== note.status) {
+                          onUpdate(note.id, { status: statusId });
+                        }
+                      }}
+                    >
+                      <span className="flex-1">{NOTE_STATUS_META[statusId].label}</span>
+                      {note.status === statusId && (
+                        <span className="text-xs text-muted-foreground">Active</span>
+                      )}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Color</DropdownMenuLabel>
+                  {NOTE_COLORS.map((colorId) => (
+                    <DropdownMenuItem
+                      key={colorId}
+                      onClick={() => {
+                        if (colorId !== note.color) {
+                          onUpdate(note.id, { color: colorId });
+                        }
+                      }}
+                    >
+                      <span
+                        className="size-3 rounded-full border border-white/20"
+                        style={{ backgroundColor: NOTE_COLOR_THEMES[colorId].swatch }}
+                        aria-hidden="true"
+                      />
+                      <span className="flex-1">{NOTE_COLOR_THEMES[colorId].label}</span>
+                      {note.color === colorId && (
+                        <span className="text-xs text-muted-foreground">Active</span>
+                      )}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </div>
+
+        {/* Inline editable content area (never initiates drag) */}
+        <div
+          data-clickable="true"
+          className="flex flex-1 flex-col gap-1.5 px-3 pt-2.5 pb-2 select-text"
+        >
+          <input
+            type="text"
+            value={titleDraft}
+            onChange={handleTitleChange}
+            onFocus={() => {
+              isEditingTitleRef.current = true;
               onFocusNote(note.id);
             }}
-            aria-label={
-              mode === "canvas"
-                ? `Move note ${note.title || "Untitled"}. Use arrow keys to nudge, Enter to edit.`
-                : `Open note ${note.title || "Untitled"} editor`
-            }
-            title={
-              mode === "canvas"
-                ? "Drag to move, or focus and use arrow keys (Shift for larger steps)"
-                : "Press Enter to edit note"
-            }
-            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-black/55 hover:bg-black/8 hover:text-black/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50"
-          >
-            <GripHorizontal className="size-3.5" aria-hidden="true" />
-          </button>
-
-          <button
-            type="button"
-            data-clickable="true"
-            onClick={(e) => {
-              e.stopPropagation();
-              onUpdate(note.id, { status: nextNoteStatus(note.status) });
+            onBlur={() => {
+              isEditingTitleRef.current = false;
+              commitTitle(titleDraft);
             }}
-            title={`Status: ${statusMeta.label}. Click to cycle status.`}
-            aria-label={`Status: ${statusMeta.label}. Activate to change status.`}
+            placeholder="Untitled note"
+            aria-label="Note title"
+            aria-invalid={titleTooLong || Boolean(error?.fieldErrors?.title)}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50",
-              statusMeta.badgeClass
+              "w-full bg-transparent text-sm font-semibold tracking-[-0.01em] placeholder:text-black/38 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5",
+              note.status === "done" && "line-through opacity-70"
             )}
-          >
-            <span
-              className={cn("size-1.5 rounded-full shrink-0", statusMeta.dotClass)}
-              aria-hidden="true"
-            />
-            <span>{statusMeta.label}</span>
-          </button>
-        </div>
+            style={{ color: theme.inkVar }}
+          />
 
-        <div className="flex items-center gap-0.5 shrink-0">
-          <Popover>
-            <PopoverTrigger
-              render={
-                <button
-                  type="button"
-                  data-clickable="true"
-                  aria-label="Change note color"
-                  title="Change color"
-                  className="inline-flex size-6 items-center justify-center rounded-md text-black/60 hover:bg-black/8 hover:text-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50"
-                />
-              }
-            >
-              <Palette className="size-3.5" aria-hidden="true" />
-            </PopoverTrigger>
-            <PopoverContent
-              align="end"
-              className="w-auto p-2.5"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <NoteColorPicker
-                value={note.color}
-                onChange={(color: NoteColor) => {
-                  if (color !== note.color) {
-                    onUpdate(note.id, { color });
-                  }
-                }}
-                size="sm"
-              />
-            </PopoverContent>
-          </Popover>
-
-          <button
-            type="button"
-            data-clickable="true"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenEditor(note.id);
+          <textarea
+            value={contentDraft}
+            onChange={handleContentChange}
+            onFocus={() => {
+              isEditingContentRef.current = true;
+              onFocusNote(note.id);
             }}
-            aria-label="Edit note details and position"
-            title="Edit details & position"
-            className="inline-flex size-6 items-center justify-center rounded-md text-black/60 hover:bg-black/8 hover:text-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50"
-          >
-            <Pencil className="size-3.5" aria-hidden="true" />
-          </button>
+            onBlur={() => {
+              isEditingContentRef.current = false;
+              commitContent(contentDraft);
+            }}
+            placeholder="Jot down a task or thought…"
+            aria-label="Note content"
+            aria-invalid={contentTooLong || Boolean(error?.fieldErrors?.content)}
+            rows={4}
+            className="w-full min-h-[96px] resize-none bg-transparent text-[13px] leading-relaxed placeholder:text-black/38 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5"
+            style={{ color: theme.inkVar }}
+          />
 
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <button
-                  type="button"
-                  data-clickable="true"
-                  aria-label="More note actions"
-                  title="More actions"
-                  className="inline-flex size-6 items-center justify-center rounded-md text-black/60 hover:bg-black/8 hover:text-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50"
-                />
-              }
+          {validationMessage && syncStatus === "error" && (
+            <p
+              role="alert"
+              className="rounded-md bg-red-950/10 px-2 py-1 text-[11px] font-medium text-red-950"
             >
-              <MoreHorizontal className="size-3.5" aria-hidden="true" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
-              <DropdownMenuGroup>
-                <DropdownMenuItem onClick={() => onOpenEditor(note.id)}>
-                  <Pencil className="size-3.5" />
-                  Edit note
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => onBringToFront(note.id)}>
-                  <Layers className="size-3.5" />
-                  Bring to front
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => onMoveEnd(note.id, 32, 32)}
-                >
-                  <RotateCcw className="size-3.5" />
-                  Reset to top-left
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>Status</DropdownMenuLabel>
-                {NOTE_STATUSES.map((statusId: NoteStatus) => (
-                  <DropdownMenuItem
-                    key={statusId}
-                    onClick={() => {
-                      if (statusId !== note.status) {
-                        onUpdate(note.id, { status: statusId });
-                      }
-                    }}
-                  >
-                    <span className="flex-1">{NOTE_STATUS_META[statusId].label}</span>
-                    {note.status === statusId && (
-                      <span className="text-xs text-muted-foreground">Active</span>
-                    )}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>Color</DropdownMenuLabel>
-                {NOTE_COLORS.map((colorId) => (
-                  <DropdownMenuItem
-                    key={colorId}
-                    onClick={() => {
-                      if (colorId !== note.color) {
-                        onUpdate(note.id, { color: colorId });
-                      }
-                    }}
-                  >
-                    <span
-                      className="size-3 rounded-full border border-white/20"
-                      style={{ backgroundColor: NOTE_COLOR_THEMES[colorId].swatch }}
-                      aria-hidden="true"
-                    />
-                    <span className="flex-1">{NOTE_COLOR_THEMES[colorId].label}</span>
-                    {note.color === colorId && (
-                      <span className="text-xs text-muted-foreground">Active</span>
-                    )}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
-
-      {/* Inline editable content area (never initiates drag) */}
-      <div
-        data-clickable="true"
-        className="flex flex-1 flex-col gap-1.5 px-3 pt-2.5 pb-2 select-text"
-      >
-        <input
-          type="text"
-          value={titleDraft}
-          onChange={handleTitleChange}
-          onFocus={() => {
-            isEditingTitleRef.current = true;
-            onFocusNote(note.id);
-          }}
-          onBlur={() => {
-            isEditingTitleRef.current = false;
-            commitTitle(titleDraft);
-          }}
-          placeholder="Untitled note"
-          aria-label="Note title"
-          aria-invalid={titleTooLong || Boolean(error?.fieldErrors?.title)}
-          className={cn(
-            "w-full bg-transparent text-sm font-semibold tracking-[-0.01em] placeholder:text-black/38 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5",
-            note.status === "done" && "line-through opacity-70"
-          )}
-          style={{ color: theme.inkVar }}
-        />
-
-        <textarea
-          value={contentDraft}
-          onChange={handleContentChange}
-          onFocus={() => {
-            isEditingContentRef.current = true;
-            onFocusNote(note.id);
-          }}
-          onBlur={() => {
-            isEditingContentRef.current = false;
-            commitContent(contentDraft);
-          }}
-          placeholder="Jot down a task or thought…"
-          aria-label="Note content"
-          aria-invalid={contentTooLong || Boolean(error?.fieldErrors?.content)}
-          rows={4}
-          className="w-full min-h-[96px] resize-none bg-transparent text-[13px] leading-relaxed placeholder:text-black/38 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5"
-          style={{ color: theme.inkVar }}
-        />
-
-        {validationMessage && syncStatus === "error" && (
-          <p
-            role="alert"
-            className="rounded-md bg-red-950/10 px-2 py-1 text-[11px] font-medium text-red-950"
-          >
-            {validationMessage}
-          </p>
-        )}
-      </div>
-
-      {/* Compact footer with truthful save status & timestamp */}
-      <div
-        className="flex items-center justify-between gap-2 rounded-b-[11px] px-3 py-2 text-[11px]"
-        style={{ color: theme.mutedVar }}
-      >
-        <div className="min-w-0 flex items-center gap-1.5">
-          {syncStatus !== "idle" ? (
-            <SaveStatus
-              status={syncStatus}
-              errorMessage={error?.message}
-              onRetry={() => onRetry(note.id)}
-              tone="note"
-            />
-          ) : (
-            <span className="truncate opacity-80">
-              {formatManilaTimestamp(note.updatedAt)}
-            </span>
+              {validationMessage}
+            </p>
           )}
         </div>
 
-        <span className="shrink-0 tabular-nums opacity-65 text-[10px]">
-          {note.x}, {note.y}
-        </span>
+        {/* Compact footer with truthful save status & timestamp */}
+        <div
+          className="flex items-center justify-between gap-2 rounded-b-[11px] px-3 py-2 text-[11px]"
+          style={{ color: theme.mutedVar }}
+        >
+          <div className="min-w-0 flex items-center gap-1.5">
+            {syncStatus !== "idle" ? (
+              <SaveStatus
+                status={syncStatus}
+                errorMessage={error?.message}
+                onRetry={() => onRetry(note.id)}
+                tone="note"
+              />
+            ) : (
+              <span className="truncate opacity-80">
+                {formatManilaTimestamp(note.updatedAt)}
+              </span>
+            )}
+          </div>
+
+          <span className="shrink-0 tabular-nums opacity-65 text-[10px]">
+            {note.x}, {note.y}
+          </span>
+        </div>
       </div>
     </article>
   );

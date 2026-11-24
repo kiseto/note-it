@@ -9,8 +9,17 @@ import {
   type NoteStatus,
   type UpdateNoteRequest,
 } from "@/lib/contracts/notes";
+import {
+  WORLD_CENTER_X,
+  WORLD_CENTER_Y,
+  clampNoteToWorldBounds,
+} from "@/lib/canvas-viewport";
 import { clampCoordinate, formatManilaTimestamp } from "@/lib/notes-client";
-import type { NoteRecord } from "@/lib/notes-store";
+import {
+  NOTE_CARD_ESTIMATED_HEIGHT,
+  NOTE_CARD_WIDTH,
+  type NoteRecord,
+} from "@/lib/notes-store";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -145,15 +154,17 @@ function NoteEditorDialogBody({
   };
 
   const handleResetPosition = () => {
-    const nextX = 32;
-    const nextY = 32;
-    setXInput(String(nextX));
-    setYInput(String(nextY));
-    onUpdate(note.id, { x: nextX, y: nextY, bringToFront: true });
+    const centered = clampNoteToWorldBounds(
+      WORLD_CENTER_X - NOTE_CARD_WIDTH / 2,
+      WORLD_CENTER_Y - NOTE_CARD_ESTIMATED_HEIGHT / 2
+    );
+    setXInput(String(centered.x));
+    setYInput(String(centered.y));
+    onUpdate(note.id, { x: centered.x, y: centered.y, bringToFront: true });
   };
 
   return (
-    <DialogContent className="sm:max-w-lg border-white/12 bg-popover p-0 overflow-hidden">
+    <DialogContent className="sm:max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto scrollbar-hidden border-white/12 bg-popover p-0">
         <div
           className="h-2 w-full"
           style={{ backgroundColor: colorTheme.swatch }}
@@ -303,7 +314,7 @@ function NoteEditorDialogBody({
                   onClick={handleResetPosition}
                 >
                   <RotateCcw className="size-3" aria-hidden="true" />
-                  Top-left
+                  Center
                 </Button>
               </div>
             </div>

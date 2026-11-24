@@ -6,21 +6,43 @@ import {
   Compass,
   LayoutGrid,
   List,
+  LocateFixed,
+  Minus,
   Plus,
   RefreshCw,
   StickyNote as StickyNoteIcon,
 } from "lucide-react";
 import { NOTE_COLORS, type NoteColor, type UpdateNoteRequest } from "@/lib/contracts/notes";
 import {
+  DEFAULT_ZOOM,
+  MAX_ZOOM,
+  MIN_ZOOM,
+  WORLD_CENTER_X,
+  WORLD_CENTER_Y,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  ZOOM_STEP,
+  applyPinchGesture,
+  computeReachablePositionForCamera,
+  createCenteredCamera,
+  getOffscreenNoteIdsForCamera,
+  getViewportWorldCenter,
+  getVisibleSpawnPosition,
+  panCameraBy,
+  preserveCameraOnResize,
+  revealNoteInCamera,
+  zoomCameraAtPoint,
+  type CanvasCamera,
+  type Point2D,
+} from "@/lib/canvas-viewport";
+import {
   NOTE_CARD_ESTIMATED_HEIGHT,
   NOTE_CARD_WIDTH,
-  computeReachablePosition,
-  getCascadePosition,
-  getOffscreenNoteIds,
   type NotesWorkspaceSnapshot,
   type ViewportSize,
 } from "@/lib/notes-store";
 import { Button } from "@/components/ui/button";
+import { SaveStatus } from "@/components/shared/save-status";
 import { StickyNote } from "./sticky-note";
 import { NoteEditorDialog } from "./note-editor-dialog";
 import { NOTE_COLOR_THEMES } from "./note-theme";
@@ -38,6 +60,7 @@ export interface NoteCanvasProps {
 }
 
 const NARROW_MEDIA_QUERY = "(max-width: 767px)";
+const DEFAULT_VIEWPORT: ViewportSize = { width: 1200, height: 720 };
 
 function subscribeNarrowViewport(callback: () => void): () => void {
   if (typeof window === "undefined" || !window.matchMedia) {
@@ -79,6 +102,20 @@ function getReducedMotionServerSnapshot(): boolean {
   return false;
 }
 
+function isInteractiveGestureTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest(
+      '[data-note-id], [data-canvas-hud="true"], button, input, textarea, select, a, [role="dialog"], [role="menu"], [data-clickable="true"]'
+    )
+  );
+}
+
+function isScrollableTextarea(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLTextAreaElement)) return false;
+  return target.scrollHeight > target.clientHeight;
+}
+
 export function NoteCanvas({
   snapshot,
   onRefresh,
@@ -89,14 +126,44 @@ export function NoteCanvas({
   onBringToFront,
   onRetryNote,
 }: NoteCanvasProps) {
-  const scrollContainerRef = React.useRef<HTMLDivElement | null>(null);
-  const canvasSurfaceRef = React.useRef<HTMLDivElement | null>(null);
+  const viewportRef = React.useRef<HTMLDivElement | null>(null);
 
-  const [viewport, setViewport] = React.useState<ViewportSize>({
-    width: 1200,
-    height: 720,
-  });
-  const [scrollPos, setScrollPos] = React.useState({ left: 0, top: 0 });
+  const [viewport, setViewport] = React.useState<ViewportSize>(DEFAULT_VIEWPORT);
+  const [camera, setCamera] = React.useState<CanvasCamera>(() =>
+    createCenteredCamera(DEFAULT_VIEWPORT, { x: WORLD_CENTER_X, y: WORLD_CENTER_Y }, DEFAULT_ZOOM)
+  );
+  const hasMeasuredViewportRef = React.useRef(false);
+  const prevViewportRef = React.useRef<ViewportSize>(DEFAULT_VIEWPORT);
+  const viewportSizeRef = React.useRef<ViewportSize>(DEFAULT_VIEWPORT);
+
+  const [isPanning, setIsPanning] = React.useState(false);
+  const gestureOwnerRef = React.useRef<
+    { kind: "idle" } | { kind: "background" } | { kind: "note"; noteId: string }
+  >({ kind: "idle" });
+  const activePointersRef = React.useRef<Map<number, Point2D>>(new Map());
+  const pinchStateRef = React.useRef<{ midpoint: Point2D; distance: number } | null>(null);
+  const singlePanPointRef = React.useRef<Point2D | null>(null);
+  const isPointerDownRef = React.useRef(false);
+
+  const claimNoteGesture = React.useCallback((noteId: string): boolean => {
+    const owner = gestureOwnerRef.current;
+    if (owner.kind === "background") return false;
+    if (owner.kind === "note" && owner.noteId !== noteId) return false;
+    gestureOwnerRef.current = { kind: "note", noteId };
+    return true;
+  }, []);
+
+  const releaseNoteGesture = React.useCallback((noteId: string): void => {
+    const owner = gestureOwnerRef.current;
+    if (owner.kind === "note" && owner.noteId === noteId) {
+      gestureOwnerRef.current = { kind: "idle" };
+    }
+  }, []);
+
+  const isBackgroundGestureActive = React.useCallback((): boolean => {
+    return gestureOwnerRef.current.kind === "background";
+  }, []);
+
   const [userViewOverride, setUserViewOverride] = React.useState<"canvas" | "stack" | null>(
     null
   );
@@ -108,16 +175,36 @@ export function NoteCanvas({
   const [nextColorIndex, setNextColorIndex] = React.useState(0);
   const [editingNoteId, setEditingNoteId] = React.useState<string | null>(null);
 
-  // Measure visible canvas viewport for responsive layout & off-screen reachability
-  React.useEffect(() => {
-    const el = scrollContainerRef.current;
+  const isNarrow = React.useSyncExternalStore(
+    subscribeNarrowViewport,
+    getNarrowViewportSnapshot,
+    getNarrowViewportServerSnapshot
+  );
+  const viewMode: "canvas" | "stack" = userViewOverride ?? (isNarrow ? "stack" : "canvas");
+
+  // Measure visible workspace viewport and preserve world center & zoom across resizes
+  React.useLayoutEffect(() => {
+    const el = viewportRef.current;
     if (!el) return;
 
     const updateSize = () => {
-      setViewport({
-        width: el.clientWidth,
-        height: el.clientHeight,
-      });
+      const next: ViewportSize = {
+        width: Math.max(1, el.clientWidth),
+        height: Math.max(1, el.clientHeight),
+      };
+      const prev = prevViewportRef.current;
+      prevViewportRef.current = next;
+      viewportSizeRef.current = next;
+      setViewport(next);
+
+      if (!hasMeasuredViewportRef.current) {
+        hasMeasuredViewportRef.current = true;
+        setCamera(
+          createCenteredCamera(next, { x: WORLD_CENTER_X, y: WORLD_CENTER_Y }, DEFAULT_ZOOM)
+        );
+      } else if (prev.width !== next.width || prev.height !== next.height) {
+        setCamera((prevCamera) => preserveCameraOnResize(prevCamera, prev, next));
+      }
     };
 
     updateSize();
@@ -126,43 +213,325 @@ export function NoteCanvas({
     return () => observer.disconnect();
   }, []);
 
-  const isNarrow = React.useSyncExternalStore(
-    subscribeNarrowViewport,
-    getNarrowViewportSnapshot,
-    getNarrowViewportServerSnapshot
-  );
-  const viewMode: "canvas" | "stack" = userViewOverride ?? (isNarrow ? "stack" : "canvas");
+  // Track active pointer presses so keyboard/programmatic focus reveals notes
+  // without shifting the canvas underneath a live pointer click.
+  React.useEffect(() => {
+    const handlePointerDown = () => {
+      isPointerDownRef.current = true;
+    };
+    const handlePointerUp = () => {
+      isPointerDownRef.current = false;
+    };
+    window.addEventListener("pointerdown", handlePointerDown, { capture: true, passive: true });
+    window.addEventListener("pointerup", handlePointerUp, { capture: true, passive: true });
+    window.addEventListener("pointercancel", handlePointerUp, { capture: true, passive: true });
+    window.addEventListener("blur", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointerdown", handlePointerDown, { capture: true });
+      window.removeEventListener("pointerup", handlePointerUp, { capture: true });
+      window.removeEventListener("pointercancel", handlePointerUp, { capture: true });
+      window.removeEventListener("blur", handlePointerUp);
+    };
+  }, []);
 
-  const notesList = snapshot.notes.map((r) => r.note);
+  // Wheel pan & Ctrl/Meta-wheel cursor-anchored zoom in Canvas mode
+  React.useEffect(() => {
+    const el = viewportRef.current;
+    if (!el || viewMode !== "canvas") return;
+
+    const handleWheel = (event: WheelEvent) => {
+      if (isScrollableTextarea(event.target)) return;
+      event.preventDefault();
+      if (gestureOwnerRef.current.kind === "note") return;
+
+      const currentViewport = viewportSizeRef.current;
+      if (event.ctrlKey || event.metaKey) {
+        const rect = el.getBoundingClientRect();
+        const anchorX = event.clientX - rect.left;
+        const anchorY = event.clientY - rect.top;
+        const factor = Math.exp(-event.deltaY * 0.0025);
+        setCamera((prev) =>
+          zoomCameraAtPoint(prev, prev.zoom * factor, anchorX, anchorY, currentViewport)
+        );
+      } else {
+        setCamera((prev) =>
+          panCameraBy(prev, -event.deltaX, -event.deltaY, currentViewport)
+        );
+      }
+    };
+
+    el.addEventListener("wheel", handleWheel, { passive: false });
+    return () => el.removeEventListener("wheel", handleWheel);
+  }, [viewMode]);
+
+  // Clear pointer gesture refs if switching out of canvas mode
+  React.useEffect(() => {
+    if (viewMode !== "canvas") {
+      activePointersRef.current.clear();
+      pinchStateRef.current = null;
+      singlePanPointRef.current = null;
+      gestureOwnerRef.current = { kind: "idle" };
+    }
+  }, [viewMode]);
+
+  const isCanvasPanning = viewMode === "canvas" && isPanning;
+
+  const toViewportLocal = (clientX: number, clientY: number): Point2D => {
+    const rect = viewportRef.current?.getBoundingClientRect();
+    if (!rect) return { x: clientX, y: clientY };
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  };
+
+  const getPinchMetrics = (points: Point2D[]): { midpoint: Point2D; distance: number } => {
+    const [a, b] = points;
+    return {
+      midpoint: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+      distance: Math.hypot(b.x - a.x, b.y - a.y),
+    };
+  };
+
+  const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (viewMode !== "canvas") return;
+    if (e.pointerType === "mouse" && e.button !== 0 && e.button !== 1) return;
+    if (gestureOwnerRef.current.kind === "note") return;
+    if (isInteractiveGestureTarget(e.target)) return;
+
+    gestureOwnerRef.current = { kind: "background" };
+    const localPt = toViewportLocal(e.clientX, e.clientY);
+    activePointersRef.current.set(e.pointerId, localPt);
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Synthetic/emulated events may not support pointer capture
+    }
+
+    const pointers = Array.from(activePointersRef.current.values());
+    if (pointers.length === 1) {
+      singlePanPointRef.current = localPt;
+      pinchStateRef.current = null;
+      setIsPanning(true);
+    } else if (pointers.length >= 2) {
+      pinchStateRef.current = getPinchMetrics(pointers);
+      singlePanPointRef.current = null;
+      setIsPanning(true);
+    }
+  };
+
+  const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (viewMode !== "canvas") return;
+    if (gestureOwnerRef.current.kind !== "background") return;
+    if (!activePointersRef.current.has(e.pointerId)) return;
+
+    const localPt = toViewportLocal(e.clientX, e.clientY);
+    activePointersRef.current.set(e.pointerId, localPt);
+
+    const pointers = Array.from(activePointersRef.current.values());
+    const currentViewport = viewportSizeRef.current;
+
+    if (pointers.length >= 2) {
+      const nextMetrics = getPinchMetrics(pointers);
+      const prevMetrics = pinchStateRef.current;
+      pinchStateRef.current = nextMetrics;
+      if (prevMetrics && prevMetrics.distance > 1 && nextMetrics.distance > 1) {
+        const scaleRatio = nextMetrics.distance / prevMetrics.distance;
+        setCamera((prev) =>
+          applyPinchGesture(
+            prev,
+            prevMetrics.midpoint,
+            nextMetrics.midpoint,
+            scaleRatio,
+            currentViewport
+          )
+        );
+      }
+      return;
+    }
+
+    if (pointers.length === 1 && singlePanPointRef.current) {
+      const prevPt = singlePanPointRef.current;
+      const dx = localPt.x - prevPt.x;
+      const dy = localPt.y - prevPt.y;
+      singlePanPointRef.current = localPt;
+      if (dx !== 0 || dy !== 0) {
+        setCamera((prev) => panCameraBy(prev, dx, dy, currentViewport));
+      }
+    }
+  };
+
+  const handleViewportPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!activePointersRef.current.has(e.pointerId)) return;
+    activePointersRef.current.delete(e.pointerId);
+
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors on synthetic events
+    }
+
+    const remaining = Array.from(activePointersRef.current.values());
+    if (remaining.length >= 2) {
+      pinchStateRef.current = getPinchMetrics(remaining);
+      singlePanPointRef.current = null;
+    } else if (remaining.length === 1) {
+      pinchStateRef.current = null;
+      singlePanPointRef.current = remaining[0];
+    } else {
+      pinchStateRef.current = null;
+      singlePanPointRef.current = null;
+      if (gestureOwnerRef.current.kind === "background") {
+        gestureOwnerRef.current = { kind: "idle" };
+      }
+      setIsPanning(false);
+    }
+  };
+
+  const handleZoomBy = (delta: number) => {
+    const currentViewport = viewportSizeRef.current;
+    setCamera((prev) =>
+      zoomCameraAtPoint(
+        prev,
+        Math.round((prev.zoom + delta) * 100) / 100,
+        currentViewport.width / 2,
+        currentViewport.height / 2,
+        currentViewport
+      )
+    );
+  };
+
+  const handleResetZoom = () => {
+    const currentViewport = viewportSizeRef.current;
+    setCamera((prev) =>
+      zoomCameraAtPoint(
+        prev,
+        DEFAULT_ZOOM,
+        currentViewport.width / 2,
+        currentViewport.height / 2,
+        currentViewport
+      )
+    );
+  };
+
+  const handleRecenter = () => {
+    const currentViewport = viewportSizeRef.current;
+    setCamera(
+      createCenteredCamera(
+        currentViewport,
+        { x: WORLD_CENTER_X, y: WORLD_CENTER_Y },
+        DEFAULT_ZOOM
+      )
+    );
+  };
+
+  const handleViewportKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (viewMode !== "canvas") return;
+    if (e.target !== e.currentTarget) return;
+
+    const currentViewport = viewportSizeRef.current;
+    const panStep = e.shiftKey ? 160 : 64;
+
+    switch (e.key) {
+      case "ArrowLeft":
+        e.preventDefault();
+        setCamera((prev) => panCameraBy(prev, panStep, 0, currentViewport));
+        break;
+      case "ArrowRight":
+        e.preventDefault();
+        setCamera((prev) => panCameraBy(prev, -panStep, 0, currentViewport));
+        break;
+      case "ArrowUp":
+        e.preventDefault();
+        setCamera((prev) => panCameraBy(prev, 0, panStep, currentViewport));
+        break;
+      case "ArrowDown":
+        e.preventDefault();
+        setCamera((prev) => panCameraBy(prev, 0, -panStep, currentViewport));
+        break;
+      case "+":
+      case "=":
+        e.preventDefault();
+        handleZoomBy(ZOOM_STEP);
+        break;
+      case "-":
+      case "_":
+        e.preventDefault();
+        handleZoomBy(-ZOOM_STEP);
+        break;
+      case "0":
+        e.preventDefault();
+        handleResetZoom();
+        break;
+      case "Home":
+        e.preventDefault();
+        handleRecenter();
+        break;
+    }
+  };
+
+  const notesList = React.useMemo(
+    () => snapshot.notes.map((r) => r.note),
+    [snapshot.notes]
+  );
+
+  // Reveal off-screen notes via camera when keyboard/programmatic focus enters a note,
+  // without allowing native scroll or mutating note coordinates.
+  const handleSurfaceFocusCapture = (e: React.FocusEvent<HTMLDivElement>) => {
+    if (viewMode !== "canvas") return;
+    if (gestureOwnerRef.current.kind === "note") return;
+    const target = e.target;
+    if (!(target instanceof HTMLElement)) return;
+    // Ignore focus inside portals (menus, popovers, dialogs)
+    if (!e.currentTarget.contains(target)) return;
+    if (target.closest('[role="dialog"], [role="menu"]')) return;
+
+    const noteArticle = target.closest<HTMLElement>("[data-note-id]");
+    const noteId = noteArticle?.dataset.noteId;
+    if (!noteId || !noteArticle) return;
+
+    const note = notesList.find((n) => n.id === noteId);
+    if (!note) return;
+
+    // During a live pointer click, avoid shifting a partially-visible note under the pointer
+    // unless the focused control itself is completely outside the viewport.
+    if (isPointerDownRef.current && viewportRef.current) {
+      const vpRect = viewportRef.current.getBoundingClientRect();
+      const elRect = target.getBoundingClientRect();
+      const intersectsViewport =
+        elRect.right > vpRect.left &&
+        elRect.left < vpRect.right &&
+        elRect.bottom > vpRect.top &&
+        elRect.top < vpRect.bottom;
+      if (intersectsViewport) return;
+    }
+
+    const width = noteArticle.offsetWidth || NOTE_CARD_WIDTH;
+    const height = noteArticle.offsetHeight || NOTE_CARD_ESTIMATED_HEIGHT;
+    const currentViewport = viewportSizeRef.current;
+
+    setCamera((prev) =>
+      revealNoteInCamera(prev, currentViewport, {
+        x: note.x,
+        y: note.y,
+        width,
+        height,
+      })
+    );
+  };
 
   const offscreenNoteIds = React.useMemo(() => {
     if (viewMode !== "canvas") return [];
-    return getOffscreenNoteIds(notesList, viewport, scrollPos);
-  }, [notesList, scrollPos, viewMode, viewport]);
-
-  // Expand canvas bounds so any saved coordinate (0..4096) is reachable by scroll
-  const canvasDimensions = React.useMemo(() => {
-    let maxRight = Math.max(viewport.width, 960);
-    let maxBottom = Math.max(viewport.height, 640);
-    for (const note of notesList) {
-      maxRight = Math.max(maxRight, note.x + NOTE_CARD_WIDTH + 96);
-      maxBottom = Math.max(maxBottom, note.y + NOTE_CARD_ESTIMATED_HEIGHT + 96);
-    }
-    return {
-      width: Math.min(maxRight, 4096 + NOTE_CARD_WIDTH + 96),
-      height: Math.min(maxBottom, 4096 + NOTE_CARD_ESTIMATED_HEIGHT + 96),
-    };
-  }, [notesList, viewport.height, viewport.width]);
+    return getOffscreenNoteIdsForCamera(notesList, camera, viewport);
+  }, [camera, notesList, viewMode, viewport]);
 
   const handleCreate = (explicitColor?: NoteColor) => {
     const color = explicitColor ?? NOTE_COLORS[nextColorIndex % NOTE_COLORS.length];
     if (!explicitColor) {
       setNextColorIndex((prev) => (prev + 1) % NOTE_COLORS.length);
     }
-    const pos = getCascadePosition(notesList, viewport);
-    const targetX = pos.x + scrollPos.left;
-    const targetY = pos.y + scrollPos.top;
-    onCreateNote({ color, x: targetX, y: targetY });
+    const pos = getVisibleSpawnPosition(notesList, camera, viewport);
+    onCreateNote({ color, x: pos.x, y: pos.y });
   };
 
   const handleBringOffscreenIntoView = () => {
@@ -170,10 +539,13 @@ export function NoteCanvas({
     let offset = 0;
     for (const record of snapshot.notes) {
       if (!targetIds.has(record.note.id)) continue;
-      const reachable = computeReachablePosition(record.note, viewport);
-      const nextX = reachable.x + scrollPos.left + offset * 20;
-      const nextY = reachable.y + scrollPos.top + offset * 20;
-      onMoveEnd(record.note.id, nextX, nextY);
+      const reachable = computeReachablePositionForCamera(
+        record.note,
+        camera,
+        viewport,
+        offset
+      );
+      onMoveEnd(record.note.id, reachable.x, reachable.y);
       offset += 1;
     }
   };
@@ -184,20 +556,40 @@ export function NoteCanvas({
       : null;
 
   const savingCount = snapshot.notes.filter((r) => r.syncStatus === "saving").length;
-  const errorCount = snapshot.notes.filter((r) => r.syncStatus === "error").length;
+  const errorRecords = snapshot.notes.filter((r) => r.syncStatus === "error");
+  const errorCount = errorRecords.length;
+  const savedCount = snapshot.notes.filter((r) => r.syncStatus === "saved").length;
+
+  const workspaceSaveStatus =
+    savingCount > 0
+      ? "saving"
+      : errorCount > 0
+        ? "error"
+        : savedCount > 0
+          ? "saved"
+          : "idle";
+
+  const handleRetryFailedNotes = () => {
+    for (const record of errorRecords) {
+      onRetryNote(record.note.id);
+    }
+  };
+
+  const worldCenter = getViewportWorldCenter(camera, viewport);
+  const zoomPercent = Math.round(camera.zoom * 100);
 
   return (
-    <div className="flex h-dvh flex-col bg-[var(--workspace-bg)] text-foreground">
+    <div className="flex h-dvh flex-col overflow-clip bg-[var(--workspace-bg)] text-foreground">
       {/* Top workspace bar */}
       <header
-        className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b px-4 py-2.5 backdrop-blur-md"
+        className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 sm:gap-3 border-b px-3 sm:px-4 py-2.5 backdrop-blur-md"
         style={{
           backgroundColor: "var(--workspace-chrome)",
           borderColor: "var(--workspace-chrome-border)",
         }}
       >
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2 shrink-0">
             <span
               className="inline-flex size-7 items-center justify-center rounded-lg bg-[#FAF0B8] text-[#231E10] shadow-xs"
               aria-hidden="true"
@@ -212,25 +604,33 @@ export function NoteCanvas({
           <span className="hidden sm:inline-block h-4 w-px bg-white/12" aria-hidden="true" />
 
           <div
-            className="hidden sm:flex items-center gap-2 text-xs text-muted-foreground"
-            aria-live="polite"
+            className="flex items-center gap-2 text-xs text-muted-foreground min-w-0"
+            data-testid="navbar-save-status"
           >
-            <span>
+            <span className="hidden sm:inline shrink-0">
               {snapshot.notes.length}{" "}
               {snapshot.notes.length === 1 ? "note" : "notes"}
             </span>
-            {savingCount > 0 && (
-              <span className="text-amber-200/90">· Saving {savingCount}…</span>
+            {workspaceSaveStatus !== "idle" && (
+              <SaveStatus
+                status={workspaceSaveStatus}
+                errorMessage={errorRecords[0]?.error?.message}
+                onRetry={errorCount > 0 ? handleRetryFailedNotes : undefined}
+                tone="surface"
+              />
             )}
-            {errorCount > 0 && (
-              <span className="text-red-300 font-medium">
-                · {errorCount} unsaved
-              </span>
+            {savingCount > 0 && errorCount > 0 && (
+              <SaveStatus
+                status="error"
+                errorMessage={errorRecords[0]?.error?.message}
+                onRetry={handleRetryFailedNotes}
+                tone="surface"
+              />
             )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           {/* Quick color-seeded create buttons on wider viewports */}
           <div
             className="hidden md:flex items-center gap-1 rounded-lg border border-white/10 bg-black/25 px-1.5 py-1"
@@ -275,7 +675,10 @@ export function NoteCanvas({
             </button>
             <button
               type="button"
-              onClick={() => setUserViewOverride("stack")}
+              onClick={() => {
+                setIsPanning(false);
+                setUserViewOverride("stack");
+              }}
               aria-pressed={viewMode === "stack"}
               title="Stacked list (touch & narrow-screen friendly)"
               className={cn(
@@ -301,7 +704,7 @@ export function NoteCanvas({
             <RefreshCw
               className={cn(
                 "size-3.5",
-                snapshot.boardStatus === "loading" && "animate-spin"
+                snapshot.boardStatus === "loading" && "animate-spin motion-reduce:animate-none"
               )}
               aria-hidden="true"
             />
@@ -319,61 +722,123 @@ export function NoteCanvas({
         </div>
       </header>
 
-      {/* Off-screen recovery banner */}
-      {viewMode === "canvas" && offscreenNoteIds.length > 0 && (
-        <div
-          role="status"
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-300/15 bg-amber-400/8 px-4 py-1.5 text-xs text-amber-100"
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <Compass className="size-3.5 text-amber-300" aria-hidden="true" />
-            {offscreenNoteIds.length === 1
-              ? "1 note is outside the current view."
-              : `${offscreenNoteIds.length} notes are outside the current view.`}
-          </span>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={handleBringOffscreenIntoView}
-            >
-              Bring into view
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost"
-              onClick={() => setUserViewOverride("stack")}
-            >
-              Switch to list
-            </Button>
-          </div>
-        </div>
-      )}
-
       {/* Main workspace viewport */}
       <main
-        ref={scrollContainerRef}
-        onScroll={(e) => {
-          const target = e.currentTarget;
-          setScrollPos({ left: target.scrollLeft, top: target.scrollTop });
-        }}
-        className="note-canvas-surface relative flex-1 overflow-auto"
+        ref={viewportRef}
+        data-testid="note-canvas-viewport"
+        data-view-mode={viewMode}
+        data-zoom={camera.zoom.toFixed(3)}
+        data-pan-x={Math.round(camera.panX)}
+        data-pan-y={Math.round(camera.panY)}
+        data-world-center-x={Math.round(worldCenter.x)}
+        data-world-center-y={Math.round(worldCenter.y)}
+        tabIndex={viewMode === "canvas" ? 0 : undefined}
+        aria-label={
+          viewMode === "canvas"
+            ? "Sticky notes canvas. Use arrow keys to pan, plus or minus to zoom, 0 to reset zoom, Home to recenter."
+            : "Sticky notes list"
+        }
+        onKeyDown={handleViewportKeyDown}
+        onPointerDown={handleViewportPointerDown}
+        onPointerMove={handleViewportPointerMove}
+        onPointerUp={handleViewportPointerEnd}
+        onPointerCancel={handleViewportPointerEnd}
+        onLostPointerCapture={handleViewportPointerEnd}
+        className={cn(
+          "relative min-h-0 min-w-0 flex-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
+          viewMode === "canvas"
+            ? cn(
+                "overflow-clip touch-none select-none bg-[var(--workspace-bg)]",
+                isCanvasPanning ? "cursor-grabbing" : "cursor-grab"
+              )
+            : "note-canvas-surface overflow-y-auto overflow-x-hidden scrollbar-hidden"
+        )}
       >
-        {/* Loading state */}
+        {/* Floating off-screen recovery banner (never shifts canvas layout mid-gesture) */}
+        {viewMode === "canvas" && offscreenNoteIds.length > 0 && (
+          <div
+            role="status"
+            data-canvas-hud="true"
+            className="absolute top-3 left-1/2 z-20 flex w-[calc(100%-1.5rem)] max-w-xl -translate-x-1/2 flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/20 bg-[#231f14]/92 px-3 py-1.5 text-xs text-amber-100 shadow-lg backdrop-blur-md"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Compass className="size-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+              {offscreenNoteIds.length === 1
+                ? "1 note is outside the current view."
+                : `${offscreenNoteIds.length} notes are outside the current view.`}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={handleBringOffscreenIntoView}
+              >
+                Bring into view
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => setUserViewOverride("stack")}
+              >
+                Switch to list
+              </Button>
+            </div>
+          </div>
+        )}
+        {/* Canvas mode: finite 4096x4096 world layer */}
+        {viewMode === "canvas" && (
+          <div
+            data-testid="note-canvas-surface"
+            onFocusCapture={handleSurfaceFocusCapture}
+            className="note-canvas-surface absolute top-0 left-0 border border-white/10"
+            style={{
+              width: `${WORLD_WIDTH}px`,
+              height: `${WORLD_HEIGHT}px`,
+              transformOrigin: "0 0",
+              transform: `translate3d(${camera.panX}px, ${camera.panY}px, 0) scale(${camera.zoom})`,
+              willChange: isCanvasPanning ? "transform" : undefined,
+            }}
+          >
+            {snapshot.notes.map((record) => (
+              <StickyNote
+                key={record.note.id}
+                record={record}
+                mode="canvas"
+                isActive={snapshot.activeNoteId === record.note.id}
+                reducedMotion={reducedMotion}
+                onFocusNote={onFocusNote}
+                onUpdate={onUpdateNote}
+                onMoveEnd={onMoveEnd}
+                onBringToFront={onBringToFront}
+                onRetry={onRetryNote}
+                onOpenEditor={setEditingNoteId}
+                onClaimNoteGesture={claimNoteGesture}
+                onReleaseNoteGesture={releaseNoteGesture}
+                isBackgroundGestureActive={isBackgroundGestureActive}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Loading state overlay */}
         {snapshot.boardStatus === "loading" && snapshot.notes.length === 0 && (
           <div
             role="status"
             aria-live="polite"
-            className="mx-auto flex max-w-4xl flex-col gap-6 p-6 sm:p-10"
+            className={cn(
+              "mx-auto flex max-w-4xl flex-col gap-6 p-6 sm:p-10",
+              viewMode === "canvas" &&
+                "pointer-events-none absolute inset-0 z-10 overflow-hidden"
+            )}
           >
             <p className="text-sm text-muted-foreground">Loading your workspace…</p>
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {[0, 1, 2].map((index) => (
                 <div
                   key={index}
-                  className="h-52 rounded-xl border border-white/8 bg-white/[0.04] animate-pulse"
+                  className="h-52 rounded-xl border border-white/8 bg-white/[0.04] animate-pulse motion-reduce:animate-none"
                 />
               ))}
             </div>
@@ -382,7 +847,14 @@ export function NoteCanvas({
 
         {/* Unavailable / backend error state */}
         {snapshot.boardStatus === "unavailable" && (
-          <div className="mx-auto flex min-h-[60vh] max-w-md flex-col items-center justify-center gap-4 p-6 text-center">
+          <div
+            className={cn(
+              "mx-auto flex max-w-md flex-col items-center justify-center gap-4 p-6 text-center",
+              viewMode === "canvas"
+                ? "absolute inset-0 z-10 m-auto"
+                : "min-h-[60vh]"
+            )}
+          >
             <div className="inline-flex size-12 items-center justify-center rounded-2xl border border-red-400/25 bg-red-500/10 text-red-300">
               <AlertTriangle className="size-6" aria-hidden="true" />
             </div>
@@ -414,7 +886,14 @@ export function NoteCanvas({
 
         {/* Empty workspace state */}
         {snapshot.boardStatus === "ready" && snapshot.notes.length === 0 && (
-          <div className="mx-auto flex min-h-[65vh] max-w-md flex-col items-center justify-center gap-5 p-6 text-center">
+          <div
+            className={cn(
+              "mx-auto flex max-w-md flex-col items-center justify-center gap-5 p-6 text-center",
+              viewMode === "canvas"
+                ? "pointer-events-none absolute inset-0 z-10 m-auto"
+                : "min-h-[65vh]"
+            )}
+          >
             <div className="relative flex items-center justify-center">
               <div
                 className="size-16 -rotate-6 rounded-xl border border-[#DEC96A] bg-[#FAF0B8] shadow-md"
@@ -433,40 +912,15 @@ export function NoteCanvas({
                 Create your first sticky note to capture tasks, ideas, or reminders. Drag notes freely on desktop or edit them in list view on mobile.
               </p>
             </div>
-            <Button type="button" size="lg" onClick={() => handleCreate()}>
+            <Button
+              type="button"
+              size="lg"
+              className="pointer-events-auto"
+              onClick={() => handleCreate()}
+            >
               <Plus className="size-4" aria-hidden="true" />
               New note
             </Button>
-          </div>
-        )}
-
-        {/* Populated workspace: Canvas mode */}
-        {snapshot.notes.length > 0 && viewMode === "canvas" && (
-          <div
-            ref={canvasSurfaceRef}
-            data-testid="note-canvas-surface"
-            className="relative"
-            style={{
-              width: `${canvasDimensions.width}px`,
-              height: `${canvasDimensions.height}px`,
-            }}
-          >
-            {snapshot.notes.map((record) => (
-              <StickyNote
-                key={record.note.id}
-                record={record}
-                mode="canvas"
-                isActive={snapshot.activeNoteId === record.note.id}
-                reducedMotion={reducedMotion}
-                canvasBoundsRef={canvasSurfaceRef}
-                onFocusNote={onFocusNote}
-                onUpdate={onUpdateNote}
-                onMoveEnd={onMoveEnd}
-                onBringToFront={onBringToFront}
-                onRetry={onRetryNote}
-                onOpenEditor={setEditingNoteId}
-              />
-            ))}
           </div>
         )}
 
@@ -483,7 +937,6 @@ export function NoteCanvas({
                 mode="stack"
                 isActive={snapshot.activeNoteId === record.note.id}
                 reducedMotion={reducedMotion}
-                canvasBoundsRef={canvasSurfaceRef}
                 onFocusNote={onFocusNote}
                 onUpdate={onUpdateNote}
                 onMoveEnd={onMoveEnd}
@@ -492,6 +945,60 @@ export function NoteCanvas({
                 onOpenEditor={setEditingNoteId}
               />
             ))}
+          </div>
+        )}
+
+        {/* Floating zoom & recenter controls in Canvas mode */}
+        {viewMode === "canvas" && (
+          <div
+            data-canvas-hud="true"
+            role="toolbar"
+            aria-label="Canvas zoom and navigation controls"
+            className="absolute right-3 bottom-3 sm:right-4 sm:bottom-4 z-20 inline-flex items-center gap-1 rounded-xl border border-white/12 px-1.5 py-1 shadow-lg backdrop-blur-md"
+            style={{ backgroundColor: "var(--workspace-chrome)" }}
+          >
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              onClick={() => handleZoomBy(-ZOOM_STEP)}
+              disabled={camera.zoom <= MIN_ZOOM + 0.001}
+              aria-label="Zoom out"
+              title="Zoom out (-)"
+            >
+              <Minus className="size-3.5" aria-hidden="true" />
+            </Button>
+            <button
+              type="button"
+              onClick={handleResetZoom}
+              aria-label={`Reset zoom to 100% (currently ${zoomPercent}%)`}
+              title="Reset zoom to 100% (0)"
+              className="min-w-[3rem] rounded-md px-1.5 py-1 text-center text-xs font-medium tabular-nums text-foreground hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {zoomPercent}%
+            </button>
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              onClick={() => handleZoomBy(ZOOM_STEP)}
+              disabled={camera.zoom >= MAX_ZOOM - 0.001}
+              aria-label="Zoom in"
+              title="Zoom in (+)"
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+            </Button>
+            <span className="mx-0.5 h-4 w-px bg-white/12" aria-hidden="true" />
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              onClick={handleRecenter}
+              aria-label="Recenter canvas"
+              title="Recenter canvas (Home)"
+            >
+              <LocateFixed className="size-3.5" aria-hidden="true" />
+            </Button>
           </div>
         )}
       </main>
