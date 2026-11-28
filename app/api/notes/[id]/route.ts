@@ -1,17 +1,21 @@
 import { eq, sql } from "drizzle-orm";
 
+import { noteId, updateNoteInput } from "@/lib/contracts/notes-validation";
 import { getDatabase } from "@/lib/db";
 import { notes } from "@/lib/notes-schema";
 
 import { nextZIndex, stackTransaction, toDTO } from "../persistence";
-import { databaseError, errorResponse, json, readNote, updateNote, uuid } from "../request";
+import { databaseError, errorResponse, json, postgresRouteError, readNote } from "../request";
 
 export async function PATCH(request: Request, { params }: RouteContext<"/api/notes/[id]">) {
+  const disabled = postgresRouteError();
+  if (disabled) return disabled;
+
   const { id } = await params;
-  if (!uuid.safeParse(id).success) {
+  if (!noteId.safeParse(id).success) {
     return errorResponse(400, "BAD_REQUEST", "Note ID must be a valid UUID.");
   }
-  const parsed = await readNote(request, updateNote);
+  const parsed = await readNote(request, updateNoteInput);
   if (parsed.response) return parsed.response;
 
   const { bringToFront, ...fields } = parsed.data;

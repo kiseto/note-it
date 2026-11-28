@@ -3,18 +3,20 @@
 import * as React from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Layers, RotateCcw } from "lucide-react";
 import {
+  clampCoordinate,
   NOTE_LIMITS,
   NOTE_STATUSES,
   type NoteColor,
   type NoteStatus,
   type UpdateNoteRequest,
 } from "@/lib/contracts/notes";
+import { validateNotePatch } from "@/lib/contracts/notes-validation";
 import {
   WORLD_CENTER_X,
   WORLD_CENTER_Y,
   clampNoteToWorldBounds,
 } from "@/lib/canvas-viewport";
-import { clampCoordinate, formatManilaTimestamp } from "@/lib/notes-client";
+import { formatManilaTimestamp } from "@/lib/notes-client";
 import {
   NOTE_CARD_ESTIMATED_HEIGHT,
   NOTE_CARD_WIDTH,
@@ -33,6 +35,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { SaveStatus } from "@/components/shared/save-status";
 import { NoteColorPicker } from "./note-color-picker";
+import { resolveNoteEditorDraft, type NoteEditorDraft } from "./note-editor-draft";
 import { NOTE_COLOR_THEMES, NOTE_STATUS_META } from "./note-theme";
 import { cn } from "@/lib/utils";
 
@@ -86,49 +89,22 @@ function NoteEditorDialogBody({
   onRetry,
   onBringToFront,
 }: NoteEditorDialogBodyProps) {
-  const [title, setTitle] = React.useState(record.note.title);
-  const [content, setContent] = React.useState(record.note.content);
-  const [xInput, setXInput] = React.useState(String(record.note.x));
-  const [yInput, setYInput] = React.useState(String(record.note.y));
+  const [draft, setDraft] = React.useState<NoteEditorDraft>({});
 
   const { note, syncStatus, error } = record;
+  const { title, content, xInput, yInput, positionValid, patch } = resolveNoteEditorDraft(note, draft);
   const colorTheme = NOTE_COLOR_THEMES[note.color];
   const titleRemaining = NOTE_LIMITS.titleLength - title.length;
   const contentRemaining = NOTE_LIMITS.contentLength - content.length;
   const titleTooLong = titleRemaining < 0;
   const contentTooLong = contentRemaining < 0;
 
-  const parsedX = Number(xInput);
-  const parsedY = Number(yInput);
-  const positionValid =
-    xInput.trim() !== "" &&
-    yInput.trim() !== "" &&
-    Number.isInteger(parsedX) &&
-    Number.isInteger(parsedY) &&
-    parsedX >= NOTE_LIMITS.coordinateMin &&
-    parsedX <= NOTE_LIMITS.coordinateMax &&
-    parsedY >= NOTE_LIMITS.coordinateMin &&
-    parsedY <= NOTE_LIMITS.coordinateMax;
-
   const handleSaveText = (e: React.FormEvent) => {
     e.preventDefault();
-    const textPatch = {
-      ...(title !== note.title ? { title } : {}),
-      ...(content !== note.content ? { content } : {}),
-    };
-    const posChanged = positionValid && (parsedX !== note.x || parsedY !== note.y);
-    const patch: UpdateNoteRequest = posChanged
-      ? { ...textPatch, x: parsedX, y: parsedY }
-      : textPatch;
-
-    if (
-      patch.title !== undefined ||
-      patch.content !== undefined ||
-      posChanged
-    ) {
+    if (Object.keys(patch).length > 0) {
       onUpdate(note.id, patch);
     }
-    if (!titleTooLong && !contentTooLong && positionValid) {
+    if (!titleTooLong && !contentTooLong && positionValid && validateNotePatch(patch).valid) {
       onOpenChange(false);
     }
   };
@@ -148,8 +124,7 @@ function NoteEditorDialogBody({
   const handleNudge = (dx: number, dy: number) => {
     const nextX = clampCoordinate(note.x + dx);
     const nextY = clampCoordinate(note.y + dy);
-    setXInput(String(nextX));
-    setYInput(String(nextY));
+    setDraft(({ title, content }) => ({ title, content }));
     onUpdate(note.id, { x: nextX, y: nextY });
   };
 
@@ -158,8 +133,7 @@ function NoteEditorDialogBody({
       WORLD_CENTER_X - NOTE_CARD_WIDTH / 2,
       WORLD_CENTER_Y - NOTE_CARD_ESTIMATED_HEIGHT / 2
     );
-    setXInput(String(centered.x));
-    setYInput(String(centered.y));
+    setDraft(({ title, content }) => ({ title, content }));
     onUpdate(note.id, { x: centered.x, y: centered.y, bringToFront: true });
   };
 
@@ -214,7 +188,10 @@ function NoteEditorDialogBody({
             <Input
               id="editor-note-title"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                const value = e.target.value;
+                setDraft((current) => ({ ...current, title: value }));
+              }}
               placeholder="Short heading (optional)"
               aria-invalid={titleTooLong || Boolean(error?.fieldErrors?.title)}
               className="h-9"
@@ -244,7 +221,10 @@ function NoteEditorDialogBody({
             <Textarea
               id="editor-note-content"
               value={content}
-              onChange={(e) => setContent(e.target.value)}
+              onChange={(e) => {
+                const value = e.target.value;
+                setDraft((current) => ({ ...current, content: value }));
+              }}
               placeholder="Write a reminder, checklist, or quick thought…"
               rows={5}
               aria-invalid={contentTooLong || Boolean(error?.fieldErrors?.content)}
@@ -332,7 +312,10 @@ function NoteEditorDialogBody({
                   max={NOTE_LIMITS.coordinateMax}
                   step={1}
                   value={xInput}
-                  onChange={(e) => setXInput(e.target.value)}
+                  onChange={(e) => {
+                const value = e.target.value;
+                setDraft((current) => ({ ...current, x: value }));
+              }}
                   aria-invalid={!positionValid}
                   className="w-20 h-7 text-xs tabular-nums"
                 />
@@ -349,7 +332,10 @@ function NoteEditorDialogBody({
                   max={NOTE_LIMITS.coordinateMax}
                   step={1}
                   value={yInput}
-                  onChange={(e) => setYInput(e.target.value)}
+                  onChange={(e) => {
+                const value = e.target.value;
+                setDraft((current) => ({ ...current, y: value }));
+              }}
                   aria-invalid={!positionValid}
                   className="w-20 h-7 text-xs tabular-nums"
                 />

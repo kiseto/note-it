@@ -3,8 +3,12 @@ import { connection } from "next/server";
 
 import { getDatabase } from "@/lib/db";
 
+import { postgresRouteError } from "../../notes/request";
+
 export async function GET() {
   await connection();
+  const disabled = postgresRouteError();
+  if (disabled) return disabled;
 
   const headers = { "Cache-Control": "no-store" };
 

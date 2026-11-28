@@ -2,17 +2,18 @@
 
 import * as React from "react";
 import type { NoteColor, UpdateNoteRequest } from "@/lib/contracts/notes";
-import { httpNotesApi, type NotesApiAdapter } from "@/lib/notes-client";
+import type { NotesStorage } from "@/lib/contracts/notes-storage";
+import { httpNotesApi } from "@/lib/notes-client";
 import { NotesStore } from "@/lib/notes-store";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { NoteCanvas } from "./note-canvas";
 
 export interface NoteWorkspaceProps {
-  api?: NotesApiAdapter;
+  storage?: NotesStorage;
 }
 
-export function NoteWorkspace({ api = httpNotesApi }: NoteWorkspaceProps) {
-  const [store] = React.useState(() => new NotesStore(api));
+export function NoteWorkspace({ storage = httpNotesApi }: NoteWorkspaceProps) {
+  const [store] = React.useState(() => new NotesStore(storage));
 
   const snapshot = React.useSyncExternalStore(
     store.subscribe,

@@ -2,32 +2,9 @@ import "server-only";
 
 import { z } from "zod";
 
-import { NOTE_COLORS, NOTE_LIMITS, NOTE_STATUSES, type NoteErrorResponse } from "@/lib/contracts/notes";
+import type { NoteErrorResponse } from "@/lib/contracts/notes";
 import { DatabaseConfigurationError } from "@/lib/db";
-
-export const uuid = z.uuid();
-
-const plainText = (limit: number) => z.string().max(limit).refine(
-  (value) => value.isWellFormed() && !value.includes("\0"),
-  "Enter valid text without null characters.",
-);
-
-const coordinate = z.number().int().min(NOTE_LIMITS.coordinateMin).max(NOTE_LIMITS.coordinateMax);
-const fields = {
-  title: plainText(NOTE_LIMITS.titleLength).optional(),
-  content: plainText(NOTE_LIMITS.contentLength).optional(),
-  color: z.enum(NOTE_COLORS).optional(),
-  status: z.enum(NOTE_STATUSES).optional(),
-  x: coordinate.optional(),
-  y: coordinate.optional(),
-};
-const pairedPosition = ({ x, y }: { x?: number; y?: number }) => (x === undefined) === (y === undefined);
-const positionMessage = { path: ["x"], message: "Send x and y together." };
-
-export const createNote = z.strictObject({ id: uuid, ...fields }).refine(pairedPosition, positionMessage);
-export const updateNote = z.strictObject({ ...fields, bringToFront: z.literal(true).optional() })
-  .refine(pairedPosition, positionMessage)
-  .refine((value) => Object.keys(value).length > 0, "Send at least one field or action.");
+import { getNotesStorageProvider, NotesStorageConfigurationError } from "@/lib/notes-storage-provider";
 
 const headers = { "Cache-Control": "no-store" };
 
@@ -37,6 +14,16 @@ export function json(data: unknown, status = 200) {
 
 export function errorResponse(status: number, code: NoteErrorResponse["error"]["code"], message: string) {
   return json({ error: { code, message } } satisfies NoteErrorResponse, status);
+}
+
+export function postgresRouteError(): Response | undefined {
+  try {
+    if (getNotesStorageProvider() === "postgres") return;
+    return errorResponse(404, "NOT_FOUND", "PostgreSQL notes storage is disabled.");
+  } catch (error) {
+    if (!(error instanceof NotesStorageConfigurationError)) throw error;
+    return errorResponse(500, "INTERNAL_ERROR", error.message);
+  }
 }
 
 export async function readNote<T extends z.ZodType>(request: Request, schema: T) {

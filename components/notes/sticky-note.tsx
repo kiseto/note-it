@@ -78,6 +78,14 @@ export interface StickyNoteProps {
 
 const DEBOUNCE_MS = 450;
 
+const CLICKABLE_HEADER_SELECTOR =
+  'button, input, textarea, select, a, [role="menuitem"], [data-clickable="true"]';
+
+function isClickableHeaderTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(target.closest(CLICKABLE_HEADER_SELECTOR));
+}
+
 export function StickyNote({
   record,
   mode,
@@ -276,11 +284,7 @@ export function StickyNote({
         dragClickables: false,
         minimumMovement: 1,
         clickableTest: (element: Element) => {
-          return Boolean(
-            element.closest(
-              'button, input, textarea, select, a, [role="menuitem"], [data-clickable="true"]'
-            )
-          );
+          return isClickableHeaderTarget(element);
         },
         // Clamp live during user-driven drags using actual rendered note dimensions,
         // without ever silently relocating untouched legacy edge notes (e.g. 4096,4096).
@@ -303,6 +307,15 @@ export function StickyNote({
           },
         },
         onPress(event: MouseEvent | TouchEvent | PointerEvent) {
+          // GSAP Draggable still invokes onPress even when clickableTest returns true
+          // (dragClickables: false). Never claim a drag gesture or stop native pointerdown
+          // propagation on header controls, or React-delegated pointerdown handlers
+          // (such as Base UI MenuTrigger's useClick) will miss pointerType and close
+          // the menu on the subsequent click release.
+          if (isClickableHeaderTarget(event?.target ?? null)) {
+            claimedGestureRef.current = false;
+            return;
+          }
           const claim = callbacksRef.current.onClaimNoteGesture;
           if (claim && !claim(latestNoteRef.current.id)) {
             claimedGestureRef.current = false;
@@ -311,7 +324,6 @@ export function StickyNote({
           }
           claimedGestureRef.current = true;
           dragCanceledRef.current = false;
-          event?.stopPropagation?.();
           callbacksRef.current.onFocusNote(latestNoteRef.current.id);
         },
         onRelease() {

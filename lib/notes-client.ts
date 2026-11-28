@@ -1,33 +1,17 @@
+import { z } from "zod";
+
 import {
-  NOTE_COLORS,
   NOTE_ERROR_CODES,
-  NOTE_LIMITS,
-  NOTE_STATUSES,
   type CreateNoteRequest,
-  type NoteColor,
   type NoteDTO,
   type NoteErrorCode,
-  type NoteErrorResponse,
-  type NoteListResponse,
-  type NoteResponse,
-  type NoteStatus,
   type UpdateNoteRequest,
 } from "./contracts/notes";
+import { NotesStorageError, type NotesStorage } from "./contracts/notes-storage";
+import { storedNote } from "./contracts/notes-validation";
 
-export interface NotesApiAdapter {
-  listNotes: (signal?: AbortSignal) => Promise<NoteDTO[]>;
-  createNote: (payload: CreateNoteRequest, signal?: AbortSignal) => Promise<NoteDTO>;
-  updateNote: (
-    id: string,
-    payload: UpdateNoteRequest,
-    signal?: AbortSignal
-  ) => Promise<NoteDTO>;
-}
-
-export class NotesApiError extends Error {
+export class NotesApiError extends NotesStorageError {
   readonly status: number;
-  readonly code: NoteErrorCode;
-  readonly fieldErrors?: Record<string, string[]>;
   readonly isNetworkError: boolean;
 
   constructor(options: {
@@ -37,99 +21,30 @@ export class NotesApiError extends Error {
     fieldErrors?: Record<string, string[]>;
     isNetworkError?: boolean;
   }) {
-    super(options.message);
+    super(
+      options.message,
+      options.code === NOTE_ERROR_CODES.DATABASE_UNAVAILABLE ? "STORAGE_UNAVAILABLE" : options.code,
+      options.fieldErrors,
+    );
     this.name = "NotesApiError";
     this.status = options.status;
-    this.code = options.code;
-    this.fieldErrors = options.fieldErrors;
     this.isNetworkError = options.isNetworkError ?? false;
   }
 }
 
-export function isNoteColor(value: unknown): value is NoteColor {
-  return typeof value === "string" && (NOTE_COLORS as readonly string[]).includes(value);
-}
-
-export function isNoteStatus(value: unknown): value is NoteStatus {
-  return typeof value === "string" && (NOTE_STATUSES as readonly string[]).includes(value);
-}
-
-export function clampCoordinate(value: number): number {
-  if (!Number.isFinite(value)) {
-    return NOTE_LIMITS.coordinateMin;
-  }
-  const rounded = Math.round(value);
-  return Math.min(NOTE_LIMITS.coordinateMax, Math.max(NOTE_LIMITS.coordinateMin, rounded));
-}
-
-export interface NoteValidationResult {
-  valid: boolean;
-  fieldErrors: Record<string, string[]>;
-  message?: string;
-}
-
-export function validateNotePatch(
-  patch: Partial<Pick<NoteDTO, "title" | "content" | "color" | "status" | "x" | "y">>
-): NoteValidationResult {
-  const fieldErrors: Record<string, string[]> = {};
-
-  if (patch.title !== undefined && patch.title.length > NOTE_LIMITS.titleLength) {
-    fieldErrors.title = [
-      `Title must be ${NOTE_LIMITS.titleLength} characters or fewer.`,
-    ];
-  }
-
-  if (patch.content !== undefined && patch.content.length > NOTE_LIMITS.contentLength) {
-    fieldErrors.content = [
-      `Note content must be ${NOTE_LIMITS.contentLength.toLocaleString()} characters or fewer.`,
-    ];
-  }
-
-  if (patch.color !== undefined && !isNoteColor(patch.color)) {
-    fieldErrors.color = ["Choose one of the available note colors."];
-  }
-
-  if (patch.status !== undefined && !isNoteStatus(patch.status)) {
-    fieldErrors.status = ["Choose a valid note status."];
-  }
-
-  if (patch.x !== undefined || patch.y !== undefined) {
-    if (patch.x === undefined || patch.y === undefined) {
-      fieldErrors.position = ["Position updates must include both X and Y coordinates."];
-    } else {
-      if (
-        !Number.isInteger(patch.x) ||
-        patch.x < NOTE_LIMITS.coordinateMin ||
-        patch.x > NOTE_LIMITS.coordinateMax
-      ) {
-        fieldErrors.x = [
-          `X must be an integer between ${NOTE_LIMITS.coordinateMin} and ${NOTE_LIMITS.coordinateMax}.`,
-        ];
-      }
-      if (
-        !Number.isInteger(patch.y) ||
-        patch.y < NOTE_LIMITS.coordinateMin ||
-        patch.y > NOTE_LIMITS.coordinateMax
-      ) {
-        fieldErrors.y = [
-          `Y must be an integer between ${NOTE_LIMITS.coordinateMin} and ${NOTE_LIMITS.coordinateMax}.`,
-        ];
-      }
-    }
-  }
-
-  const keys = Object.keys(fieldErrors);
-  if (keys.length === 0) {
-    return { valid: true, fieldErrors: {} };
-  }
-
-  const firstMessage = fieldErrors[keys[0]]?.[0] ?? "Please check your note fields.";
-  return {
-    valid: false,
-    fieldErrors,
-    message: firstMessage,
-  };
-}
+const wireError = z.object({
+  error: z.object({
+    code: z.string().optional(),
+    message: z.string().optional(),
+    fieldErrors: z.record(z.string(), z.array(z.string())).optional(),
+  }),
+});
+const noteResponse = z.object({ data: storedNote });
+const noteListResponse = z.object({
+  data: z.array(storedNote).refine(
+    (notes) => new Set(notes.map(({ id }) => id.toLowerCase())).size === notes.length,
+  ),
+});
 
 function isErrorCode(value: unknown): value is NoteErrorCode {
   return (
@@ -171,20 +86,21 @@ function fallbackMessageForStatus(status: number): string {
 async function parseErrorResponse(response: Response): Promise<NotesApiError> {
   const status = response.status;
   try {
-    const body = (await response.json()) as Partial<NoteErrorResponse>;
-    if (body && body.error && typeof body.error === "object") {
-      const code = isErrorCode(body.error.code)
-        ? body.error.code
+    const parsed = wireError.safeParse(await response.json());
+    if (parsed.success) {
+      const { error } = parsed.data;
+      const code = isErrorCode(error.code)
+        ? error.code
         : fallbackCodeForStatus(status);
       const message =
-        typeof body.error.message === "string" && body.error.message.trim().length > 0
-          ? body.error.message
+        typeof error.message === "string" && error.message.trim().length > 0
+          ? error.message
           : fallbackMessageForStatus(status);
       return new NotesApiError({
         status,
         code,
         message,
-        fieldErrors: body.error.fieldErrors,
+        fieldErrors: error.fieldErrors,
       });
     }
   } catch {
@@ -203,7 +119,8 @@ async function parseErrorResponse(response: Response): Promise<NotesApiError> {
 async function requestJson<T>(
   input: string,
   init: RequestInit,
-  fetchImpl: typeof fetch = fetch
+  schema: z.ZodType<T>,
+  fetchImpl: typeof fetch
 ): Promise<T> {
   let response: Response;
   try {
@@ -232,36 +149,50 @@ async function requestJson<T>(
     throw await parseErrorResponse(response);
   }
 
+  let body: unknown;
   try {
-    return (await response.json()) as T;
+    body = await response.json();
   } catch {
-    throw new NotesApiError({
-      status: response.status,
-      code: NOTE_ERROR_CODES.INTERNAL_ERROR,
-      message: "Received an unreadable response from the notes service.",
-    });
+    throw invalidResponse(response.status);
   }
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) throw invalidResponse(response.status);
+  return parsed.data;
 }
 
-export function createHttpNotesApi(fetchImpl: typeof fetch = fetch): NotesApiAdapter {
+function invalidResponse(status: number) {
+  return new NotesApiError({
+    status,
+    code: NOTE_ERROR_CODES.INTERNAL_ERROR,
+    message: "Received an invalid response from the notes service.",
+  });
+}
+
+function confirmationFor(id: string) {
+  return noteResponse.refine(({ data }) => data.id.toLowerCase() === id.toLowerCase());
+}
+
+export function createHttpNotesApi(fetchImpl: typeof fetch = fetch): NotesStorage {
   return {
     async listNotes(signal?: AbortSignal): Promise<NoteDTO[]> {
-      const payload = await requestJson<NoteListResponse>(
+      const payload = await requestJson(
         "/api/notes",
         { method: "GET", signal },
+        noteListResponse,
         fetchImpl
       );
-      return Array.isArray(payload.data) ? payload.data : [];
+      return payload.data;
     },
 
     async createNote(payload: CreateNoteRequest, signal?: AbortSignal): Promise<NoteDTO> {
-      const response = await requestJson<NoteResponse>(
+      const response = await requestJson(
         "/api/notes",
         {
           method: "POST",
           body: JSON.stringify(payload),
           signal,
         },
+        confirmationFor(payload.id),
         fetchImpl
       );
       return response.data;
@@ -272,13 +203,14 @@ export function createHttpNotesApi(fetchImpl: typeof fetch = fetch): NotesApiAda
       payload: UpdateNoteRequest,
       signal?: AbortSignal
     ): Promise<NoteDTO> {
-      const response = await requestJson<NoteResponse>(
+      const response = await requestJson(
         `/api/notes/${encodeURIComponent(id)}`,
         {
           method: "PATCH",
           body: JSON.stringify(payload),
           signal,
         },
+        confirmationFor(id),
         fetchImpl
       );
       return response.data;
@@ -286,7 +218,7 @@ export function createHttpNotesApi(fetchImpl: typeof fetch = fetch): NotesApiAda
   };
 }
 
-export const httpNotesApi: NotesApiAdapter = createHttpNotesApi();
+export const httpNotesApi = createHttpNotesApi();
 
 export function formatManilaTimestamp(isoString: string): string {
   const date = new Date(isoString);

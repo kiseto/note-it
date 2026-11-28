@@ -1,14 +1,17 @@
 import { asc, eq } from "drizzle-orm";
 import { connection } from "next/server";
 
+import { createNoteInput } from "@/lib/contracts/notes-validation";
 import { getDatabase } from "@/lib/db";
 import { notes } from "@/lib/notes-schema";
 
 import { nextZIndex, stackTransaction, toDTO } from "./persistence";
-import { createNote, databaseError, json, readNote } from "./request";
+import { databaseError, json, postgresRouteError, readNote } from "./request";
 
 export async function GET() {
   await connection();
+  const disabled = postgresRouteError();
+  if (disabled) return disabled;
 
   try {
     const rows = await getDatabase().select().from(notes).orderBy(asc(notes.zIndex), asc(notes.id));
@@ -19,7 +22,10 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const parsed = await readNote(request, createNote);
+  const disabled = postgresRouteError();
+  if (disabled) return disabled;
+
+  const parsed = await readNote(request, createNoteInput);
   if (parsed.response) return parsed.response;
 
   try {

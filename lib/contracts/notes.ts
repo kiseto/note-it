@@ -20,6 +20,14 @@ export const NOTE_DEFAULTS = {
   y: 0,
 } as const;
 
+export function clampCoordinate(value: number): number {
+  if (!Number.isFinite(value)) {
+    return NOTE_LIMITS.coordinateMin;
+  }
+  const rounded = Math.round(value);
+  return Math.min(NOTE_LIMITS.coordinateMax, Math.max(NOTE_LIMITS.coordinateMin, rounded));
+}
+
 interface NoteFields {
   title: string;
   content: string;

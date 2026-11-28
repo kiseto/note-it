@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  clampCoordinate,
   NOTE_DEFAULTS,
   NOTE_ERROR_CODES,
   NOTE_LIMITS,
@@ -10,10 +11,9 @@ import {
 } from "./contracts/notes";
 import {
   NotesApiError,
-  clampCoordinate,
   createHttpNotesApi,
-  type NotesApiAdapter,
 } from "./notes-client";
+import type { NotesStorage } from "./contracts/notes-storage";
 import {
   NotesStore,
   computeReachablePosition,
@@ -27,7 +27,7 @@ interface MockRequestLog {
   payload?: unknown;
 }
 
-class ContractMockBackend implements NotesApiAdapter {
+class ContractMockBackend implements NotesStorage {
   readonly notes = new Map<string, NoteDTO>();
   readonly requests: MockRequestLog[] = [];
   private zCounter = 1;
@@ -267,7 +267,7 @@ describe("createHttpNotesApi (same-origin fetch adapter)", () => {
       () => offlineApi.listNotes(),
       (err: unknown) => {
         assert.ok(err instanceof NotesApiError);
-        assert.equal(err.code, NOTE_ERROR_CODES.DATABASE_UNAVAILABLE);
+        assert.equal(err.code, "STORAGE_UNAVAILABLE");
         assert.equal(err.isNetworkError, true);
         return true;
       }
@@ -352,7 +352,7 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
 
     const failed = store.getSnapshot().notes[0];
     assert.equal(failed.syncStatus, "error");
-    assert.equal(failed.isCreatedOnServer, false);
+    assert.equal(failed.isPersisted, false);
     assert.equal(failed.note.title, "Draft note");
 
     // Retry reuses the exact same UUID
@@ -361,7 +361,7 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
 
     const recovered = store.getSnapshot().notes[0];
     assert.equal(recovered.syncStatus, "saved");
-    assert.equal(recovered.isCreatedOnServer, true);
+    assert.equal(recovered.isPersisted, true);
 
     const postRequests = backend.requests.filter((r) => r.method === "POST");
     assert.equal(postRequests.length, 2);
@@ -537,7 +537,7 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
 
     // Server committed original note, but client lost the response
     assert.equal(backend.notes.get(id)?.title, "Original");
-    assert.equal(store.getSnapshot().notes[0].isCreatedOnServer, false);
+    assert.equal(store.getSnapshot().notes[0].isPersisted, false);
     assert.equal(store.getSnapshot().notes[0].syncStatus, "error");
 
     // Simulate unrelated server-side changes on fields the user did not edit locally
@@ -586,7 +586,7 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
     // After replay resolves and while follow-up PATCH is in flight:
     // must NOT say "saved", must preserve local edits AND unrelated server fields
     const midRecord = store.getSnapshot().notes[0];
-    assert.equal(midRecord.isCreatedOnServer, true);
+    assert.equal(midRecord.isPersisted, true);
     assert.equal(midRecord.syncStatus, "saving");
     assert.equal(midRecord.hasUnsavedChanges, true);
     assert.equal(midRecord.note.title, "Edited during replay");
@@ -658,7 +658,7 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
     await store.waitForAll();
 
     const failedRecord = store.getSnapshot().notes[0];
-    assert.equal(failedRecord.isCreatedOnServer, true);
+    assert.equal(failedRecord.isPersisted, true);
     assert.equal(failedRecord.syncStatus, "error");
     assert.equal(failedRecord.hasUnsavedChanges, true);
     assert.equal(failedRecord.note.title, "Must persist on retry");
@@ -733,7 +733,7 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
     const refreshedNote = store.getSnapshot().notes.find((r) => r.note.id === existingId)!;
     assert.equal(store.getSnapshot().notes.length, 2);
     assert.equal(refreshedNote.syncStatus, "error");
-    assert.equal(refreshedNote.error?.code, NOTE_ERROR_CODES.DATABASE_UNAVAILABLE);
+    assert.equal(refreshedNote.error?.code, "STORAGE_UNAVAILABLE");
     assert.equal(refreshedNote.hasUnsavedChanges, true);
     assert.equal(refreshedNote.note.title, "Unsaved local title");
     assert.equal(refreshedNote.note.status, "done");
@@ -783,7 +783,7 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
     store.updateNote(id, { title: "Edited while unconfirmed" });
     await store.waitForAll();
 
-    assert.equal(store.getSnapshot().notes[0].isCreatedOnServer, false);
+    assert.equal(store.getSnapshot().notes[0].isPersisted, false);
     assert.equal(store.getSnapshot().notes[0].syncStatus, "error");
 
     // Server also has an unrelated color change; user clicks Refresh
@@ -793,7 +793,7 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
     await store.loadNotes();
 
     const afterRefresh = store.getSnapshot().notes[0];
-    assert.equal(afterRefresh.isCreatedOnServer, true);
+    assert.equal(afterRefresh.isPersisted, true);
     assert.equal(afterRefresh.syncStatus, "error");
     assert.equal(afterRefresh.hasUnsavedChanges, true);
     assert.equal(afterRefresh.note.title, "Edited while unconfirmed");
@@ -987,7 +987,7 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
 
     const afterStaleGet = store.getSnapshot().notes.find((r) => r.note.id === noteId)!;
     assert.equal(afterStaleGet.syncStatus, "error");
-    assert.equal(afterStaleGet.error?.code, NOTE_ERROR_CODES.DATABASE_UNAVAILABLE);
+    assert.equal(afterStaleGet.error?.code, "STORAGE_UNAVAILABLE");
     assert.equal(afterStaleGet.hasUnsavedChanges, true);
     assert.equal(afterStaleGet.note.title, "A");
     assert.equal(afterStaleGet.note.color, "peach");
@@ -1095,7 +1095,7 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
 
     const afterOverlappingGet = store.getSnapshot().notes.find((r) => r.note.id === noteId)!;
     assert.equal(afterOverlappingGet.syncStatus, "error");
-    assert.equal(afterOverlappingGet.error?.code, NOTE_ERROR_CODES.DATABASE_UNAVAILABLE);
+    assert.equal(afterOverlappingGet.error?.code, "STORAGE_UNAVAILABLE");
     assert.equal(afterOverlappingGet.hasUnsavedChanges, true);
     assert.equal(afterOverlappingGet.note.title, "A");
     assert.equal(afterOverlappingGet.note.color, "lavender");
@@ -1123,5 +1123,121 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
     const reloadedNote = reloadedStore.getSnapshot().notes.find((r) => r.note.id === noteId)!;
     assert.equal(reloadedNote.note.title, "A");
     assert.equal(reloadedNote.note.color, "lavender");
+  });
+});
+
+describe("storage boundary regressions", () => {
+  const note: NoteDTO = {
+    ...NOTE_DEFAULTS,
+    id: "11111111-1111-4111-8111-111111111111",
+    title: "Confirmed",
+    zIndex: 1,
+    createdAt: "2026-11-24T09:00:00.000Z",
+    updatedAt: "2026-11-24T09:00:00.000Z",
+  };
+
+  it("keeps confirmed notes when a success response contains an invalid list", async () => {
+    let response: unknown = { data: [note] };
+    const store = new NotesStore(createHttpNotesApi(async () => Response.json(response)));
+    await store.loadNotes();
+
+    for (const malformed of [{}, { data: [note, { ...note, x: null }] }, { data: [note, note] }]) {
+      response = malformed;
+      await store.loadNotes();
+      assert.equal(store.getSnapshot().boardStatus, "unavailable");
+      assert.deepEqual(store.getSnapshot().notes.map((record) => record.note), [note]);
+    }
+
+    response = { data: [] };
+    await store.loadNotes();
+    assert.equal(store.getSnapshot().boardStatus, "ready");
+    assert.deepEqual(store.getSnapshot().notes, []);
+  });
+
+  it("retains an unconfirmed edit for retry on a malformed or mismatched PATCH response", async () => {
+    const edited = { ...note, title: "Changed" };
+    let response: unknown = {};
+    const store = new NotesStore(createHttpNotesApi(async (_url, init) =>
+      Response.json(init?.method === "GET" ? { data: [note] } : response)
+    ));
+    await store.loadNotes();
+    store.updateNote(note.id, { title: edited.title });
+    await store.waitForAll();
+
+    for (const next of [{ data: { ...edited, id: "22222222-2222-4222-8222-222222222222" } }, { data: edited }]) {
+      const [failed] = store.getSnapshot().notes;
+      assert.equal(failed.syncStatus, "error");
+      assert.deepEqual(failed.confirmed, note);
+      assert.deepEqual(failed.note, edited);
+      assert.equal(failed.hasUnsavedChanges, true);
+      response = next;
+      store.retryNote(note.id);
+      await store.waitForAll();
+    }
+
+    const [saved] = store.getSnapshot().notes;
+    assert.equal(saved.syncStatus, "saved");
+    assert.deepEqual(saved.confirmed, edited);
+    assert.equal(saved.hasUnsavedChanges, false);
+  });
+
+  it("rejects an invalid create confirmation and accepts PostgreSQL's lowercase UUID", async () => {
+    const lowerCase = { ...note, id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
+    let response: unknown = { data: { ...lowerCase, updatedAt: "bad date" } };
+    const api = createHttpNotesApi(async () => Response.json(response, { status: 201 }));
+    const payload = { id: lowerCase.id.toUpperCase() };
+    await assert.rejects(() => api.createNote(payload), { code: "INTERNAL_ERROR" });
+
+    response = { data: lowerCase };
+    assert.deepEqual(await api.createNote(payload), lowerCase);
+  });
+
+  it("leaves a clean retry alone, including after refresh confirms an ambiguous write", async () => {
+    const backend = new ContractMockBackend();
+    backend.seed(note);
+    const store = new NotesStore(backend);
+    await store.loadNotes();
+
+    store.retryNote(note.id);
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "idle");
+    assert.equal(backend.requests.length, 1);
+
+    backend.setFailAfterUpdateCommit(new NotesApiError({
+      code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+      status: 503,
+      message: "Lost response",
+    }));
+    store.updateNote(note.id, { title: "Committed" });
+    await store.waitForAll();
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "error");
+    await store.loadNotes();
+
+    store.retryNote(note.id);
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "idle");
+    assert.equal(store.getSnapshot().notes[0].confirmed?.title, "Committed");
+    assert.deepEqual(backend.requests.map(({ method }) => method), ["GET", "PATCH", "GET"]);
+  });
+
+  it("blocks malformed Unicode without a write and saves corrected well-formed text", async () => {
+    const backend = new ContractMockBackend();
+    backend.seed(note);
+    const store = new NotesStore(backend);
+    await store.loadNotes();
+
+    for (const invalid of ["nul\0", "\ud800"]) {
+      store.updateNote(note.id, { title: invalid });
+      await store.waitForAll();
+      const [record] = store.getSnapshot().notes;
+      assert.equal(record.syncStatus, "error");
+      assert.equal(record.error?.code, "VALIDATION_ERROR");
+      assert.ok(record.error?.fieldErrors?.title?.length);
+      assert.deepEqual(record.confirmed, note);
+    }
+    assert.deepEqual(backend.requests.map(({ method }) => method), ["GET"]);
+
+    store.updateNote(note.id, { title: "Valid 🌱" });
+    await store.waitForAll();
+    assert.equal(store.getSnapshot().notes[0].confirmed?.title, "Valid 🌱");
+    assert.deepEqual(backend.requests.map(({ method }) => method), ["GET", "PATCH"]);
   });
 });

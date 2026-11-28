@@ -1,18 +1,14 @@
 import {
+  clampCoordinate,
   NOTE_DEFAULTS,
-  NOTE_ERROR_CODES,
   type CreateNoteRequest,
   type NoteColor,
   type NoteDTO,
   type NoteStatus,
   type UpdateNoteRequest,
 } from "./contracts/notes";
-import {
-  NotesApiError,
-  clampCoordinate,
-  validateNotePatch,
-  type NotesApiAdapter,
-} from "./notes-client";
+import { NotesStorageError, type NotesStorage } from "./contracts/notes-storage";
+import { validateNotePatch } from "./contracts/notes-validation";
 
 export type NoteSyncStatus = "idle" | "saving" | "saved" | "error";
 export type BoardStatus = "loading" | "ready" | "unavailable";
@@ -28,7 +24,7 @@ export interface NoteErrorState {
 export interface NoteRecord {
   note: NoteDTO;
   confirmed: NoteDTO | null;
-  isCreatedOnServer: boolean;
+  isPersisted: boolean;
   syncStatus: NoteSyncStatus;
   error: NoteErrorState | null;
   hasUnsavedChanges: boolean;
@@ -44,7 +40,7 @@ export interface NotesWorkspaceSnapshot {
 interface InternalNoteState {
   note: NoteDTO;
   confirmed: NoteDTO | null;
-  isCreatedOnServer: boolean;
+  isPersisted: boolean;
   syncStatus: NoteSyncStatus;
   error: NoteErrorState | null;
   inFlight: boolean;
@@ -196,7 +192,7 @@ function applyOverlayToServerNote(
 }
 
 function toNoteError(error: unknown): NoteErrorState {
-  if (error instanceof NotesApiError) {
+  if (error instanceof NotesStorageError) {
     return {
       code: error.code,
       message: error.message,
@@ -205,12 +201,12 @@ function toNoteError(error: unknown): NoteErrorState {
   }
   if (error instanceof Error) {
     return {
-      code: NOTE_ERROR_CODES.INTERNAL_ERROR,
+      code: "INTERNAL_ERROR",
       message: error.message || "Could not save your changes.",
     };
   }
   return {
-    code: NOTE_ERROR_CODES.INTERNAL_ERROR,
+    code: "INTERNAL_ERROR",
     message: "Could not save your changes.",
   };
 }
@@ -278,7 +274,7 @@ export function computeReachablePosition(
 }
 
 export class NotesStore {
-  private readonly api: NotesApiAdapter;
+  private readonly storage: NotesStorage;
   private readonly idGenerator: () => string;
   private boardStatus: BoardStatus = "loading";
   private boardError: string | null = null;
@@ -290,8 +286,8 @@ export class NotesStore {
   private writeEpoch = 0;
   private loadRequestSeq = 0;
 
-  constructor(api: NotesApiAdapter, options?: { generateId?: () => string }) {
-    this.api = api;
+  constructor(storage: NotesStorage, options?: { generateId?: () => string }) {
+    this.storage = storage;
     this.idGenerator = options?.generateId ?? generateUuid;
     this.snapshot = this.buildSnapshot();
   }
@@ -320,11 +316,11 @@ export class NotesStore {
       .map<NoteRecord>((entry) => ({
         note: entry.note,
         confirmed: entry.confirmed,
-        isCreatedOnServer: entry.isCreatedOnServer,
+        isPersisted: entry.isPersisted,
         syncStatus: entry.syncStatus,
         error: entry.error,
         hasUnsavedChanges:
-          !entry.isCreatedOnServer ||
+          !entry.isPersisted ||
           entry.inFlight ||
           hasPatchFields(entry.pendingPatch) ||
           entry.syncStatus === "error",
@@ -369,7 +365,7 @@ export class NotesStore {
     this.emit();
 
     try {
-      const serverNotes = await this.api.listNotes();
+      const serverNotes = await this.storage.listNotes();
       if (loadId !== this.loadRequestSeq) {
         return;
       }
@@ -384,7 +380,7 @@ export class NotesStore {
           this.entries.set(dto.id, {
             note: { ...dto },
             confirmed: { ...dto },
-            isCreatedOnServer: true,
+            isPersisted: true,
             syncStatus: "idle",
             error: null,
             inFlight: false,
@@ -415,13 +411,13 @@ export class NotesStore {
           existing.lastWriteActivityEpoch > loadStartEpoch;
 
         // Unconfirmed local draft whose UUID already exists on server (e.g. after ambiguous create)
-        if (!existing.isCreatedOnServer) {
+        if (!existing.isPersisted) {
           if (existing.inFlight) {
             // Retain identity and let the in-flight POST finish and reconcile cleanly
             continue;
           }
 
-          existing.isCreatedOnServer = true;
+          existing.isPersisted = true;
           existing.confirmed = { ...dto };
           if (overlappedWrite) {
             existing.note = applyOverlayToServerNote(
@@ -494,7 +490,7 @@ export class NotesStore {
           continue;
         }
         const shouldPreserve =
-          !existing.isCreatedOnServer ||
+          !existing.isPersisted ||
           existing.inFlight ||
           hasPatchFields(existing.pendingPatch) ||
           existing.syncStatus === "error" ||
@@ -552,12 +548,12 @@ export class NotesStore {
     const entry: InternalNoteState = {
       note: draft,
       confirmed: null,
-      isCreatedOnServer: false,
+      isPersisted: false,
       syncStatus: validation.valid ? "saving" : "error",
       error: validation.valid
         ? null
         : {
-            code: NOTE_ERROR_CODES.VALIDATION_ERROR,
+            code: "VALIDATION_ERROR",
             message: validation.message ?? "Invalid note values.",
             fieldErrors: validation.fieldErrors,
           },
@@ -657,7 +653,7 @@ export class NotesStore {
     if (!validation.valid) {
       entry.syncStatus = "error";
       entry.error = {
-        code: NOTE_ERROR_CODES.VALIDATION_ERROR,
+        code: "VALIDATION_ERROR",
         message: validation.message ?? "Please fix the highlighted fields.",
         fieldErrors: validation.fieldErrors,
       };
@@ -724,7 +720,7 @@ export class NotesStore {
 
   retryNote(id: string): void {
     const entry = this.entries.get(id);
-    if (!entry) return;
+    if (!entry || entry.inFlight || (entry.isPersisted && !hasPatchFields(entry.pendingPatch))) return;
 
     const validation = validateNotePatch({
       title: entry.note.title,
@@ -738,7 +734,7 @@ export class NotesStore {
     if (!validation.valid) {
       entry.syncStatus = "error";
       entry.error = {
-        code: NOTE_ERROR_CODES.VALIDATION_ERROR,
+        code: "VALIDATION_ERROR",
         message: validation.message ?? "Please fix the highlighted fields.",
         fieldErrors: validation.fieldErrors,
       };
@@ -797,7 +793,7 @@ export class NotesStore {
         entry.inFlight = false;
         entry.syncStatus = "error";
         entry.error = {
-          code: NOTE_ERROR_CODES.VALIDATION_ERROR,
+          code: "VALIDATION_ERROR",
           message: validation.message ?? "Invalid note fields.",
           fieldErrors: validation.fieldErrors,
         };
@@ -806,7 +802,7 @@ export class NotesStore {
       }
 
       // Case 1: Initial creation (or create retry using the exact same UUID)
-      if (!entry.isCreatedOnServer) {
+      if (!entry.isPersisted) {
         const createPayload: CreateNoteRequest = {
           id: entry.note.id,
           title: entry.note.title,
@@ -824,9 +820,9 @@ export class NotesStore {
         this.emit();
 
         try {
-          const confirmed = await this.api.createNote(createPayload);
+          const confirmed = await this.storage.createNote(createPayload);
           entry.inFlight = false;
-          entry.isCreatedOnServer = true;
+          entry.isPersisted = true;
           entry.confirmed = confirmed;
           entry.lastConfirmedEpoch = ++this.writeEpoch;
           entry.lastWriteActivityEpoch = entry.lastConfirmedEpoch;
@@ -881,7 +877,7 @@ export class NotesStore {
       this.emit();
 
       try {
-        const confirmed = await this.api.updateNote(id, payload);
+        const confirmed = await this.storage.updateNote(id, payload);
         entry.inFlight = false;
         entry.inFlightPatch = null;
         entry.confirmed = confirmed;
