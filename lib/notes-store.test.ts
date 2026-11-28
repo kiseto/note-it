@@ -1218,6 +1218,47 @@ describe("storage boundary regressions", () => {
     assert.deepEqual(backend.requests.map(({ method }) => method), ["GET", "PATCH", "GET"]);
   });
 
+  it("keeps an unchanged save visible during background reconciliation", async () => {
+    const backend = new ContractMockBackend();
+    const store = new NotesStore(backend);
+    await store.loadNotes();
+    const id = store.createNote({ title: "Confirmed locally" });
+    await store.waitForAll();
+
+    const refresh = store.loadNotes({ background: true });
+    assert.equal(store.getSnapshot().boardStatus, "ready");
+    await refresh;
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "saved");
+
+    await backend.updateNote(id, { title: "Changed in another workspace" });
+    await store.loadNotes({ background: true });
+    assert.equal(store.getSnapshot().notes[0].note.title, "Changed in another workspace");
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "idle");
+
+    store.updateNote(id, { title: "Saved again" });
+    await store.waitForAll();
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "saved");
+    await store.loadNotes();
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "idle");
+  });
+
+  it("keeps a canonical UUID addressable after create confirmation and refresh", async () => {
+    const backend = new ContractMockBackend();
+    const store = new NotesStore(backend);
+    const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+    assert.equal(store.createNote({ id: id.toUpperCase() }), id);
+    await store.waitForAll();
+    store.updateNote(store.getSnapshot().notes[0].note.id, { title: "Edited after create" });
+    await store.waitForAll();
+    await store.loadNotes();
+
+    assert.deepEqual(store.getSnapshot().notes.map(({ note }) => [note.id, note.title]), [
+      [id, "Edited after create"],
+    ]);
+    assert.equal(backend.requests.find(({ method }) => method === "POST")?.id, id);
+  });
+
   it("blocks malformed Unicode without a write and saves corrected well-formed text", async () => {
     const backend = new ContractMockBackend();
     backend.seed(note);

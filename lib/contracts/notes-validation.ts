@@ -42,14 +42,18 @@ export function validateNotePatch(patch: unknown) {
   const result = noteDraftFields.safeParse(patch);
   if (result.success) return { valid: true as const };
 
+  return {
+    valid: false as const,
+    fieldErrors: noteFieldErrors(result.error),
+    message: result.error.issues[0]?.message ?? "Please check your note fields.",
+  };
+}
+
+export function noteFieldErrors(error: z.ZodError): Record<string, string[]> {
   const fieldErrors: Record<string, string[]> = {};
-  for (const issue of result.error.issues) {
+  for (const issue of error.issues) {
     const key = String(issue.path[0] ?? "_");
     (fieldErrors[key] ??= []).push(issue.message);
   }
-  return {
-    valid: false as const,
-    fieldErrors,
-    message: result.error.issues[0]?.message ?? "Please check your note fields.",
-  };
+  return fieldErrors;
 }

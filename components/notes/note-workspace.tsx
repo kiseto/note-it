@@ -2,18 +2,32 @@
 
 import * as React from "react";
 import type { NoteColor, UpdateNoteRequest } from "@/lib/contracts/notes";
-import type { NotesStorage } from "@/lib/contracts/notes-storage";
+import type {
+  NotesStorage,
+  NotesStorageProvider,
+} from "@/lib/contracts/notes-storage";
 import { httpNotesApi } from "@/lib/notes-client";
+import {
+  createIndexedDbNotesStorage,
+  observeIndexedDbNotes,
+} from "@/lib/notes-indexeddb";
 import { NotesStore } from "@/lib/notes-store";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { NoteCanvas } from "./note-canvas";
 
 export interface NoteWorkspaceProps {
+  provider?: NotesStorageProvider;
   storage?: NotesStorage;
 }
 
-export function NoteWorkspace({ storage = httpNotesApi }: NoteWorkspaceProps) {
-  const [store] = React.useState(() => new NotesStore(storage));
+export function NoteWorkspace({
+  provider = "indexeddb",
+  storage,
+}: NoteWorkspaceProps) {
+  const [store] = React.useState(() => new NotesStore(
+    storage ?? (provider === "postgres" ? httpNotesApi : createIndexedDbNotesStorage())
+  ));
+  const observeIndexedDb = !storage && provider === "indexeddb";
 
   const snapshot = React.useSyncExternalStore(
     store.subscribe,
@@ -22,8 +36,12 @@ export function NoteWorkspace({ storage = httpNotesApi }: NoteWorkspaceProps) {
   );
 
   React.useEffect(() => {
+    const unsubscribe = observeIndexedDb
+      ? observeIndexedDbNotes(() => { void store.loadNotes({ background: true }); })
+      : undefined;
     void store.loadNotes();
-  }, [store]);
+    return unsubscribe;
+  }, [observeIndexedDb, store]);
 
   const handleRefresh = React.useCallback(() => {
     void store.loadNotes();

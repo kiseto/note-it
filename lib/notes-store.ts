@@ -83,6 +83,20 @@ function generateUuid(): string {
   });
 }
 
+function matchesConfirmedNote(current: NoteDTO, confirmed: NoteDTO | null): boolean {
+  return confirmed !== null &&
+    current.id === confirmed.id &&
+    current.title === confirmed.title &&
+    current.content === confirmed.content &&
+    current.color === confirmed.color &&
+    current.status === confirmed.status &&
+    current.x === confirmed.x &&
+    current.y === confirmed.y &&
+    current.zIndex === confirmed.zIndex &&
+    current.createdAt === confirmed.createdAt &&
+    current.updatedAt === confirmed.updatedAt;
+}
+
 function sortNotes(a: InternalNoteState, b: InternalNoteState): number {
   if (a.note.zIndex !== b.note.zIndex) {
     return a.note.zIndex - b.note.zIndex;
@@ -350,7 +364,7 @@ export class NotesStore {
     this.emit();
   }
 
-  async loadNotes(): Promise<void> {
+  async loadNotes({ background = false }: { background?: boolean } = {}): Promise<void> {
     const loadId = ++this.loadRequestSeq;
     const loadStartEpoch = this.writeEpoch;
     const inFlightIdsAtLoadStart = new Set<string>();
@@ -360,9 +374,11 @@ export class NotesStore {
       }
     }
 
-    this.boardStatus = "loading";
-    this.boardError = null;
-    this.emit();
+    if (!background) {
+      this.boardStatus = "loading";
+      this.boardError = null;
+      this.emit();
+    }
 
     try {
       const serverNotes = await this.storage.listNotes();
@@ -478,9 +494,11 @@ export class NotesStore {
           continue;
         }
 
+        const keepSaved = background && existing.syncStatus === "saved" &&
+          matchesConfirmedNote(dto, existing.confirmed);
         existing.note = { ...dto };
         existing.confirmed = { ...dto };
-        existing.syncStatus = "idle";
+        existing.syncStatus = keepSaved ? "saved" : "idle";
         existing.error = null;
       }
 
@@ -517,7 +535,7 @@ export class NotesStore {
   }
 
   createNote(input: CreateNoteInput = {}): string {
-    const id = input.id ?? this.idGenerator();
+    const id = (input.id ?? this.idGenerator()).toLowerCase();
     const x = clampCoordinate(input.x ?? NOTE_DEFAULTS.x);
     const y = clampCoordinate(input.y ?? NOTE_DEFAULTS.y);
     const nowIso = new Date().toISOString();
