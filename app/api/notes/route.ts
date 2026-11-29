@@ -1,0 +1,44 @@
+import { asc, eq } from "drizzle-orm";
+import { connection } from "next/server";
+
+import { createNoteInput } from "@/lib/contracts/notes-validation";
+import { withDatabaseTransaction } from "@/lib/db";
+import { notes } from "@/lib/notes-schema";
+
+import { nextZIndex, stackTransaction, toDTO } from "./persistence";
+import { databaseError, json, postgresRouteError, readNote } from "./request";
+
+export async function GET() {
+  await connection();
+  const disabled = postgresRouteError();
+  if (disabled) return disabled;
+
+  try {
+    const rows = await withDatabaseTransaction((tx) =>
+      tx.select().from(notes).orderBy(asc(notes.zIndex), asc(notes.id)),
+    );
+    return json({ data: rows.map(toDTO) });
+  } catch (error) {
+    return databaseError(error);
+  }
+}
+
+export async function POST(request: Request) {
+  const disabled = postgresRouteError();
+  if (disabled) return disabled;
+
+  const parsed = await readNote(request, createNoteInput);
+  if (parsed.response) return parsed.response;
+
+  try {
+    return await stackTransaction(async (tx) => {
+      const [existing] = await tx.select().from(notes).where(eq(notes.id, parsed.data.id));
+      if (existing) return json({ data: toDTO(existing) });
+
+      const [created] = await tx.insert(notes).values({ ...parsed.data, zIndex: await nextZIndex(tx) }).returning();
+      return json({ data: toDTO(created) }, 201);
+    });
+  } catch (error) {
+    return databaseError(error);
+  }
+}

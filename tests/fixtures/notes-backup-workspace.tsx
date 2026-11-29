@@ -1,0 +1,472 @@
+"use client";
+
+import * as React from "react";
+import {
+  NOTE_DEFAULTS,
+  type CreateNoteRequest,
+  type NoteDTO,
+  type UpdateNoteRequest,
+} from "@/lib/contracts/notes";
+import {
+  NOTES_BACKUP_FORMAT,
+  NOTES_BACKUP_VERSION,
+  NotesBackupError,
+  type NotesBackupConflict,
+  type NotesBackupErrorCode,
+  type NotesBackupPreview,
+  type NotesBackupRestoreResult,
+  type NotesBackupService,
+  type NotesBackupV1,
+} from "@/lib/contracts/notes-backup";
+import {
+  NotesStorageError,
+  type NotesStorage,
+  type NotesStorageProvider,
+} from "@/lib/contracts/notes-storage";
+import { NoteWorkspace } from "@/components/notes/note-workspace";
+
+interface PendingGate {
+  id: number;
+  kind: "preview" | "restore" | "export";
+  resolve: () => void;
+}
+
+export interface FixtureBackupControl {
+  seedNotes: (notes: NoteDTO[]) => void;
+  getStoredNotes: () => NoteDTO[];
+  getPreviewCalls: () => Array<{ byteLength: number; text: string }>;
+  getCompletedPreviewCount: () => number;
+  getRestoreCalls: () => Array<{ byteLength: number; text: string }>;
+  getExportCallCount: () => number;
+  setFailNextUpdate: (message: string | null) => void;
+  setFailNextList: (message: string | null) => void;
+  setNextExportError: (code: NotesBackupErrorCode, message: string) => void;
+  setNextPreviewError: (code: NotesBackupErrorCode, message: string) => void;
+  setNextRestoreError: (code: NotesBackupErrorCode, message: string) => void;
+  setNextRestoreConflict: (preview: NotesBackupPreview | null) => void;
+  queuePreviewGate: () => number;
+  queueRestoreGate: () => number;
+  releaseGate: (gateId: number) => void;
+  getWaitingGateIds: () => number[];
+  getUrlLifecycle: () => { created: string[]; revoked: string[] };
+}
+
+declare global {
+  interface Window {
+    fixtureBackupControl?: FixtureBackupControl;
+  }
+}
+
+function sameNote(a: NoteDTO, b: NoteDTO): boolean {
+  return (
+    a.id === b.id &&
+    a.title === b.title &&
+    a.content === b.content &&
+    a.color === b.color &&
+    a.status === b.status &&
+    a.x === b.x &&
+    a.y === b.y &&
+    a.zIndex === b.zIndex &&
+    a.createdAt === b.createdAt &&
+    a.updatedAt === b.updatedAt
+  );
+}
+
+function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV1 {
+  let parsed: unknown;
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    parsed = JSON.parse(text);
+  } catch {
+    throw new NotesBackupError("INVALID_BACKUP", "File is not valid UTF-8 JSON.");
+  }
+
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new NotesBackupError("INVALID_BACKUP", "Backup root must be a JSON object.");
+  }
+
+  const record = parsed as Record<string, unknown>;
+  if (record.format !== NOTES_BACKUP_FORMAT) {
+    throw new NotesBackupError("INVALID_BACKUP", "File is not a Note It! backup.");
+  }
+  if (record.version !== NOTES_BACKUP_VERSION) {
+    throw new NotesBackupError(
+      "UNSUPPORTED_VERSION",
+      `Backup version ${String(record.version)} is not supported.`
+    );
+  }
+  if (!Array.isArray(record.notes)) {
+    throw new NotesBackupError("INVALID_BACKUP", "Backup notes must be an array.");
+  }
+
+  const seenIds = new Set<string>();
+  const seenZ = new Set<number>();
+  const notes: NoteDTO[] = [];
+  for (const item of record.notes) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new NotesBackupError("INVALID_BACKUP", "Backup contains an invalid note entry.");
+    }
+    const raw = item as Record<string, unknown>;
+    if (
+      typeof raw.id !== "string" ||
+      typeof raw.title !== "string" ||
+      typeof raw.content !== "string" ||
+      typeof raw.color !== "string" ||
+      typeof raw.status !== "string" ||
+      typeof raw.x !== "number" ||
+      typeof raw.y !== "number" ||
+      typeof raw.zIndex !== "number" ||
+      typeof raw.createdAt !== "string" ||
+      typeof raw.updatedAt !== "string"
+    ) {
+      throw new NotesBackupError("INVALID_BACKUP", "Backup note is missing required fields.");
+    }
+    const canonicalId = raw.id.toLowerCase();
+    if (seenIds.has(canonicalId)) {
+      throw new NotesBackupError("DUPLICATE_ID", `Duplicate note ID ${canonicalId} in backup.`);
+    }
+    if (seenZ.has(raw.zIndex)) {
+      throw new NotesBackupError(
+        "DUPLICATE_STACKING",
+        `Duplicate stacking position ${raw.zIndex} in backup.`
+      );
+    }
+    seenIds.add(canonicalId);
+    seenZ.add(raw.zIndex);
+    notes.push({
+      id: canonicalId,
+      title: raw.title,
+      content: raw.content,
+      color: raw.color as NoteDTO["color"],
+      status: raw.status as NoteDTO["status"],
+      x: raw.x,
+      y: raw.y,
+      zIndex: raw.zIndex,
+      createdAt: raw.createdAt,
+      updatedAt: raw.updatedAt,
+    });
+  }
+
+  return {
+    format: NOTES_BACKUP_FORMAT,
+    version: NOTES_BACKUP_VERSION,
+    notes,
+  };
+}
+
+function analyzeFixturePreview(
+  stored: ReadonlyMap<string, NoteDTO>,
+  backup: NotesBackupV1
+): { preview: NotesBackupPreview; toInsert: NoteDTO[] } {
+  const storedByZ = new Map<number, NoteDTO>();
+  for (const note of stored.values()) {
+    storedByZ.set(note.zIndex, note);
+  }
+
+  let added = 0;
+  let unchanged = 0;
+  const conflicts: NotesBackupConflict[] = [];
+  const toInsert: NoteDTO[] = [];
+
+  for (const incoming of backup.notes) {
+    const existingById = stored.get(incoming.id);
+    if (existingById) {
+      if (sameNote(existingById, incoming)) {
+        unchanged += 1;
+      } else {
+        conflicts.push({ type: "id", id: incoming.id });
+      }
+      continue;
+    }
+
+    const existingByZ = storedByZ.get(incoming.zIndex);
+    if (existingByZ) {
+      conflicts.push({
+        type: "stacking",
+        id: incoming.id,
+        zIndex: incoming.zIndex,
+        existingId: existingByZ.id,
+      });
+      continue;
+    }
+
+    added += 1;
+    toInsert.push(incoming);
+  }
+
+  return {
+    preview: {
+      total: backup.notes.length,
+      added,
+      unchanged,
+      conflicts,
+    },
+    toInsert,
+  };
+}
+
+function createFixtureHarness() {
+  const stored = new Map<string, NoteDTO>();
+  let nextZ = 1;
+  let failNextUpdate: string | null = null;
+  let failNextList: string | null = null;
+  let nextExportError: { code: NotesBackupErrorCode; message: string } | null = null;
+  let nextPreviewError: { code: NotesBackupErrorCode; message: string } | null = null;
+  let nextRestoreError: { code: NotesBackupErrorCode; message: string } | null = null;
+  let nextRestoreConflict: NotesBackupPreview | null = null;
+
+  const previewCalls: Array<{ byteLength: number; text: string }> = [];
+  let completedPreviewCount = 0;
+  const restoreCalls: Array<{ byteLength: number; text: string }> = [];
+  let exportCallCount = 0;
+
+  let gateSeq = 0;
+  const queuedPreviewGateIds: number[] = [];
+  const queuedRestoreGateIds: number[] = [];
+  const waitingGates = new Map<number, PendingGate>();
+
+  const urlLifecycle = {
+    created: [] as string[],
+    revoked: [] as string[],
+  };
+
+  function sortedNotes(): NoteDTO[] {
+    return Array.from(stored.values())
+      .map((n) => ({ ...n }))
+      .sort((a, b) => a.zIndex - b.zIndex || a.id.localeCompare(b.id));
+  }
+
+  function waitOnGate(id: number, kind: PendingGate["kind"]): Promise<void> {
+    return new Promise<void>((resolve) => {
+      waitingGates.set(id, { id, kind, resolve });
+    });
+  }
+
+  const storage: NotesStorage = {
+    async listNotes() {
+      if (failNextList) {
+        const message = failNextList;
+        failNextList = null;
+        throw new NotesStorageError(message, "STORAGE_UNAVAILABLE");
+      }
+      return sortedNotes();
+    },
+    async createNote(payload: CreateNoteRequest) {
+      const id = payload.id.toLowerCase();
+      const existing = stored.get(id);
+      if (existing) return { ...existing };
+      const now = new Date().toISOString();
+      const created: NoteDTO = {
+        id,
+        title: payload.title ?? NOTE_DEFAULTS.title,
+        content: payload.content ?? NOTE_DEFAULTS.content,
+        color: payload.color ?? NOTE_DEFAULTS.color,
+        status: payload.status ?? NOTE_DEFAULTS.status,
+        x: payload.x ?? NOTE_DEFAULTS.x,
+        y: payload.y ?? NOTE_DEFAULTS.y,
+        zIndex: nextZ++,
+        createdAt: now,
+        updatedAt: now,
+      };
+      stored.set(id, created);
+      return { ...created };
+    },
+    async updateNote(id: string, payload: UpdateNoteRequest) {
+      if (failNextUpdate) {
+        const message = failNextUpdate;
+        failNextUpdate = null;
+        throw new NotesStorageError(message, "STORAGE_UNAVAILABLE");
+      }
+      const key = id.toLowerCase();
+      const existing = stored.get(key);
+      if (!existing) {
+        throw new NotesStorageError("Note not found", "NOT_FOUND");
+      }
+      const updated: NoteDTO = {
+        ...existing,
+        ...(payload.title !== undefined ? { title: payload.title } : {}),
+        ...(payload.content !== undefined ? { content: payload.content } : {}),
+        ...(payload.color !== undefined ? { color: payload.color } : {}),
+        ...(payload.status !== undefined ? { status: payload.status } : {}),
+        ...(payload.x !== undefined && payload.y !== undefined
+          ? { x: payload.x, y: payload.y }
+          : {}),
+        ...(payload.bringToFront ? { zIndex: nextZ++ } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      stored.set(key, updated);
+      return { ...updated };
+    },
+  };
+
+  const backupService: NotesBackupService = {
+    async exportBackup() {
+      exportCallCount += 1;
+      if (nextExportError) {
+        const err = nextExportError;
+        nextExportError = null;
+        throw new NotesBackupError(err.code, err.message);
+      }
+      return {
+        format: NOTES_BACKUP_FORMAT,
+        version: NOTES_BACKUP_VERSION,
+        notes: sortedNotes(),
+      };
+    },
+    async previewBackup(bytes: ArrayBuffer) {
+      const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+      previewCalls.push({ byteLength: bytes.byteLength, text });
+
+      const gateId = queuedPreviewGateIds.shift();
+      if (gateId !== undefined) {
+        await waitOnGate(gateId, "preview");
+      }
+
+      try {
+        if (nextPreviewError) {
+          const err = nextPreviewError;
+          nextPreviewError = null;
+          throw new NotesBackupError(err.code, err.message);
+        }
+
+        const parsed = parseFixtureBackup(bytes);
+        return analyzeFixturePreview(stored, parsed).preview;
+      } finally {
+        completedPreviewCount += 1;
+      }
+    },
+    async restoreBackup(bytes: ArrayBuffer): Promise<NotesBackupRestoreResult> {
+      const text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+      restoreCalls.push({ byteLength: bytes.byteLength, text });
+
+      const gateId = queuedRestoreGateIds.shift();
+      if (gateId !== undefined) {
+        await waitOnGate(gateId, "restore");
+      }
+
+      if (nextRestoreError) {
+        const err = nextRestoreError;
+        nextRestoreError = null;
+        throw new NotesBackupError(err.code, err.message);
+      }
+
+      if (nextRestoreConflict) {
+        const conflictPreview = nextRestoreConflict;
+        nextRestoreConflict = null;
+        return { status: "conflict", preview: conflictPreview };
+      }
+
+      const parsed = parseFixtureBackup(bytes);
+      const { preview, toInsert } = analyzeFixturePreview(stored, parsed);
+      if (preview.conflicts.length > 0) {
+        return { status: "conflict", preview };
+      }
+
+      for (const note of toInsert) {
+        stored.set(note.id, { ...note });
+        nextZ = Math.max(nextZ, note.zIndex + 1);
+      }
+      return {
+        status: "restored",
+        added: preview.added,
+        unchanged: preview.unchanged,
+      };
+    },
+  };
+
+  const control: FixtureBackupControl = {
+    seedNotes(notes) {
+      stored.clear();
+      nextZ = 1;
+      for (const note of notes) {
+        stored.set(note.id.toLowerCase(), { ...note, id: note.id.toLowerCase() });
+        nextZ = Math.max(nextZ, note.zIndex + 1);
+      }
+    },
+    getStoredNotes: () => sortedNotes(),
+    getPreviewCalls: () => previewCalls.slice(),
+    getCompletedPreviewCount: () => completedPreviewCount,
+    getRestoreCalls: () => restoreCalls.slice(),
+    getExportCallCount: () => exportCallCount,
+    setFailNextUpdate: (message) => {
+      failNextUpdate = message;
+    },
+    setFailNextList: (message) => {
+      failNextList = message;
+    },
+    setNextExportError: (code, message) => {
+      nextExportError = { code, message };
+    },
+    setNextPreviewError: (code, message) => {
+      nextPreviewError = { code, message };
+    },
+    setNextRestoreError: (code, message) => {
+      nextRestoreError = { code, message };
+    },
+    setNextRestoreConflict: (preview) => {
+      nextRestoreConflict = preview;
+    },
+    queuePreviewGate: () => {
+      const id = ++gateSeq;
+      queuedPreviewGateIds.push(id);
+      return id;
+    },
+    queueRestoreGate: () => {
+      const id = ++gateSeq;
+      queuedRestoreGateIds.push(id);
+      return id;
+    },
+    releaseGate: (gateId) => {
+      const gate = waitingGates.get(gateId);
+      if (gate) {
+        waitingGates.delete(gateId);
+        gate.resolve();
+      }
+    },
+    getWaitingGateIds: () => Array.from(waitingGates.keys()),
+    getUrlLifecycle: () => ({
+      created: urlLifecycle.created.slice(),
+      revoked: urlLifecycle.revoked.slice(),
+    }),
+  };
+
+  return { storage, backupService, control, urlLifecycle };
+}
+
+export default function BackupWorkspaceFixture() {
+  const [provider] = React.useState<NotesStorageProvider>(() => {
+    if (typeof window === "undefined") return "indexeddb";
+    const param = new URLSearchParams(window.location.search).get("provider");
+    return param === "postgres" ? "postgres" : "indexeddb";
+  });
+
+  const [harness] = React.useState(createFixtureHarness);
+
+  React.useEffect(() => {
+    const origCreate = URL.createObjectURL.bind(URL);
+    const origRevoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (obj: Blob | MediaSource) => {
+      const url = origCreate(obj);
+      harness.urlLifecycle.created.push(url);
+      return url;
+    };
+    URL.revokeObjectURL = (url: string) => {
+      harness.urlLifecycle.revoked.push(url);
+      origRevoke(url);
+    };
+    window.fixtureBackupControl = harness.control;
+    return () => {
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+      delete window.fixtureBackupControl;
+    };
+  }, [harness]);
+
+  return (
+    <NoteWorkspace
+      provider={provider}
+      storage={harness.storage}
+      backupService={harness.backupService}
+    />
+  );
+}
