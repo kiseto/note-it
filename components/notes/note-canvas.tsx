@@ -4,6 +4,7 @@ import * as React from "react";
 import {
   AlertTriangle,
   Compass,
+  DatabaseBackup,
   LayoutGrid,
   List,
   LocateFixed,
@@ -11,8 +12,11 @@ import {
   Plus,
   RefreshCw,
   StickyNote as StickyNoteIcon,
+  Upload,
 } from "lucide-react";
 import { NOTE_COLORS, type NoteColor, type UpdateNoteRequest } from "@/lib/contracts/notes";
+import type { NotesBackupService } from "@/lib/contracts/notes-backup";
+import type { NotesStorageProvider } from "@/lib/contracts/notes-storage";
 import {
   DEFAULT_ZOOM,
   MAX_ZOOM,
@@ -45,11 +49,18 @@ import { Button } from "@/components/ui/button";
 import { SaveStatus } from "@/components/shared/save-status";
 import { StickyNote } from "./sticky-note";
 import { NoteEditorDialog } from "./note-editor-dialog";
+import {
+  NotesBackupDialog,
+  type BackupRestoreRefreshResult,
+} from "./notes-backup-dialog";
 import { NOTE_COLOR_THEMES } from "./note-theme";
 import { cn } from "@/lib/utils";
 
 export interface NoteCanvasProps {
   snapshot: NotesWorkspaceSnapshot;
+  provider?: NotesStorageProvider;
+  backupService?: NotesBackupService;
+  onAfterRestore?: () => Promise<BackupRestoreRefreshResult>;
   onRefresh: () => void;
   onCreateNote: (options: { color: NoteColor; x: number; y: number }) => void;
   onFocusNote: (id: string) => void;
@@ -118,6 +129,9 @@ function isScrollableTextarea(target: EventTarget | null): boolean {
 
 export function NoteCanvas({
   snapshot,
+  provider = "indexeddb",
+  backupService,
+  onAfterRestore,
   onRefresh,
   onCreateNote,
   onFocusNote,
@@ -174,6 +188,7 @@ export function NoteCanvas({
   );
   const [nextColorIndex, setNextColorIndex] = React.useState(0);
   const [editingNoteId, setEditingNoteId] = React.useState<string | null>(null);
+  const [backupOpen, setBackupOpen] = React.useState(false);
 
   const isNarrow = React.useSyncExternalStore(
     subscribeNarrowViewport,
@@ -693,6 +708,20 @@ export function NoteCanvas({
             </button>
           </div>
 
+          {backupService && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setBackupOpen(true)}
+              aria-label="Backup & restore"
+              title="Backup & restore saved notes"
+            >
+              <DatabaseBackup className="size-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Backup</span>
+            </Button>
+          )}
+
           <Button
             type="button"
             variant="outline"
@@ -912,15 +941,27 @@ export function NoteCanvas({
                 Create your first sticky note to capture tasks, ideas, or reminders. Drag notes freely on desktop or edit them in list view on mobile.
               </p>
             </div>
-            <Button
-              type="button"
-              size="lg"
-              className="pointer-events-auto"
-              onClick={() => handleCreate()}
-            >
-              <Plus className="size-4" aria-hidden="true" />
-              New note
-            </Button>
+            <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2">
+              <Button
+                type="button"
+                size="lg"
+                onClick={() => handleCreate()}
+              >
+                <Plus className="size-4" aria-hidden="true" />
+                New note
+              </Button>
+              {backupService && (
+                <Button
+                  type="button"
+                  size="lg"
+                  variant="outline"
+                  onClick={() => setBackupOpen(true)}
+                >
+                  <Upload className="size-4" aria-hidden="true" />
+                  Restore backup
+                </Button>
+              )}
+            </div>
           </div>
         )}
 
@@ -1014,6 +1055,24 @@ export function NoteCanvas({
         onRetry={onRetryNote}
         onBringToFront={onBringToFront}
       />
+
+      {/* Backup download & restore dialog */}
+      {backupService && (
+        <NotesBackupDialog
+          open={backupOpen}
+          onOpenChange={setBackupOpen}
+          provider={provider}
+          backupService={backupService}
+          records={snapshot.notes}
+          onAfterRestore={
+            onAfterRestore ??
+            (async () => {
+              onRefresh();
+              return { ok: true, errorMessage: null };
+            })
+          }
+        />
+      )}
     </div>
   );
 }

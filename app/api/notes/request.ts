@@ -2,6 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 
+import { NotesStorageError } from "@/lib/contracts/notes-storage";
 import type { NoteErrorResponse } from "@/lib/contracts/notes";
 import { DatabaseConfigurationError } from "@/lib/db";
 import { getNotesStorageProvider, NotesStorageConfigurationError } from "@/lib/notes-storage-provider";
@@ -64,22 +65,31 @@ export async function readNote<T extends z.ZodType>(request: Request, schema: T)
   return { response: errorResponse(422, "VALIDATION_ERROR", "Check the note fields and try again.") };
 }
 
-const transientCodes = new Set([
-  "40001", "40P01", "53300", "55P03", "57014", "57P01", "57P02", "57P03",
+const unavailableCodes = new Set([
+  "40001", "40P01", "53100", "53300", "55P03", "57014", "57P01", "57P02", "57P03",
   "ECONNREFUSED", "ECONNRESET", "EPIPE", "ETIMEDOUT", "EAI_AGAIN", "ENOTFOUND",
 ]);
 
-export function databaseError(error: unknown): Response {
+export function isDatabaseUnavailable(error: unknown): boolean {
   let cause = error;
   while (cause instanceof Error) {
     const code = "code" in cause && typeof cause.code === "string" ? cause.code : "";
-    if (cause instanceof DatabaseConfigurationError || code.startsWith("08") || transientCodes.has(code) ||
+    if (cause instanceof DatabaseConfigurationError || code.startsWith("08") || unavailableCodes.has(code) ||
         cause.message === "Connection terminated unexpectedly" ||
         cause.message === "Connection terminated due to connection timeout" ||
         cause.message === "timeout exceeded when trying to connect") {
-      return errorResponse(503, "DATABASE_UNAVAILABLE", "Notes are temporarily unavailable. Try again.");
+      return true;
     }
     cause = cause.cause;
   }
-  return errorResponse(500, "INTERNAL_ERROR", "The server could not complete the note request.");
+  return false;
+}
+
+export function databaseError(error: unknown): Response {
+  if (error instanceof NotesStorageError && error.code === "INTERNAL_ERROR") {
+    return errorResponse(500, error.code, error.message);
+  }
+  return isDatabaseUnavailable(error)
+    ? errorResponse(503, "DATABASE_UNAVAILABLE", "Notes are temporarily unavailable. Try again.")
+    : errorResponse(500, "INTERNAL_ERROR", "The server could not complete the note request.");
 }

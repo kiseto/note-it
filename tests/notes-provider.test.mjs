@@ -31,3 +31,19 @@ test("database endpoints honor the configured provider", async () => {
     }
   }
 });
+
+test("the backup endpoint checks the provider before decoding a body or connecting", async () => {
+  const status = { indexeddb: 404, invalid: 500, "postgres-unavailable": 503 }[mode];
+  const code = { indexeddb: "STORAGE_UNAVAILABLE", invalid: "INTERNAL_ERROR", "postgres-unavailable": "STORAGE_UNAVAILABLE" }[mode];
+  const body = mode === "postgres-unavailable" ? '{"format":"note-it-backup","version":1,"notes":[]}' : "{";
+  for (const [path, init] of [
+    ["/api/notes/backup", { method: "GET" }],
+    ["/api/notes/backup?mode=preview", { method: "POST", body }],
+    ["/api/notes/backup?mode=restore", { method: "POST", body }],
+  ]) {
+    const response = await fetch(new URL(path, origin), init);
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal((await response.json()).error.code, code);
+  }
+});

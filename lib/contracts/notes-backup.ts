@@ -38,8 +38,11 @@ export const NOTES_BACKUP_ERROR_CODES = [
 export type NotesBackupErrorCode = (typeof NOTES_BACKUP_ERROR_CODES)[number];
 
 export class NotesBackupError extends Error {
-  constructor(public readonly code: NotesBackupErrorCode, message: string) {
+  readonly code: NotesBackupErrorCode;
+
+  constructor(code: NotesBackupErrorCode, message: string) {
     super(message);
+    this.code = code;
     this.name = "NotesBackupError";
   }
 }

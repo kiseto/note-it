@@ -33,7 +33,7 @@ export async function POST(request: Request) {
       const [existing] = await tx.select().from(notes).where(eq(notes.id, parsed.data.id));
       if (existing) return json({ data: toDTO(existing) });
 
-      const [created] = await tx.insert(notes).values({ ...parsed.data, zIndex: nextZIndex }).returning();
+      const [created] = await tx.insert(notes).values({ ...parsed.data, zIndex: await nextZIndex(tx) }).returning();
       return json({ data: toDTO(created) }, 201);
     });
   } catch (error) {

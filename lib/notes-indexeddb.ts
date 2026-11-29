@@ -1,6 +1,7 @@
 import Dexie, { type ObservabilitySet, type Table } from "dexie";
 
 import { NOTE_DEFAULTS, type NoteDTO } from "./contracts/notes";
+import { NotesBackupError, type NotesBackupService } from "./contracts/notes-backup";
 import { NotesStorageError, type NotesStorage } from "./contracts/notes-storage";
 import {
   createNoteInput,
@@ -9,6 +10,8 @@ import {
   storedNote,
   updateNoteInput,
 } from "./contracts/notes-validation";
+
+import { analyzeBackup, makeBackupExport, parseBackupBytes } from "./notes-backup-validation";
 
 const DATABASE_NAME = "note-it";
 const SCHEMA_VERSION = 1;
@@ -60,7 +63,7 @@ export function observeIndexedDbNotes(onChange: () => void): () => void {
   return () => Dexie.on.storagemutated.unsubscribe(handleMutation);
 }
 
-export function createIndexedDbNotesStorage(): NotesStorage {
+function createNotesDatabaseRunner() {
   let database: Dexie | undefined;
   let opening: Promise<Dexie> | undefined;
 
@@ -107,22 +110,28 @@ export function createIndexedDbNotesStorage(): NotesStorage {
   async function run<T>(
     operation: (db: Dexie, notes: Table<NoteDTO, string>) => Promise<T>,
     signal?: AbortSignal,
+    mapError: (error: unknown) => Error = browserStorageError,
   ): Promise<T> {
     signal?.throwIfAborted();
     let db: Dexie;
     try {
       db = await openDatabase();
     } catch (error) {
-      throw browserStorageError(error);
+      throw mapError(error);
     }
     signal?.throwIfAborted();
     try {
       return await operation(db, db.table<NoteDTO, string>("notes"));
     } catch (error) {
-      throw browserStorageError(error);
+      throw mapError(error);
     }
   }
 
+  return run;
+}
+
+export function createIndexedDbNotesStorage(): NotesStorage {
+  const run = createNotesDatabaseRunner();
   return {
     listNotes(signal) {
       return run(async (_db, notes) => {
@@ -200,6 +209,40 @@ export function createIndexedDbNotesStorage(): NotesStorage {
         await notes.put(next);
         return next;
       }), signal);
+    },
+  };
+}
+
+function backupStorageError(error: unknown): NotesBackupError {
+  if (error instanceof NotesBackupError) return error;
+  const mapped = browserStorageError(error);
+  const code = mapped.code === "STORAGE_UNAVAILABLE" ? "STORAGE_UNAVAILABLE" : "INTERNAL_ERROR";
+  return new NotesBackupError(code, mapped.message);
+}
+
+export function createIndexedDbNotesBackup(): NotesBackupService {
+  const run = createNotesDatabaseRunner();
+
+  return {
+    exportBackup() {
+      return run(async (_db, notes) => makeBackupExport(await notes.toArray()), undefined, backupStorageError);
+    },
+
+    async previewBackup(bytes) {
+      const backup = parseBackupBytes(bytes);
+      return run(async (_db, notes) => {
+        return analyzeBackup(backup.notes, await notes.toArray()).preview;
+      }, undefined, backupStorageError);
+    },
+
+    async restoreBackup(bytes) {
+      const backup = parseBackupBytes(bytes);
+      return run((db, notes) => db.transaction("rw", notes, async () => {
+        const { preview, additions } = analyzeBackup(backup.notes, await notes.toArray());
+        if (preview.conflicts.length) return { status: "conflict", preview };
+        if (additions.length) await notes.bulkAdd(additions);
+        return { status: "restored", added: preview.added, unchanged: preview.unchanged };
+      }), undefined, backupStorageError);
     },
   };
 }
