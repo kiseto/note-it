@@ -686,7 +686,7 @@ export function NoteCanvas({
               )}
             >
               <LayoutGrid className="size-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Canvas</span>
+              <span className="sr-only sm:not-sr-only">Canvas</span>
             </button>
             <button
               type="button"
@@ -704,7 +704,7 @@ export function NoteCanvas({
               )}
             >
               <List className="size-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">List</span>
+              <span className="sr-only sm:not-sr-only">List</span>
             </button>
           </div>
 
@@ -783,37 +783,75 @@ export function NoteCanvas({
             : "note-canvas-surface overflow-y-auto overflow-x-hidden scrollbar-hidden"
         )}
       >
-        {/* Floating off-screen recovery banner (never shifts canvas layout mid-gesture) */}
-        {viewMode === "canvas" && offscreenNoteIds.length > 0 && (
+        {/* Floating status & recovery banners (never shift canvas layout or block notes underneath) */}
+        {((snapshot.boardStatus === "unavailable" && snapshot.notes.length > 0) ||
+          (viewMode === "canvas" && offscreenNoteIds.length > 0)) && (
           <div
-            role="status"
             data-canvas-hud="true"
-            className="absolute top-3 left-1/2 z-20 flex w-[calc(100%-1.5rem)] max-w-xl -translate-x-1/2 flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/20 bg-[#231f14]/92 px-3 py-1.5 text-xs text-amber-100 shadow-lg backdrop-blur-md"
+            className={cn(
+              "z-20 flex flex-col gap-2",
+              viewMode === "canvas"
+                ? "pointer-events-none absolute top-3 left-1/2 w-[calc(100%-1.5rem)] max-w-xl -translate-x-1/2"
+                : "mx-auto w-full max-w-2xl px-4 pt-4 sm:px-6 sm:pt-6"
+            )}
           >
-            <span className="inline-flex items-center gap-1.5">
-              <Compass className="size-3.5 shrink-0 text-amber-300" aria-hidden="true" />
-              {offscreenNoteIds.length === 1
-                ? "1 note is outside the current view."
-                : `${offscreenNoteIds.length} notes are outside the current view.`}
-            </span>
-            <div className="flex items-center gap-1.5">
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                onClick={handleBringOffscreenIntoView}
+            {snapshot.boardStatus === "unavailable" && snapshot.notes.length > 0 && (
+              <div
+                role="alert"
+                data-canvas-hud="true"
+                className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-400/25 bg-[#261517]/94 px-3 py-2 text-xs text-red-100 shadow-lg backdrop-blur-md"
               >
-                Bring into view
-              </Button>
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                onClick={() => setUserViewOverride("stack")}
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <AlertTriangle className="size-3.5 shrink-0 text-red-300" aria-hidden="true" />
+                  <span className="min-w-0 break-words">
+                    {snapshot.boardError ??
+                      "Could not refresh your notes. Showing your current workspace."}
+                  </span>
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  onClick={onRefresh}
+                >
+                  <RefreshCw className="size-3" aria-hidden="true" />
+                  Try again
+                </Button>
+              </div>
+            )}
+
+            {viewMode === "canvas" && offscreenNoteIds.length > 0 && (
+              <div
+                role="status"
+                data-canvas-hud="true"
+                className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/20 bg-[#231f14]/92 px-3 py-1.5 text-xs text-amber-100 shadow-lg backdrop-blur-md"
               >
-                Switch to list
-              </Button>
-            </div>
+                <span className="inline-flex items-center gap-1.5">
+                  <Compass className="size-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                  {offscreenNoteIds.length === 1
+                    ? "1 note is outside the current view."
+                    : `${offscreenNoteIds.length} notes are outside the current view.`}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    onClick={handleBringOffscreenIntoView}
+                  >
+                    Bring into view
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => setUserViewOverride("stack")}
+                  >
+                    Switch to list
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         )}
         {/* Canvas mode: finite 4096x4096 world layer */}
@@ -874,8 +912,8 @@ export function NoteCanvas({
           </div>
         )}
 
-        {/* Unavailable / backend error state */}
-        {snapshot.boardStatus === "unavailable" && (
+        {/* Unavailable / backend error state (empty board only; populated boards use the non-blocking alert banner above) */}
+        {snapshot.boardStatus === "unavailable" && snapshot.notes.length === 0 && (
           <div
             className={cn(
               "mx-auto flex max-w-md flex-col items-center justify-center gap-4 p-6 text-center",

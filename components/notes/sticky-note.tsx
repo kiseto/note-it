@@ -79,7 +79,7 @@ export interface StickyNoteProps {
 const DEBOUNCE_MS = 450;
 
 const CLICKABLE_HEADER_SELECTOR =
-  'button, input, textarea, select, a, [role="menuitem"], [data-clickable="true"]';
+  'button:not([data-drag-grip="true"]), input, textarea, select, a, [role="menuitem"], [data-clickable="true"]';
 
 function isClickableHeaderTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
@@ -609,9 +609,11 @@ export function StickyNote({
           <div className="flex items-center gap-1.5 min-w-0">
             <button
               type="button"
+              data-drag-grip={mode === "canvas" ? "true" : undefined}
               onKeyDown={handleHandleKeyDown}
               onClick={(e) => {
                 e.stopPropagation();
+                e.currentTarget.focus();
                 onFocusNote(note.id);
                 if (mode === "stack") {
                   openEditorWithFlush();
@@ -627,7 +629,10 @@ export function StickyNote({
                   ? "Drag to move, or focus and use arrow keys (Shift for larger steps)"
                   : "Open note editor"
               }
-              className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-black/55 hover:bg-black/8 hover:text-black/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50"
+              className={cn(
+                "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-black/55 hover:bg-black/8 hover:text-black/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50",
+                mode === "canvas" && "cursor-grab active:cursor-grabbing"
+              )}
             >
               <GripHorizontal className="size-3.5" aria-hidden="true" />
             </button>

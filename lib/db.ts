@@ -1,6 +1,7 @@
 import "server-only";
 
 import { attachDatabasePool } from "@vercel/functions";
+import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
@@ -16,7 +17,15 @@ export function getDatabase() {
     throw new DatabaseConfigurationError("DATABASE_URL is required to connect to Postgres.");
   }
 
-  const url = new URL(connectionString);
+  let url: URL;
+  try {
+    url = new URL(connectionString);
+  } catch {
+    throw new DatabaseConfigurationError("DATABASE_URL must be a valid PostgreSQL connection URL.");
+  }
+  if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") {
+    throw new DatabaseConfigurationError("DATABASE_URL must be a valid PostgreSQL connection URL.");
+  }
   if (url.searchParams.get("sslmode") === "require") {
     url.searchParams.set("sslmode", "verify-full");
   }
@@ -24,7 +33,6 @@ export function getDatabase() {
   const pool = new Pool({
     connectionString: url.toString(),
     connectionTimeoutMillis: 5_000,
-    statement_timeout: 5_000,
   });
   pool.on("error", () => {
     console.error("An idle Postgres connection failed.");
@@ -33,4 +41,14 @@ export function getDatabase() {
 
   database = drizzle(pool);
   return database;
+}
+
+type DatabaseOperations = Pick<ReturnType<typeof getDatabase>, "execute" | "insert" | "select" | "update">;
+
+export function withDatabaseTransaction<T>(operation: (tx: DatabaseOperations) => Promise<T>): Promise<T> {
+  return getDatabase().transaction(async (tx) => {
+    // Transaction poolers can reject this as a startup parameter.
+    await tx.execute(sql`set local statement_timeout = '5s'`);
+    return operation(tx);
+  });
 }

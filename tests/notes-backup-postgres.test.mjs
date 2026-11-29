@@ -188,3 +188,32 @@ test("PostgreSQL reports disk exhaustion as unavailable and retains the original
     await db.end();
   }
 });
+
+test("PostgreSQL restore applies the server-side statement timeout within its transaction", { skip: !socketDirectory }, async () => {
+  const note = backupNote(32000);
+  const db = await disposableDatabase();
+
+  try {
+    await db.query(`
+      CREATE FUNCTION test_backup_statement_timeout() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF current_setting('statement_timeout') <> '5s' THEN
+          RAISE EXCEPTION 'Expected the restore statement timeout to be 5s';
+        END IF;
+        RETURN NEW;
+      END;
+      $$;
+      CREATE TRIGGER test_backup_statement_timeout BEFORE INSERT ON notes
+        FOR EACH ROW EXECUTE FUNCTION test_backup_statement_timeout();
+    `);
+    try {
+      assert.deepEqual(await service.restoreBackup(backupBytes(backupFile([note]))), {
+        status: "restored", added: 1, unchanged: 0,
+      });
+    } finally {
+      await db.query("DROP TRIGGER test_backup_statement_timeout ON notes; DROP FUNCTION test_backup_statement_timeout();");
+    }
+  } finally {
+    await db.end();
+  }
+});

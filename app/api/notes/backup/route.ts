@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 
 import { NotesBackupError } from "@/lib/contracts/notes-backup";
-import { getDatabase } from "@/lib/db";
+import { withDatabaseTransaction } from "@/lib/db";
 import {
   analyzeBackup,
   assertBackupSize,
@@ -80,7 +80,7 @@ export async function GET() {
   if (disabled) return disabled;
 
   try {
-    const rows = await getDatabase().select().from(notes);
+    const rows = await withDatabaseTransaction((tx) => tx.select().from(notes));
     return json({ data: makeBackupExport(rows.map(toDTO)) });
   } catch (error) {
     return backupFailure(error);
@@ -101,7 +101,7 @@ export async function POST(request: Request) {
   try {
     const backup = await readBackup(request);
     if (mode === "preview") {
-      const rows = await getDatabase().select().from(notes);
+      const rows = await withDatabaseTransaction((tx) => tx.select().from(notes));
       return json({ data: analyzeBackup(backup.notes, rows.map(toDTO)).preview });
     }
 

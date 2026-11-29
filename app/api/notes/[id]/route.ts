@@ -1,7 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 
 import { noteId, updateNoteInput } from "@/lib/contracts/notes-validation";
-import { getDatabase } from "@/lib/db";
+import { getDatabase, withDatabaseTransaction } from "@/lib/db";
 import { notes } from "@/lib/notes-schema";
 
 import { nextZIndex, stackTransaction, toDTO } from "../persistence";
@@ -33,7 +33,7 @@ export async function PATCH(request: Request, { params }: RouteContext<"/api/not
         const [existing] = await tx.select({ id: notes.id }).from(notes).where(eq(notes.id, id));
         return existing ? update(tx, await nextZIndex(tx)) : [];
       })
-      : await update(getDatabase());
+      : await withDatabaseTransaction((tx) => update(tx));
     if (!updated) return errorResponse(404, "NOT_FOUND", "Note was not found.");
     return json({ data: toDTO(updated) });
   } catch (error) {

@@ -2,7 +2,7 @@ import { asc, eq } from "drizzle-orm";
 import { connection } from "next/server";
 
 import { createNoteInput } from "@/lib/contracts/notes-validation";
-import { getDatabase } from "@/lib/db";
+import { withDatabaseTransaction } from "@/lib/db";
 import { notes } from "@/lib/notes-schema";
 
 import { nextZIndex, stackTransaction, toDTO } from "./persistence";
@@ -14,7 +14,9 @@ export async function GET() {
   if (disabled) return disabled;
 
   try {
-    const rows = await getDatabase().select().from(notes).orderBy(asc(notes.zIndex), asc(notes.id));
+    const rows = await withDatabaseTransaction((tx) =>
+      tx.select().from(notes).orderBy(asc(notes.zIndex), asc(notes.id)),
+    );
     return json({ data: rows.map(toDTO) });
   } catch (error) {
     return databaseError(error);

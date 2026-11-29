@@ -4,7 +4,7 @@ import { max, sql } from "drizzle-orm";
 
 import { type NoteDTO } from "@/lib/contracts/notes";
 import { NotesStorageError } from "@/lib/contracts/notes-storage";
-import { getDatabase } from "@/lib/db";
+import { getDatabase, withDatabaseTransaction } from "@/lib/db";
 import { notes } from "@/lib/notes-schema";
 
 export function toDTO(note: typeof notes.$inferSelect): NoteDTO {
@@ -28,7 +28,7 @@ export async function nextZIndex(tx: StackWriter): Promise<number> {
 }
 
 export function stackTransaction<T>(operation: (tx: StackWriter) => Promise<T>) {
-  return getDatabase().transaction(async (tx) => {
+  return withDatabaseTransaction(async (tx) => {
     // Serialize stack allocations across app instances while allowing list reads.
     await tx.execute(sql`lock table ${notes} in share row exclusive mode`);
     return operation(tx);
