@@ -10,8 +10,8 @@ export const metadata: Metadata = {
   description:
     "A calm, tactile sticky-note workspace for capturing, editing, and arranging tasks on a freeform canvas.",
   icons: {
-    icon: [{ url: "/note-it-favicon.svg", type: "image/svg+xml" }],
-    shortcut: "/note-it-favicon.svg",
+    icon: [{ url: "/note-it-favicon-adaptive-transparent.svg", type: "image/svg+xml" }],
+    shortcut: "/note-it-favicon-adaptive-transparent.svg",
   },
 };
 

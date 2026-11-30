@@ -67,9 +67,9 @@ test("desktop: supplied logo proportions, SVG favicon, X/Y indicator accuracy ac
       const link = document.querySelector('link[rel="icon"]');
       return link ? { href: link.getAttribute("href"), type: link.getAttribute("type") } : null;
     });
-    assert.ok(faviconHref?.href?.includes("/note-it-favicon.svg"));
+    assert.ok(faviconHref?.href?.includes("/note-it-favicon-adaptive-transparent.svg"));
     assert.equal(faviconHref?.type, "image/svg+xml");
-    const faviconResp = await page.request.get(new URL("/note-it-favicon.svg", origin).href);
+    const faviconResp = await page.request.get(new URL("/note-it-favicon-adaptive-transparent.svg", origin).href);
     assert.equal(faviconResp.status(), 200);
     assert.match(await faviconResp.text(), /<svg/);
 
