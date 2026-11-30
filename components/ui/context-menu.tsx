@@ -34,11 +34,13 @@ function ContextMenuContent({
   alignOffset = 4,
   side = "right",
   sideOffset = 0,
+  anchor,
+  collisionPadding = 8,
   ...props
 }: ContextMenuPrimitive.Popup.Props &
   Pick<
     ContextMenuPrimitive.Positioner.Props,
-    "align" | "alignOffset" | "side" | "sideOffset"
+    "align" | "alignOffset" | "side" | "sideOffset" | "anchor" | "collisionPadding"
   >) {
   return (
     <ContextMenuPrimitive.Portal>
@@ -48,6 +50,8 @@ function ContextMenuContent({
         alignOffset={alignOffset}
         side={side}
         sideOffset={sideOffset}
+        anchor={anchor}
+        collisionPadding={collisionPadding}
       >
         <ContextMenuPrimitive.Popup
           data-slot="context-menu-content"
@@ -139,13 +143,17 @@ function ContextMenuSubTrigger({
 }
 
 function ContextMenuSubContent({
+  className,
+  side = "right",
+  alignOffset = -4,
   ...props
 }: React.ComponentProps<typeof ContextMenuContent>) {
   return (
     <ContextMenuContent
       data-slot="context-menu-sub-content"
-      className="shadow-lg"
-      side="right"
+      className={cn("shadow-lg", className)}
+      side={side}
+      alignOffset={alignOffset}
       {...props}
     />
   )

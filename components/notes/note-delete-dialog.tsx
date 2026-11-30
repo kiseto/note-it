@@ -1,0 +1,102 @@
+"use client";
+
+import * as React from "react";
+import { AlertTriangle, Trash2 } from "lucide-react";
+import type { NoteRecord } from "@/lib/notes-store";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+
+export interface NoteDeleteDialogProps {
+  record: NoteRecord | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onConfirmDelete: (id: string) => void;
+}
+
+export function NoteDeleteDialog({
+  record,
+  open,
+  onOpenChange,
+  onConfirmDelete,
+}: NoteDeleteDialogProps) {
+  if (!record) {
+    return null;
+  }
+
+  const trimmedTitle = record.note.title.trim();
+  const noteLabel = trimmedTitle.length > 0 ? `"${trimmedTitle}"` : "Untitled note";
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        className="sm:max-w-md border-white/12 bg-popover p-0"
+        data-testid="delete-note-dialog"
+      >
+        <div className="grid gap-4 p-5">
+          <DialogHeader>
+            <div className="flex items-center gap-2 pr-8">
+              <span
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-destructive/30 bg-destructive/15 text-destructive"
+                aria-hidden="true"
+              >
+                <Trash2 className="size-4" />
+              </span>
+              <DialogTitle className="text-base font-semibold">
+                Delete note permanently?
+              </DialogTitle>
+            </div>
+            <DialogDescription className="text-xs leading-relaxed text-muted-foreground">
+              This will permanently remove{" "}
+              <strong className="font-medium text-foreground">{noteLabel}</strong>{" "}
+              from storage and retire its ID. This action cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+
+          {record.hasUnsavedChanges && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-lg border border-amber-300/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
+            >
+              <AlertTriangle
+                className="mt-0.5 size-3.5 shrink-0 text-amber-300"
+                aria-hidden="true"
+              />
+              <span>
+                This note has unsaved changes. Confirming deletion will discard them
+                once storage confirms the delete.
+              </span>
+            </div>
+          )}
+
+          <DialogFooter className="mt-1">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                onOpenChange(false);
+                onConfirmDelete(record.note.id);
+              }}
+            >
+              <Trash2 className="size-3.5" aria-hidden="true" />
+              Delete permanently
+            </Button>
+          </DialogFooter>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -11,6 +11,7 @@ import { NotesStorageError, type NotesStorage } from "./contracts/notes-storage"
 import { validateNotePatch } from "./contracts/notes-validation";
 
 export type NoteSyncStatus = "idle" | "saving" | "saved" | "error";
+export type NoteDeleteStatus = "idle" | "deleting" | "error";
 export type BoardStatus = "loading" | "ready" | "unavailable";
 
 export type EditableField = "title" | "content" | "color" | "status" | "position";
@@ -28,6 +29,8 @@ export interface NoteRecord {
   syncStatus: NoteSyncStatus;
   error: NoteErrorState | null;
   hasUnsavedChanges: boolean;
+  deleteStatus: NoteDeleteStatus;
+  deleteError: NoteErrorState | null;
 }
 
 export interface NotesWorkspaceSnapshot {
@@ -43,6 +46,8 @@ interface InternalNoteState {
   isPersisted: boolean;
   syncStatus: NoteSyncStatus;
   error: NoteErrorState | null;
+  deleteStatus: NoteDeleteStatus;
+  deleteError: NoteErrorState | null;
   inFlight: boolean;
   inFlightPatch: UpdateNoteRequest | null;
   pendingPatch: UpdateNoteRequest | null;
@@ -290,19 +295,28 @@ export function computeReachablePosition(
 export class NotesStore {
   private readonly storage: NotesStorage;
   private readonly idGenerator: () => string;
+  private readonly onConfirmedDelete?: (id: string) => void;
   private boardStatus: BoardStatus = "loading";
   private boardError: string | null = null;
   private activeNoteId: string | null = null;
   private readonly entries = new Map<string, InternalNoteState>();
+  private readonly retiredIds = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private snapshot: NotesWorkspaceSnapshot;
   private activeFlushPromises = new Map<string, Promise<void>>();
   private writeEpoch = 0;
   private loadRequestSeq = 0;
 
-  constructor(storage: NotesStorage, options?: { generateId?: () => string }) {
+  constructor(
+    storage: NotesStorage,
+    options?: {
+      generateId?: () => string;
+      onConfirmedDelete?: (id: string) => void;
+    }
+  ) {
     this.storage = storage;
     this.idGenerator = options?.generateId ?? generateUuid;
+    this.onConfirmedDelete = options?.onConfirmedDelete;
     this.snapshot = this.buildSnapshot();
   }
 
@@ -335,9 +349,11 @@ export class NotesStore {
         error: entry.error,
         hasUnsavedChanges:
           !entry.isPersisted ||
-          entry.inFlight ||
+          (entry.inFlight && entry.deleteStatus !== "deleting") ||
           hasPatchFields(entry.pendingPatch) ||
           entry.syncStatus === "error",
+        deleteStatus: entry.deleteStatus,
+        deleteError: entry.deleteError,
       }));
 
     return {
@@ -346,6 +362,26 @@ export class NotesStore {
       notes: ordered,
       activeNoteId: this.activeNoteId,
     };
+  }
+
+  private retireNote(id: string, options: { broadcast: boolean }): void {
+    const key = id.toLowerCase();
+    this.retiredIds.add(key);
+    const existed = this.entries.delete(key);
+    const activeChanged = this.activeNoteId === key;
+    if (activeChanged) {
+      this.activeNoteId = null;
+    }
+    if (existed || activeChanged) {
+      this.emit();
+    }
+    if (options.broadcast) {
+      this.onConfirmedDelete?.(key);
+    }
+  }
+
+  reconcileConfirmedDelete(id: string): void {
+    this.retireNote(id, { broadcast: false });
   }
 
   private nextLocalZIndex(): number {
@@ -359,8 +395,12 @@ export class NotesStore {
   }
 
   setActiveNote(id: string | null): void {
-    if (this.activeNoteId === id) return;
-    this.activeNoteId = id;
+    const normalized = id === null ? null : id.toLowerCase();
+    if (normalized !== null && (this.retiredIds.has(normalized) || !this.entries.has(normalized))) {
+      return;
+    }
+    if (this.activeNoteId === normalized) return;
+    this.activeNoteId = normalized;
     this.emit();
   }
 
@@ -368,9 +408,13 @@ export class NotesStore {
     const loadId = ++this.loadRequestSeq;
     const loadStartEpoch = this.writeEpoch;
     const inFlightIdsAtLoadStart = new Set<string>();
+    const persistedIdsAtLoadStart = new Set<string>();
     for (const [id, entry] of this.entries.entries()) {
       if (entry.inFlight) {
         inFlightIdsAtLoadStart.add(id);
+      }
+      if (entry.isPersisted) {
+        persistedIdsAtLoadStart.add(id);
       }
     }
 
@@ -388,17 +432,24 @@ export class NotesStore {
 
       const seenServerIds = new Set<string>();
 
-      for (const dto of serverNotes) {
-        seenServerIds.add(dto.id);
-        const existing = this.entries.get(dto.id);
+      for (const rawDto of serverNotes) {
+        const canonicalId = rawDto.id.toLowerCase();
+        if (this.retiredIds.has(canonicalId)) {
+          continue;
+        }
+        const dto = rawDto.id === canonicalId ? rawDto : { ...rawDto, id: canonicalId };
+        seenServerIds.add(canonicalId);
+        const existing = this.entries.get(canonicalId);
 
         if (!existing) {
-          this.entries.set(dto.id, {
+          this.entries.set(canonicalId, {
             note: { ...dto },
             confirmed: { ...dto },
             isPersisted: true,
             syncStatus: "idle",
             error: null,
+            deleteStatus: "idle",
+            deleteError: null,
             inFlight: false,
             inFlightPatch: null,
             pendingPatch: null,
@@ -417,13 +468,20 @@ export class NotesStore {
           continue;
         }
 
+        // Preserve pending delete state while a deletion request is active
+        if (existing.deleteStatus === "deleting") {
+          existing.isPersisted = true;
+          existing.confirmed = { ...dto };
+          continue;
+        }
+
         // Ignore stale list data if a newer write acknowledgement happened after this GET began
         if (existing.lastConfirmedEpoch > loadStartEpoch) {
           continue;
         }
 
         const overlappedWrite =
-          inFlightIdsAtLoadStart.has(dto.id) ||
+          inFlightIdsAtLoadStart.has(canonicalId) ||
           existing.lastWriteActivityEpoch > loadStartEpoch;
 
         // Unconfirmed local draft whose UUID already exists on server (e.g. after ambiguous create)
@@ -502,21 +560,33 @@ export class NotesStore {
         existing.error = null;
       }
 
-      // Remove only clean notes that disappeared on the server and weren't created/confirmed after GET started
+      // Remove persisted notes absent from a fresh read (superseding dirty/failed states),
+      // while preserving unconfirmed local drafts and notes created/confirmed after GET started.
       for (const [id, existing] of Array.from(this.entries.entries())) {
         if (seenServerIds.has(id)) {
           continue;
         }
+        if (this.retiredIds.has(id)) {
+          this.entries.delete(id);
+          if (this.activeNoteId === id) {
+            this.activeNoteId = null;
+          }
+          continue;
+        }
+
+        const wasPersistedAtLoadStart = persistedIdsAtLoadStart.has(id);
         const shouldPreserve =
           !existing.isPersisted ||
-          existing.inFlight ||
-          hasPatchFields(existing.pendingPatch) ||
-          existing.syncStatus === "error" ||
+          !wasPersistedAtLoadStart ||
           existing.createdEpoch > loadStartEpoch ||
           existing.lastConfirmedEpoch > loadStartEpoch;
 
         if (!shouldPreserve) {
+          this.retiredIds.add(id);
           this.entries.delete(id);
+          if (this.activeNoteId === id) {
+            this.activeNoteId = null;
+          }
         }
       }
 
@@ -536,6 +606,9 @@ export class NotesStore {
 
   createNote(input: CreateNoteInput = {}): string {
     const id = (input.id ?? this.idGenerator()).toLowerCase();
+    if (this.retiredIds.has(id)) {
+      return id;
+    }
     const x = clampCoordinate(input.x ?? NOTE_DEFAULTS.x);
     const y = clampCoordinate(input.y ?? NOTE_DEFAULTS.y);
     const nowIso = new Date().toISOString();
@@ -575,6 +648,8 @@ export class NotesStore {
             message: validation.message ?? "Invalid note values.",
             fieldErrors: validation.fieldErrors,
           },
+      deleteStatus: "idle",
+      deleteError: null,
       inFlight: false,
       inFlightPatch: null,
       pendingPatch: null,
@@ -607,8 +682,10 @@ export class NotesStore {
   }
 
   updateNote(id: string, patch: UpdateNoteRequest): void {
-    const entry = this.entries.get(id);
-    if (!entry) return;
+    const key = id.toLowerCase();
+    if (this.retiredIds.has(key)) return;
+    const entry = this.entries.get(key);
+    if (!entry || entry.deleteStatus === "deleting") return;
 
     const normalizedPatch: UpdateNoteRequest = { ...patch };
     if (normalizedPatch.x !== undefined || normalizedPatch.y !== undefined) {
@@ -648,7 +725,7 @@ export class NotesStore {
     }
     if (normalizedPatch.bringToFront) {
       nextNote.zIndex = this.nextLocalZIndex();
-      this.activeNoteId = id;
+      this.activeNoteId = key;
     }
 
     entry.note = nextNote;
@@ -683,7 +760,7 @@ export class NotesStore {
     entry.syncStatus = "saving";
     this.emit();
 
-    void this.flushNote(id);
+    void this.flushNote(key);
   }
 
   moveNote(
@@ -692,10 +769,12 @@ export class NotesStore {
     y: number,
     options: { bringToFront?: boolean } = {}
   ): void {
+    const key = id.toLowerCase();
+    if (this.retiredIds.has(key)) return;
     const clampedX = clampCoordinate(x);
     const clampedY = clampCoordinate(y);
-    const entry = this.entries.get(id);
-    if (!entry) return;
+    const entry = this.entries.get(key);
+    if (!entry || entry.deleteStatus === "deleting") return;
 
     const positionChanged = entry.note.x !== clampedX || entry.note.y !== clampedY;
     const shouldBringToFront = options.bringToFront === true;
@@ -712,17 +791,19 @@ export class NotesStore {
         }
       : { bringToFront: true };
 
-    this.updateNote(id, patch);
+    this.updateNote(key, patch);
   }
 
   bringToFront(id: string): void {
-    const entry = this.entries.get(id);
-    if (!entry) return;
-    this.activeNoteId = id;
+    const key = id.toLowerCase();
+    if (this.retiredIds.has(key)) return;
+    const entry = this.entries.get(key);
+    if (!entry || entry.deleteStatus === "deleting") return;
+    this.activeNoteId = key;
 
     let isAlreadyTop = true;
     for (const other of this.entries.values()) {
-      if (other.note.id !== id && other.note.zIndex >= entry.note.zIndex) {
+      if (other.note.id !== key && other.note.zIndex >= entry.note.zIndex) {
         isAlreadyTop = false;
         break;
       }
@@ -733,12 +814,21 @@ export class NotesStore {
       return;
     }
 
-    this.updateNote(id, { bringToFront: true });
+    this.updateNote(key, { bringToFront: true });
   }
 
   retryNote(id: string): void {
-    const entry = this.entries.get(id);
-    if (!entry || entry.inFlight || (entry.isPersisted && !hasPatchFields(entry.pendingPatch))) return;
+    const key = id.toLowerCase();
+    if (this.retiredIds.has(key)) return;
+    const entry = this.entries.get(key);
+    if (
+      !entry ||
+      entry.deleteStatus === "deleting" ||
+      entry.inFlight ||
+      (entry.isPersisted && !hasPatchFields(entry.pendingPatch))
+    ) {
+      return;
+    }
 
     const validation = validateNotePatch({
       title: entry.note.title,
@@ -764,11 +854,52 @@ export class NotesStore {
     entry.syncStatus = "saving";
     entry.lastWriteActivityEpoch = ++this.writeEpoch;
     this.emit();
-    void this.flushNote(id);
+    void this.flushNote(key);
+  }
+
+  deleteNote(id: string): Promise<boolean> {
+    const key = id.toLowerCase();
+    if (this.retiredIds.has(key)) {
+      return Promise.resolve(true);
+    }
+    const entry = this.entries.get(key);
+    if (!entry) {
+      return Promise.resolve(false);
+    }
+
+    if (entry.deleteStatus !== "deleting") {
+      entry.deleteStatus = "deleting";
+      entry.deleteError = null;
+      entry.lastWriteActivityEpoch = ++this.writeEpoch;
+      this.emit();
+    }
+
+    return this.flushNote(key).then(() => this.retiredIds.has(key));
+  }
+
+  retryDeleteNote(id: string): Promise<boolean> {
+    const key = id.toLowerCase();
+    if (this.retiredIds.has(key)) {
+      return Promise.resolve(true);
+    }
+    const entry = this.entries.get(key);
+    if (!entry || entry.deleteStatus !== "error") {
+      return Promise.resolve(false);
+    }
+    return this.deleteNote(key);
+  }
+
+  dismissDeleteError(id: string): void {
+    const key = id.toLowerCase();
+    const entry = this.entries.get(key);
+    if (!entry || entry.deleteStatus !== "error") return;
+    entry.deleteStatus = "idle";
+    entry.deleteError = null;
+    this.emit();
   }
 
   waitForNote(id: string): Promise<void> {
-    return this.activeFlushPromises.get(id) ?? Promise.resolve();
+    return this.activeFlushPromises.get(id.toLowerCase()) ?? Promise.resolve();
   }
 
   async waitForAll(): Promise<void> {
@@ -796,7 +927,38 @@ export class NotesStore {
   private async runSerialFlush(id: string): Promise<void> {
     while (true) {
       const entry = this.entries.get(id);
-      if (!entry) return;
+      if (!entry || this.retiredIds.has(id)) return;
+
+      // Case 0: Permanent deletion supersedes pending edits, validation errors, and retries.
+      if (entry.deleteStatus === "deleting") {
+        entry.inFlight = true;
+        entry.inFlightPatch = null;
+        this.emit();
+
+        try {
+          await this.storage.deleteNote(id);
+          entry.inFlight = false;
+          if (this.retiredIds.has(id) || this.entries.get(id) !== entry) {
+            return;
+          }
+          this.retireNote(id, { broadcast: true });
+          return;
+        } catch (error) {
+          entry.inFlight = false;
+          if (this.retiredIds.has(id) || this.entries.get(id) !== entry) {
+            return;
+          }
+          if (error instanceof NotesStorageError && error.code === "NOTE_DELETED") {
+            this.retireNote(id, { broadcast: true });
+            return;
+          }
+          entry.deleteStatus = "error";
+          entry.deleteError = toNoteError(error);
+          entry.lastWriteActivityEpoch = ++this.writeEpoch;
+          this.emit();
+          return;
+        }
+      }
 
       // Re-validate before sending anything
       const validation = validateNotePatch({
@@ -840,6 +1002,9 @@ export class NotesStore {
         try {
           const confirmed = await this.storage.createNote(createPayload);
           entry.inFlight = false;
+          if (this.retiredIds.has(id) || this.entries.get(id) !== entry) {
+            return;
+          }
           entry.isPersisted = true;
           entry.confirmed = confirmed;
           entry.lastConfirmedEpoch = ++this.writeEpoch;
@@ -857,6 +1022,10 @@ export class NotesStore {
             entry.note.zIndex
           );
 
+          if ((entry.deleteStatus as NoteDeleteStatus) === "deleting") {
+            continue;
+          }
+
           if (hasPatchFields(remainingPatch)) {
             entry.syncStatus = "saving";
             this.emit();
@@ -869,9 +1038,19 @@ export class NotesStore {
           return;
         } catch (error) {
           entry.inFlight = false;
+          if (this.retiredIds.has(id) || this.entries.get(id) !== entry) {
+            return;
+          }
+          if (error instanceof NotesStorageError && error.code === "NOTE_DELETED") {
+            this.retireNote(id, { broadcast: true });
+            return;
+          }
           entry.syncStatus = "error";
           entry.error = toNoteError(error);
           entry.lastWriteActivityEpoch = ++this.writeEpoch;
+          if ((entry.deleteStatus as NoteDeleteStatus) === "deleting") {
+            continue;
+          }
           this.emit();
           return;
         }
@@ -898,6 +1077,9 @@ export class NotesStore {
         const confirmed = await this.storage.updateNote(id, payload);
         entry.inFlight = false;
         entry.inFlightPatch = null;
+        if (this.retiredIds.has(id) || this.entries.get(id) !== entry) {
+          return;
+        }
         entry.confirmed = confirmed;
         entry.lastConfirmedEpoch = ++this.writeEpoch;
         entry.lastWriteActivityEpoch = entry.lastConfirmedEpoch;
@@ -930,6 +1112,10 @@ export class NotesStore {
 
         entry.note = merged;
 
+        if ((entry.deleteStatus as NoteDeleteStatus) === "deleting") {
+          continue;
+        }
+
         if (hasPatchFields(pendingAfterAwait)) {
           entry.syncStatus = "saving";
           this.emit();
@@ -943,11 +1129,21 @@ export class NotesStore {
       } catch (error) {
         entry.inFlight = false;
         entry.inFlightPatch = null;
+        if (this.retiredIds.has(id) || this.entries.get(id) !== entry) {
+          return;
+        }
+        if (error instanceof NotesStorageError && error.code === "NOTE_DELETED") {
+          this.retireNote(id, { broadcast: true });
+          return;
+        }
         // Retain failed fields underneath any newer pending edits so retry never loses edits
         entry.pendingPatch = mergePatches(payload, entry.pendingPatch ?? {});
         entry.syncStatus = "error";
         entry.error = toNoteError(error);
         entry.lastWriteActivityEpoch = ++this.writeEpoch;
+        if ((entry.deleteStatus as NoteDeleteStatus) === "deleting") {
+          continue;
+        }
         this.emit();
         return;
       }

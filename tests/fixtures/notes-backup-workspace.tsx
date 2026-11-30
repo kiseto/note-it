@@ -27,18 +27,26 @@ import { NoteWorkspace } from "@/components/notes/note-workspace";
 
 interface PendingGate {
   id: number;
-  kind: "preview" | "restore" | "export";
+  kind: "preview" | "restore" | "export" | "delete" | "list" | "update" | "create";
   resolve: () => void;
 }
 
 export interface FixtureBackupControl {
   seedNotes: (notes: NoteDTO[]) => void;
+  seedRetiredIds: (ids: string[]) => void;
   getStoredNotes: () => NoteDTO[];
+  getRetiredIds: () => string[];
+  removeStoredNoteRemotely: (id: string) => void;
   getPreviewCalls: () => Array<{ byteLength: number; text: string }>;
   getCompletedPreviewCount: () => number;
   getRestoreCalls: () => Array<{ byteLength: number; text: string }>;
   getExportCallCount: () => number;
+  getDeleteCalls: () => string[];
+  setFailNextCreate: (message: string | null) => void;
+  setFailAfterCreateCommit: (message: string | null) => void;
   setFailNextUpdate: (message: string | null) => void;
+  setFailNextDelete: (message: string | null) => void;
+  setFailAfterDeleteCommit: (message: string | null) => void;
   setFailNextList: (message: string | null) => void;
   setNextExportError: (code: NotesBackupErrorCode, message: string) => void;
   setNextPreviewError: (code: NotesBackupErrorCode, message: string) => void;
@@ -46,9 +54,14 @@ export interface FixtureBackupControl {
   setNextRestoreConflict: (preview: NotesBackupPreview | null) => void;
   queuePreviewGate: () => number;
   queueRestoreGate: () => number;
+  queueDeleteGate: () => number;
+  queueListGate: () => number;
+  queueUpdateGate: () => number;
+  queueCreateGate: () => number;
   releaseGate: (gateId: number) => void;
   getWaitingGateIds: () => number[];
   getUrlLifecycle: () => { created: string[]; revoked: string[] };
+  getRenderCount: () => number;
 }
 
 declare global {
@@ -156,6 +169,7 @@ function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV1 {
 
 function analyzeFixturePreview(
   stored: ReadonlyMap<string, NoteDTO>,
+  retired: ReadonlySet<string>,
   backup: NotesBackupV1
 ): { preview: NotesBackupPreview; toInsert: NoteDTO[] } {
   const storedByZ = new Map<number, NoteDTO>();
@@ -169,6 +183,11 @@ function analyzeFixturePreview(
   const toInsert: NoteDTO[] = [];
 
   for (const incoming of backup.notes) {
+    if (retired.has(incoming.id)) {
+      conflicts.push({ type: "id", id: incoming.id });
+      continue;
+    }
+
     const existingById = stored.get(incoming.id);
     if (existingById) {
       if (sameNote(existingById, incoming)) {
@@ -207,8 +226,13 @@ function analyzeFixturePreview(
 
 function createFixtureHarness() {
   const stored = new Map<string, NoteDTO>();
+  const retired = new Set<string>();
   let nextZ = 1;
+  let failNextCreate: string | null = null;
+  let failAfterCreateCommit: string | null = null;
   let failNextUpdate: string | null = null;
+  let failNextDelete: string | null = null;
+  let failAfterDeleteCommit: string | null = null;
   let failNextList: string | null = null;
   let nextExportError: { code: NotesBackupErrorCode; message: string } | null = null;
   let nextPreviewError: { code: NotesBackupErrorCode; message: string } | null = null;
@@ -219,16 +243,22 @@ function createFixtureHarness() {
   let completedPreviewCount = 0;
   const restoreCalls: Array<{ byteLength: number; text: string }> = [];
   let exportCallCount = 0;
+  const deleteCalls: string[] = [];
 
   let gateSeq = 0;
   const queuedPreviewGateIds: number[] = [];
   const queuedRestoreGateIds: number[] = [];
+  const queuedDeleteGateIds: number[] = [];
+  const queuedListGateIds: number[] = [];
+  const queuedUpdateGateIds: number[] = [];
+  const queuedCreateGateIds: number[] = [];
   const waitingGates = new Map<number, PendingGate>();
 
   const urlLifecycle = {
     created: [] as string[],
     revoked: [] as string[],
   };
+  let renderCount = 0;
 
   function sortedNotes(): NoteDTO[] {
     return Array.from(stored.values())
@@ -244,15 +274,32 @@ function createFixtureHarness() {
 
   const storage: NotesStorage = {
     async listNotes() {
+      const snapshot = sortedNotes();
+      const gateId = queuedListGateIds.shift();
+      if (gateId !== undefined) {
+        await waitOnGate(gateId, "list");
+      }
       if (failNextList) {
         const message = failNextList;
         failNextList = null;
         throw new NotesStorageError(message, "STORAGE_UNAVAILABLE");
       }
-      return sortedNotes();
+      return snapshot;
     },
     async createNote(payload: CreateNoteRequest) {
+      const gateId = queuedCreateGateIds.shift();
+      if (gateId !== undefined) {
+        await waitOnGate(gateId, "create");
+      }
+      if (failNextCreate) {
+        const message = failNextCreate;
+        failNextCreate = null;
+        throw new NotesStorageError(message, "STORAGE_UNAVAILABLE");
+      }
       const id = payload.id.toLowerCase();
+      if (retired.has(id)) {
+        throw new NotesStorageError("Note was permanently deleted.", "NOTE_DELETED");
+      }
       const existing = stored.get(id);
       if (existing) return { ...existing };
       const now = new Date().toISOString();
@@ -269,15 +316,27 @@ function createFixtureHarness() {
         updatedAt: now,
       };
       stored.set(id, created);
+      if (failAfterCreateCommit) {
+        const message = failAfterCreateCommit;
+        failAfterCreateCommit = null;
+        throw new NotesStorageError(message, "STORAGE_UNAVAILABLE");
+      }
       return { ...created };
     },
     async updateNote(id: string, payload: UpdateNoteRequest) {
+      const gateId = queuedUpdateGateIds.shift();
+      if (gateId !== undefined) {
+        await waitOnGate(gateId, "update");
+      }
       if (failNextUpdate) {
         const message = failNextUpdate;
         failNextUpdate = null;
         throw new NotesStorageError(message, "STORAGE_UNAVAILABLE");
       }
       const key = id.toLowerCase();
+      if (retired.has(key)) {
+        throw new NotesStorageError("Note was permanently deleted.", "NOTE_DELETED");
+      }
       const existing = stored.get(key);
       if (!existing) {
         throw new NotesStorageError("Note not found", "NOT_FOUND");
@@ -296,6 +355,26 @@ function createFixtureHarness() {
       };
       stored.set(key, updated);
       return { ...updated };
+    },
+    async deleteNote(id: string) {
+      const key = id.toLowerCase();
+      deleteCalls.push(key);
+      const gateId = queuedDeleteGateIds.shift();
+      if (gateId !== undefined) {
+        await waitOnGate(gateId, "delete");
+      }
+      if (failNextDelete) {
+        const message = failNextDelete;
+        failNextDelete = null;
+        throw new NotesStorageError(message, "STORAGE_UNAVAILABLE");
+      }
+      stored.delete(key);
+      retired.add(key);
+      if (failAfterDeleteCommit) {
+        const message = failAfterDeleteCommit;
+        failAfterDeleteCommit = null;
+        throw new NotesStorageError(message, "STORAGE_UNAVAILABLE");
+      }
     },
   };
 
@@ -330,7 +409,7 @@ function createFixtureHarness() {
         }
 
         const parsed = parseFixtureBackup(bytes);
-        return analyzeFixturePreview(stored, parsed).preview;
+        return analyzeFixturePreview(stored, retired, parsed).preview;
       } finally {
         completedPreviewCount += 1;
       }
@@ -357,7 +436,7 @@ function createFixtureHarness() {
       }
 
       const parsed = parseFixtureBackup(bytes);
-      const { preview, toInsert } = analyzeFixturePreview(stored, parsed);
+      const { preview, toInsert } = analyzeFixturePreview(stored, retired, parsed);
       if (preview.conflicts.length > 0) {
         return { status: "conflict", preview };
       }
@@ -379,17 +458,45 @@ function createFixtureHarness() {
       stored.clear();
       nextZ = 1;
       for (const note of notes) {
-        stored.set(note.id.toLowerCase(), { ...note, id: note.id.toLowerCase() });
+        const id = note.id.toLowerCase();
+        retired.delete(id);
+        stored.set(id, { ...note, id });
         nextZ = Math.max(nextZ, note.zIndex + 1);
       }
     },
+    seedRetiredIds(ids) {
+      for (const id of ids) {
+        const key = id.toLowerCase();
+        stored.delete(key);
+        retired.add(key);
+      }
+    },
     getStoredNotes: () => sortedNotes(),
+    getRetiredIds: () => Array.from(retired),
+    removeStoredNoteRemotely(id) {
+      const key = id.toLowerCase();
+      stored.delete(key);
+      retired.add(key);
+    },
     getPreviewCalls: () => previewCalls.slice(),
     getCompletedPreviewCount: () => completedPreviewCount,
     getRestoreCalls: () => restoreCalls.slice(),
     getExportCallCount: () => exportCallCount,
+    getDeleteCalls: () => deleteCalls.slice(),
+    setFailNextCreate: (message) => {
+      failNextCreate = message;
+    },
+    setFailAfterCreateCommit: (message) => {
+      failAfterCreateCommit = message;
+    },
     setFailNextUpdate: (message) => {
       failNextUpdate = message;
+    },
+    setFailNextDelete: (message) => {
+      failNextDelete = message;
+    },
+    setFailAfterDeleteCommit: (message) => {
+      failAfterDeleteCommit = message;
     },
     setFailNextList: (message) => {
       failNextList = message;
@@ -416,6 +523,26 @@ function createFixtureHarness() {
       queuedRestoreGateIds.push(id);
       return id;
     },
+    queueDeleteGate: () => {
+      const id = ++gateSeq;
+      queuedDeleteGateIds.push(id);
+      return id;
+    },
+    queueListGate: () => {
+      const id = ++gateSeq;
+      queuedListGateIds.push(id);
+      return id;
+    },
+    queueUpdateGate: () => {
+      const id = ++gateSeq;
+      queuedUpdateGateIds.push(id);
+      return id;
+    },
+    queueCreateGate: () => {
+      const id = ++gateSeq;
+      queuedCreateGateIds.push(id);
+      return id;
+    },
     releaseGate: (gateId) => {
       const gate = waitingGates.get(gateId);
       if (gate) {
@@ -428,9 +555,18 @@ function createFixtureHarness() {
       created: urlLifecycle.created.slice(),
       revoked: urlLifecycle.revoked.slice(),
     }),
+    getRenderCount: () => renderCount,
   };
 
-  return { storage, backupService, control, urlLifecycle };
+  return {
+    storage,
+    backupService,
+    control,
+    urlLifecycle,
+    recordRender: () => {
+      renderCount += 1;
+    },
+  };
 }
 
 export default function BackupWorkspaceFixture() {
@@ -463,10 +599,17 @@ export default function BackupWorkspaceFixture() {
   }, [harness]);
 
   return (
-    <NoteWorkspace
-      provider={provider}
-      storage={harness.storage}
-      backupService={harness.backupService}
-    />
+    <React.Profiler
+      id="note-workspace-fixture"
+      onRender={() => {
+        harness.recordRender();
+      }}
+    >
+      <NoteWorkspace
+        provider={provider}
+        storage={harness.storage}
+        backupService={harness.backupService}
+      />
+    </React.Profiler>
   );
 }
