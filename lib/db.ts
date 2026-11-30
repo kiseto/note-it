@@ -2,6 +2,7 @@ import "server-only";
 
 import { attachDatabasePool } from "@vercel/functions";
 import { sql } from "drizzle-orm";
+import type { PgTransactionConfig } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
@@ -43,12 +44,15 @@ export function getDatabase() {
   return database;
 }
 
-type DatabaseOperations = Pick<ReturnType<typeof getDatabase>, "execute" | "insert" | "select" | "update">;
+export type DatabaseOperations = Pick<ReturnType<typeof getDatabase>, "delete" | "execute" | "insert" | "select" | "update">;
 
-export function withDatabaseTransaction<T>(operation: (tx: DatabaseOperations) => Promise<T>): Promise<T> {
+export function withDatabaseTransaction<T>(
+  operation: (tx: DatabaseOperations) => Promise<T>,
+  config?: PgTransactionConfig,
+): Promise<T> {
   return getDatabase().transaction(async (tx) => {
     // Transaction poolers can reject this as a startup parameter.
     await tx.execute(sql`set local statement_timeout = '5s'`);
     return operation(tx);
-  });
+  }, config);
 }

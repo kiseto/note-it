@@ -48,3 +48,7 @@ export const notes = pgTable("notes", {
   `),
   uniqueIndex("notes_z_index_key").on(note.zIndex),
 ]);
+
+export const noteTombstones = pgTable("note_tombstones", {
+  id: uuid().primaryKey(),
+});

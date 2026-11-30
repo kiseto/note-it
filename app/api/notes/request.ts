@@ -86,8 +86,9 @@ export function isDatabaseUnavailable(error: unknown): boolean {
 }
 
 export function databaseError(error: unknown): Response {
-  if (error instanceof NotesStorageError && error.code === "INTERNAL_ERROR") {
-    return errorResponse(500, error.code, error.message);
+  if (error instanceof NotesStorageError) {
+    if (error.code === "NOTE_DELETED") return errorResponse(410, error.code, error.message);
+    if (error.code === "INTERNAL_ERROR") return errorResponse(500, error.code, error.message);
   }
   return isDatabaseUnavailable(error)
     ? errorResponse(503, "DATABASE_UNAVAILABLE", "Notes are temporarily unavailable. Try again.")
