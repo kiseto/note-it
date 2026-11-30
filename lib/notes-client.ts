@@ -60,8 +60,6 @@ function fallbackCodeForStatus(status: number): NoteErrorCode {
       return NOTE_ERROR_CODES.BAD_REQUEST;
     case 404:
       return NOTE_ERROR_CODES.NOT_FOUND;
-    case 410:
-      return NOTE_ERROR_CODES.NOTE_DELETED;
     case 422:
       return NOTE_ERROR_CODES.VALIDATION_ERROR;
     case 503:
@@ -77,8 +75,6 @@ function fallbackMessageForStatus(status: number): string {
       return "The request could not be processed.";
     case 404:
       return "The notes service or note could not be found.";
-    case 410:
-      return "This note was permanently deleted.";
     case 422:
       return "Some note fields are invalid.";
     case 503:
@@ -94,8 +90,10 @@ async function parseErrorResponse(response: Response): Promise<NotesApiError> {
     const parsed = wireError.safeParse(await response.json());
     if (parsed.success) {
       const { error } = parsed.data;
-      const code = isErrorCode(error.code)
-        ? error.code
+      const wireCode = error.code;
+      const code = isErrorCode(wireCode) &&
+        (wireCode !== NOTE_ERROR_CODES.NOTE_DELETED || status === 410)
+        ? wireCode
         : fallbackCodeForStatus(status);
       const message =
         typeof error.message === "string" && error.message.trim().length > 0

@@ -1569,44 +1569,9 @@ export function NoteCanvas({
                   <Plus className="size-3.5" />
                   New note here
                 </ContextMenuItem>
-                <ContextMenuSub>
-                  <ContextMenuSubTrigger>
-                    <Palette className="size-3.5" />
-                    New note by color
-                  </ContextMenuSubTrigger>
-                  <ContextMenuSubContent className="w-40">
-                    {NOTE_COLORS.map((colorId) => (
-                      <ContextMenuItem
-                        key={colorId}
-                        onClick={() => handleCreate(colorId, contextMenu.spawnPoint)}
-                      >
-                        <span
-                          className="size-3 rounded-full border border-white/20"
-                          style={{ backgroundColor: NOTE_COLOR_THEMES[colorId].swatch }}
-                          aria-hidden="true"
-                        />
-                        <span>{NOTE_COLOR_THEMES[colorId].label}</span>
-                      </ContextMenuItem>
-                    ))}
-                  </ContextMenuSubContent>
-                </ContextMenuSub>
               </ContextMenuGroup>
               <ContextMenuSeparator />
               <ContextMenuGroup>
-                <ContextMenuItem
-                  disabled={camera.zoom >= MAX_ZOOM - 0.001}
-                  onClick={() => handleZoomBy(ZOOM_STEP)}
-                >
-                  <Plus className="size-3.5" />
-                  Zoom in
-                </ContextMenuItem>
-                <ContextMenuItem
-                  disabled={camera.zoom <= MIN_ZOOM + 0.001}
-                  onClick={() => handleZoomBy(-ZOOM_STEP)}
-                >
-                  <Minus className="size-3.5" />
-                  Zoom out
-                </ContextMenuItem>
                 <ContextMenuItem onClick={handleResetZoom}>
                   <RotateCcw className="size-3.5" />
                   Reset zoom (100%)
@@ -1626,13 +1591,6 @@ export function NoteCanvas({
                 >
                   <List className="size-3.5" />
                   Switch to list view
-                </ContextMenuItem>
-                <ContextMenuItem
-                  disabled={snapshot.boardStatus === "loading"}
-                  onClick={onRefresh}
-                >
-                  <RefreshCw className="size-3.5" />
-                  Refresh notes
                 </ContextMenuItem>
               </ContextMenuGroup>
             </>

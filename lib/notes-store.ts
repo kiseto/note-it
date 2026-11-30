@@ -954,6 +954,13 @@ export class NotesStore {
           }
           entry.deleteStatus = "error";
           entry.deleteError = toNoteError(error);
+          if (entry.syncStatus === "saving") {
+            entry.syncStatus = "error";
+            entry.error = {
+              code: "SAVE_PAUSED",
+              message: "Pending changes were paused during deletion. Try saving again.",
+            };
+          }
           entry.lastWriteActivityEpoch = ++this.writeEpoch;
           this.emit();
           return;
@@ -1022,19 +1029,14 @@ export class NotesStore {
             entry.note.zIndex
           );
 
+          const hasMoreEdits = hasPatchFields(remainingPatch);
+          entry.syncStatus = hasMoreEdits ? "saving" : "saved";
+          entry.error = null;
           if ((entry.deleteStatus as NoteDeleteStatus) === "deleting") {
             continue;
           }
-
-          if (hasPatchFields(remainingPatch)) {
-            entry.syncStatus = "saving";
-            this.emit();
-            continue;
-          }
-
-          entry.syncStatus = "saved";
-          entry.error = null;
           this.emit();
+          if (hasMoreEdits) continue;
           return;
         } catch (error) {
           entry.inFlight = false;
@@ -1112,19 +1114,14 @@ export class NotesStore {
 
         entry.note = merged;
 
+        const hasMoreEdits = hasPatchFields(pendingAfterAwait);
+        entry.syncStatus = hasMoreEdits ? "saving" : "saved";
+        entry.error = null;
         if ((entry.deleteStatus as NoteDeleteStatus) === "deleting") {
           continue;
         }
-
-        if (hasPatchFields(pendingAfterAwait)) {
-          entry.syncStatus = "saving";
-          this.emit();
-          continue;
-        }
-
-        entry.syncStatus = "saved";
-        entry.error = null;
         this.emit();
+        if (hasMoreEdits) continue;
         return;
       } catch (error) {
         entry.inFlight = false;

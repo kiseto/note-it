@@ -230,12 +230,7 @@ test("desktop: canvas & note context menus, contextual creation across zoom/pan/
     assert.equal(cx, labelX);
     assert.equal(cy, labelY);
 
-    // 2. Canvas context menu actions: Zoom out, Reset zoom, Recenter, New note by color, Switch to list, Refresh
-    await page.mouse.click(vpBox.x + 120, vpBox.y + 120, { button: "right" });
-    await canvasMenu.waitFor();
-    await canvasMenu.getByRole("menuitem", { name: "Zoom out" }).click();
-    assert.equal(Number(await viewport.getAttribute("data-zoom")), 1.25);
-
+    // 2. Reset zoom and recenter from the background context menu
     await page.mouse.click(vpBox.x + 120, vpBox.y + 120, { button: "right" });
     await canvasMenu.waitFor();
     await canvasMenu.getByRole("menuitem", { name: "Reset zoom (100%)" }).click();
@@ -343,6 +338,11 @@ test("desktop: canvas & note context menus, contextual creation across zoom/pan/
     assert.equal(await editor.locator("#editor-note-title").inputValue(), "Alpha card flush");
     await editor.getByRole("button", { name: "Close" }).first().click();
     await editor.waitFor({ state: "hidden" });
+
+    await page.mouse.click(vpBox.x + 40, vpBox.y + 40, { button: "right" });
+    await canvasMenu.getByRole("menuitem", { name: "Switch to list view" }).click();
+    await page.getByTestId("note-stack-surface").waitFor();
+    assert.equal(await page.getByTestId("canvas-coords-indicator").count(), 0);
 
     assert.deepEqual(pageErrors, []);
   } finally {

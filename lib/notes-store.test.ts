@@ -1398,7 +1398,7 @@ describe("HTTP DELETE adapter and NotesStore deletion & reconciliation", () => {
       await assert.rejects(() => api.deleteNote(sampleNote.id), { code: "INTERNAL_ERROR" });
     }
 
-    // Maps HTTP 410 JSON and non-JSON responses to NOTE_DELETED
+    // Only the application error and matching HTTP status confirm retirement.
     nextStatus = 410;
     nextBody = { error: { code: "NOTE_DELETED", message: "Already retired" } };
     await assert.rejects(
@@ -1419,10 +1419,61 @@ describe("HTTP DELETE adapter and NotesStore deletion & reconciliation", () => {
       (err: unknown) => {
         assert.ok(err instanceof NotesApiError);
         assert.equal(err.status, 410);
-        assert.equal(err.code, "NOTE_DELETED");
+        assert.equal(err.code, "INTERNAL_ERROR");
         return true;
       }
     );
+  });
+
+  it("keeps a live note when DELETE reports an unconfirmed HTTP error", async () => {
+    for (const response of [
+      new Response("Endpoint unavailable", { status: 410 }),
+      Response.json({ error: { code: "NOTE_DELETED" } }, { status: 500 }),
+    ]) {
+      const store = new NotesStore(createHttpNotesApi(async (_path, init) =>
+        init?.method === "DELETE" ? response : Response.json({ data: [sampleNote] })
+      ));
+      await store.loadNotes();
+      assert.equal(await store.deleteNote(sampleNote.id), false);
+      const [record] = store.getSnapshot().notes;
+      assert.equal(record?.note.id, sampleNote.id);
+      assert.equal(record?.deleteStatus, "error");
+    }
+  });
+
+  it("settles an acknowledged save and keeps any unsent edit retryable when deletion fails", async () => {
+    for (const queuedEdit of [false, true]) {
+      const backend = new ContractMockBackend();
+      backend.seed(sampleNote);
+      const store = new NotesStore(backend);
+      await store.loadNotes();
+
+      const update = Promise.withResolvers<void>();
+      backend.setUpdateGate(() => update.promise);
+      backend.setFailNextDelete(new NotesApiError({
+        status: 503,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Temporary deletion failure",
+      }));
+      store.updateNote(sampleNote.id, { title: "Confirmed edit" });
+      if (queuedEdit) store.updateNote(sampleNote.id, { content: "Queued content" });
+      const deleting = store.deleteNote(sampleNote.id);
+      update.resolve();
+
+      assert.equal(await deleting, false);
+      const [record] = store.getSnapshot().notes;
+      assert.equal(record.deleteStatus, "error");
+      assert.equal(record.confirmed?.title, "Confirmed edit");
+      assert.equal(record.syncStatus, queuedEdit ? "error" : "saved");
+      assert.equal(record.hasUnsavedChanges, queuedEdit);
+      if (queuedEdit) {
+        assert.equal(record.note.content, "Queued content");
+        store.retryNote(sampleNote.id);
+        await store.waitForAll();
+        assert.equal(backend.notes.get(sampleNote.id)?.content, "Queued content");
+        assert.equal(store.getSnapshot().notes[0].syncStatus, "saved");
+      }
+    }
   });
 
   it("removes a failed-PATCH persisted note on fresh refresh after remote deletion (reproduced defect fix)", async () => {
