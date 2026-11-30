@@ -1,4 +1,4 @@
-import { NOTE_LIMITS, type NoteDTO } from "./contracts/notes";
+import { clampCoordinate, NOTE_LIMITS, type NoteDTO } from "./contracts/notes";
 import {
   NOTE_CARD_ESTIMATED_HEIGHT,
   NOTE_CARD_WIDTH,
@@ -82,6 +82,34 @@ export function getViewportWorldCenter(
     x: (viewport.width / 2 - camera.panX) / camera.zoom,
     y: (viewport.height / 2 - camera.panY) / camera.zoom,
   };
+}
+
+export function screenToWorldPoint(
+  screenPoint: Point2D,
+  camera: CanvasCamera
+): Point2D {
+  const safeZoom = clampZoom(camera.zoom);
+  return {
+    x: (screenPoint.x - camera.panX) / safeZoom,
+    y: (screenPoint.y - camera.panY) / safeZoom,
+  };
+}
+
+export function clampWorldPoint(point: Point2D): Point2D {
+  return {
+    x: clampCoordinate(point.x),
+    y: clampCoordinate(point.y),
+  };
+}
+
+export function getContextCreatePosition(
+  screenPoint: Point2D,
+  camera: CanvasCamera,
+  noteWidth: number = NOTE_CARD_WIDTH,
+  noteHeight: number = NOTE_CARD_ESTIMATED_HEIGHT
+): Point2D {
+  const world = screenToWorldPoint(screenPoint, camera);
+  return clampNoteToWorldBounds(world.x, world.y, noteWidth, noteHeight);
 }
 
 export function preserveCameraOnResize(

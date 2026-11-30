@@ -9,6 +9,10 @@ export const metadata: Metadata = {
   title: "Note It! — Sticky-Note Workspace",
   description:
     "A calm, tactile sticky-note workspace for capturing, editing, and arranging tasks on a freeform canvas.",
+  icons: {
+    icon: [{ url: "/note-it-favicon.svg", type: "image/svg+xml" }],
+    shortcut: "/note-it-favicon.svg",
+  },
 };
 
 export default function RootLayout({

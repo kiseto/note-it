@@ -5,12 +5,17 @@ import gsap from "gsap";
 import { Draggable } from "gsap/Draggable";
 import { useGSAP } from "@gsap/react";
 import {
+  AlertCircle,
   GripHorizontal,
   Layers,
+  Loader2,
   MoreHorizontal,
   Palette,
   Pencil,
   RotateCcw,
+  RotateCw,
+  Trash2,
+  X,
 } from "lucide-react";
 import {
   NOTE_COLORS,
@@ -71,6 +76,10 @@ export interface StickyNoteProps {
   onBringToFront: (id: string) => void;
   onRetry: (id: string) => void;
   onOpenEditor: (id: string) => void;
+  onRequestDelete?: (id: string) => void;
+  onRetryDelete?: (id: string) => void;
+  onDismissDeleteError?: (id: string) => void;
+  onRegisterDraftFlush?: (id: string, flush: (() => void) | null) => void;
   onClaimNoteGesture?: (id: string) => boolean;
   onReleaseNoteGesture?: (id: string) => void;
   isBackgroundGestureActive?: () => boolean;
@@ -97,11 +106,16 @@ export function StickyNote({
   onBringToFront,
   onRetry,
   onOpenEditor,
+  onRequestDelete,
+  onRetryDelete,
+  onDismissDeleteError,
+  onRegisterDraftFlush,
   onClaimNoteGesture,
   onReleaseNoteGesture,
   isBackgroundGestureActive,
 }: StickyNoteProps) {
-  const { note, syncStatus, error } = record;
+  const { note, syncStatus, error, deleteStatus, deleteError } = record;
+  const isDeleting = deleteStatus === "deleting";
   const theme = NOTE_COLOR_THEMES[note.color];
   const statusMeta = NOTE_STATUS_META[note.status];
 
@@ -133,6 +147,7 @@ export function StickyNote({
     content: note.content,
     x: note.x,
     y: note.y,
+    isDeleting,
   });
 
   // Keep latest callbacks in refs so Draggable and unmount flush never see stale closures
@@ -153,6 +168,7 @@ export function StickyNote({
       content: note.content,
       x: note.x,
       y: note.y,
+      isDeleting,
     };
     callbacksRef.current = {
       onFocusNote,
@@ -169,6 +185,7 @@ export function StickyNote({
     note.content,
     note.x,
     note.y,
+    isDeleting,
     onFocusNote,
     onUpdate,
     onMoveEnd,
@@ -196,6 +213,18 @@ export function StickyNote({
   // Flush any pending pre-queue debounced edits so remounts (e.g. Canvas<->List)
   // or opening the editor dialog never drop typed text.
   const flushPendingDrafts = React.useCallback(() => {
+    if (latestNoteRef.current.isDeleting) {
+      if (titleTimerRef.current) {
+        clearTimeout(titleTimerRef.current);
+        titleTimerRef.current = null;
+      }
+      if (contentTimerRef.current) {
+        clearTimeout(contentTimerRef.current);
+        contentTimerRef.current = null;
+      }
+      return;
+    }
+
     const patch: UpdateNoteRequest = {};
     let hasChanges = false;
 
@@ -221,6 +250,25 @@ export function StickyNote({
       callbacksRef.current.onUpdate(latestNoteRef.current.id, patch);
     }
   }, []);
+
+  React.useEffect(() => {
+    if (!isDeleting) return;
+    if (titleTimerRef.current) {
+      clearTimeout(titleTimerRef.current);
+      titleTimerRef.current = null;
+    }
+    if (contentTimerRef.current) {
+      clearTimeout(contentTimerRef.current);
+      contentTimerRef.current = null;
+    }
+  }, [isDeleting]);
+
+  React.useEffect(() => {
+    onRegisterDraftFlush?.(note.id, flushPendingDrafts);
+    return () => {
+      onRegisterDraftFlush?.(note.id, null);
+    };
+  }, [flushPendingDrafts, note.id, onRegisterDraftFlush]);
 
   React.useEffect(() => {
     return () => {
@@ -282,6 +330,7 @@ export function StickyNote({
         type: "x,y",
         trigger: handleRef.current,
         dragClickables: false,
+        allowContextMenu: true,
         minimumMovement: 1,
         clickableTest: (element: Element) => {
           return isClickableHeaderTarget(element);
@@ -307,6 +356,13 @@ export function StickyNote({
           },
         },
         onPress(event: MouseEvent | TouchEvent | PointerEvent) {
+          // Ignore secondary-button presses so right-clicking the header opens the
+          // note context menu without claiming a drag gesture.
+          if (event && "button" in event && event.button === 2) {
+            claimedGestureRef.current = false;
+            this.endDrag(event);
+            return;
+          }
           // GSAP Draggable still invokes onPress even when clickableTest returns true
           // (dragClickables: false). Never claim a drag gesture or stop native pointerdown
           // propagation on header controls, or React-delegated pointerdown handlers
@@ -314,6 +370,11 @@ export function StickyNote({
           // the menu on the subsequent click release.
           if (isClickableHeaderTarget(event?.target ?? null)) {
             claimedGestureRef.current = false;
+            return;
+          }
+          if (latestNoteRef.current.isDeleting) {
+            claimedGestureRef.current = false;
+            this.endDrag(event);
             return;
           }
           const claim = callbacksRef.current.onClaimNoteGesture;
@@ -478,6 +539,7 @@ export function StickyNote({
   };
 
   const handleHandleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (isDeleting) return;
     if (mode !== "canvas") {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
@@ -560,7 +622,9 @@ export function StickyNote({
       data-note-id={note.id}
       data-note-color={note.color}
       data-dragging={isDragging ? "true" : "false"}
+      data-delete-status={deleteStatus}
       aria-label={note.title.trim() ? `Note: ${note.title}` : "Untitled note"}
+      aria-busy={isDeleting || undefined}
       onPointerDown={() => {
         if (callbacksRef.current.isBackgroundGestureActive?.()) return;
         onFocusNote(note.id);
@@ -578,6 +642,7 @@ export function StickyNote({
         ref={innerRef}
         className={cn(
           "flex flex-col rounded-xl border transition-shadow",
+          isDeleting && "opacity-75",
           isActive
             ? "ring-2 ring-white/55 ring-offset-2 ring-offset-[var(--workspace-bg)]"
             : "hover:ring-1 hover:ring-white/25"
@@ -640,6 +705,7 @@ export function StickyNote({
             <button
               type="button"
               data-clickable="true"
+              disabled={isDeleting}
               onClick={(e) => {
                 e.stopPropagation();
                 onUpdate(note.id, { status: nextNoteStatus(note.status) });
@@ -647,7 +713,7 @@ export function StickyNote({
               title={`Status: ${statusMeta.label}. Click to cycle status.`}
               aria-label={`Status: ${statusMeta.label}. Activate to change status.`}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50",
+                "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50",
                 statusMeta.badgeClass
               )}
             >
@@ -666,9 +732,10 @@ export function StickyNote({
                   <button
                     type="button"
                     data-clickable="true"
+                    disabled={isDeleting}
                     aria-label="Change note color"
                     title="Change color"
-                    className="inline-flex size-6 items-center justify-center rounded-md text-black/60 hover:bg-black/8 hover:text-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50"
+                    className="inline-flex size-6 items-center justify-center rounded-md text-black/60 hover:bg-black/8 hover:text-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
                   />
                 }
               >
@@ -694,13 +761,14 @@ export function StickyNote({
             <button
               type="button"
               data-clickable="true"
+              disabled={isDeleting}
               onClick={(e) => {
                 e.stopPropagation();
                 openEditorWithFlush();
               }}
               aria-label="Edit note details and position"
               title="Edit details & position"
-              className="inline-flex size-6 items-center justify-center rounded-md text-black/60 hover:bg-black/8 hover:text-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50"
+              className="inline-flex size-6 items-center justify-center rounded-md text-black/60 hover:bg-black/8 hover:text-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
             >
               <Pencil className="size-3.5" aria-hidden="true" />
             </button>
@@ -711,9 +779,10 @@ export function StickyNote({
                   <button
                     type="button"
                     data-clickable="true"
+                    disabled={isDeleting}
                     aria-label="More note actions"
                     title="More actions"
-                    className="inline-flex size-6 items-center justify-center rounded-md text-black/60 hover:bg-black/8 hover:text-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50"
+                    className="inline-flex size-6 items-center justify-center rounded-md text-black/60 hover:bg-black/8 hover:text-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
                   />
                 }
               >
@@ -721,15 +790,15 @@ export function StickyNote({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-44">
                 <DropdownMenuGroup>
-                  <DropdownMenuItem onClick={openEditorWithFlush}>
+                  <DropdownMenuItem onClick={openEditorWithFlush} disabled={isDeleting}>
                     <Pencil className="size-3.5" />
                     Edit note
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => onBringToFront(note.id)}>
+                  <DropdownMenuItem onClick={() => onBringToFront(note.id)} disabled={isDeleting}>
                     <Layers className="size-3.5" />
                     Bring to front
                   </DropdownMenuItem>
-                  <DropdownMenuItem onClick={handleMoveToWorldCenter}>
+                  <DropdownMenuItem onClick={handleMoveToWorldCenter} disabled={isDeleting}>
                     <RotateCcw className="size-3.5" />
                     Move to center
                   </DropdownMenuItem>
@@ -740,6 +809,7 @@ export function StickyNote({
                   {NOTE_STATUSES.map((statusId: NoteStatus) => (
                     <DropdownMenuItem
                       key={statusId}
+                      disabled={isDeleting}
                       onClick={() => {
                         if (statusId !== note.status) {
                           onUpdate(note.id, { status: statusId });
@@ -759,6 +829,7 @@ export function StickyNote({
                   {NOTE_COLORS.map((colorId) => (
                     <DropdownMenuItem
                       key={colorId}
+                      disabled={isDeleting}
                       onClick={() => {
                         if (colorId !== note.color) {
                           onUpdate(note.id, { color: colorId });
@@ -777,6 +848,21 @@ export function StickyNote({
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuGroup>
+                {onRequestDelete && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuGroup>
+                      <DropdownMenuItem
+                        variant="destructive"
+                        disabled={isDeleting}
+                        onClick={() => onRequestDelete(note.id)}
+                      >
+                        <Trash2 className="size-3.5" />
+                        Delete note…
+                      </DropdownMenuItem>
+                    </DropdownMenuGroup>
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -790,6 +876,7 @@ export function StickyNote({
           <input
             type="text"
             value={titleDraft}
+            disabled={isDeleting}
             onChange={handleTitleChange}
             onFocus={() => {
               isEditingTitleRef.current = true;
@@ -803,7 +890,7 @@ export function StickyNote({
             aria-label="Note title"
             aria-invalid={titleTooLong || Boolean(error?.fieldErrors?.title)}
             className={cn(
-              "w-full bg-transparent text-sm font-semibold tracking-[-0.01em] placeholder:text-black/38 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5",
+              "w-full bg-transparent text-sm font-semibold tracking-[-0.01em] placeholder:text-black/38 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5 disabled:opacity-60",
               note.status === "done" && "line-through opacity-70"
             )}
             style={{ color: theme.inkVar }}
@@ -811,6 +898,7 @@ export function StickyNote({
 
           <textarea
             value={contentDraft}
+            disabled={isDeleting}
             onChange={handleContentChange}
             onFocus={() => {
               isEditingContentRef.current = true;
@@ -824,9 +912,55 @@ export function StickyNote({
             aria-label="Note content"
             aria-invalid={contentTooLong || Boolean(error?.fieldErrors?.content)}
             rows={4}
-            className="w-full min-h-[96px] resize-none bg-transparent text-[13px] leading-relaxed placeholder:text-black/38 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5"
+            className="w-full min-h-[96px] resize-none bg-transparent text-[13px] leading-relaxed placeholder:text-black/38 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5 disabled:opacity-60"
             style={{ color: theme.inkVar }}
           />
+
+          {deleteStatus === "error" && (
+            <div
+              role="alert"
+              aria-live="assertive"
+              data-testid="note-delete-error"
+              className="flex flex-col gap-1.5 rounded-md border border-red-900/25 bg-red-950/12 px-2 py-1.5 text-[11px] font-medium text-red-950"
+            >
+              <div className="flex items-start gap-1.5">
+                <AlertCircle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 break-words">
+                  Could not delete note: {deleteError?.message ?? "Try again."}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {onRetryDelete && (
+                  <button
+                    type="button"
+                    data-clickable="true"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRetryDelete(note.id);
+                    }}
+                    className="inline-flex items-center gap-1 rounded bg-red-950/15 px-1.5 py-0.5 text-[11px] font-semibold text-red-950 hover:bg-red-950/22 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-900/50"
+                  >
+                    <RotateCw className="size-2.5" aria-hidden="true" />
+                    Retry delete
+                  </button>
+                )}
+                {onDismissDeleteError && (
+                  <button
+                    type="button"
+                    data-clickable="true"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDismissDeleteError(note.id);
+                    }}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-red-950/80 hover:bg-black/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-900/50"
+                  >
+                    <X className="size-2.5" aria-hidden="true" />
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {validationMessage && syncStatus === "error" && (
             <p
@@ -844,7 +978,19 @@ export function StickyNote({
           style={{ color: theme.mutedVar }}
         >
           <div className="min-w-0 flex items-center gap-1.5">
-            {syncStatus !== "idle" ? (
+            {isDeleting ? (
+              <span
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-red-950/80"
+              >
+                <Loader2
+                  className="size-3 shrink-0 animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+                <span>Deleting…</span>
+              </span>
+            ) : syncStatus !== "idle" ? (
               <SaveStatus
                 status={syncStatus}
                 errorMessage={error?.message}

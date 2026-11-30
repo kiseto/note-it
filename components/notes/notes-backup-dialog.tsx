@@ -847,7 +847,7 @@ export function NotesBackupDialog({
                     <p className="leading-relaxed text-red-200">
                       {restoreState.source === "restore_recheck"
                         ? "Your saved notes changed since the preview, so no notes were added or modified. Review the updated conflicts below."
-                        : "Restore was refused to protect existing saved notes and stacking order. No notes were added or modified."}
+                        : "Restore was refused to protect existing saved notes, permanently reserved IDs from deleted notes, and stacking order. No notes were added or modified."}
                     </p>
                   </div>
                 </div>

@@ -159,6 +159,16 @@ describe("notes-backup-flow conflicts, errors, and copy helpers", () => {
     assert.match(formattedId.summary, /Sprint checklist/);
     assert.deepEqual(formattedId.details, [`Note ID: ${sampleNote.id}`]);
 
+    const reservedId = "44444444-4444-4444-8444-444444444444";
+    const formattedReservedId = formatBackupConflict(
+      { type: "id", id: reservedId },
+      existingById
+    );
+    assert.equal(formattedReservedId.badge, "ID conflict");
+    assert.match(formattedReservedId.summary, /saved note/i);
+    assert.match(formattedReservedId.summary, /permanently reserved|deleted/i);
+    assert.deepEqual(formattedReservedId.details, [`Note ID: ${reservedId}`]);
+
     const formattedStack = formatBackupConflict(conflicts[1], existingById);
     assert.equal(formattedStack.badge, "Stacking conflict");
     assert.match(formattedStack.summary, /#4/);

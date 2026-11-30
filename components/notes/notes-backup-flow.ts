@@ -362,7 +362,7 @@ export function formatBackupConflict(
       badge: "ID conflict",
       summary: existingLabel
         ? `Backup note ${shortNoteId(conflict.id)} differs from saved note ${existingLabel}.`
-        : `Backup note ${shortNoteId(conflict.id)} differs from a saved note with the same ID.`,
+        : `Backup note ${shortNoteId(conflict.id)} conflicts with a saved note or an ID permanently reserved by a deleted note.`,
       details: [`Note ID: ${conflict.id}`],
     };
   }
@@ -390,7 +390,7 @@ export function pluralizeNotes(count: number): string {
 
 export function describePreviewOutcome(preview: NotesBackupPreview): string {
   if (preview.conflicts.length > 0) {
-    return "Restore is blocked to protect existing saved notes and stacking order. No notes were changed.";
+    return "Restore is blocked to protect existing saved notes, permanently reserved IDs from deleted notes, and stacking order. No notes were changed.";
   }
   if (preview.total === 0) {
     return "This backup file contains 0 notes. Restoring will leave your workspace unchanged.";

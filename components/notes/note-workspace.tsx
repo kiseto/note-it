@@ -10,6 +10,10 @@ import type {
 import { createNotesBackupService } from "@/lib/notes-backup";
 import { httpNotesApi } from "@/lib/notes-client";
 import {
+  createBrowserDeleteChannel,
+  type ConfirmedDeleteChannel,
+} from "@/lib/notes-cross-tab";
+import {
   createIndexedDbNotesStorage,
   observeIndexedDbNotes,
 } from "@/lib/notes-indexeddb";
@@ -22,16 +26,27 @@ export interface NoteWorkspaceProps {
   provider?: NotesStorageProvider;
   storage?: NotesStorage;
   backupService?: NotesBackupService;
+  deleteChannel?: ConfirmedDeleteChannel;
 }
 
 export function NoteWorkspace({
   provider = "indexeddb",
   storage,
   backupService,
+  deleteChannel,
 }: NoteWorkspaceProps) {
-  const [store] = React.useState(() => new NotesStore(
-    storage ?? (provider === "postgres" ? httpNotesApi : createIndexedDbNotesStorage())
-  ));
+  const [resolvedDeleteChannel] = React.useState(
+    () => deleteChannel ?? createBrowserDeleteChannel(provider)
+  );
+  const [store] = React.useState(
+    () =>
+      new NotesStore(
+        storage ?? (provider === "postgres" ? httpNotesApi : createIndexedDbNotesStorage()),
+        {
+          onConfirmedDelete: (id) => resolvedDeleteChannel.publishDelete(id),
+        }
+      )
+  );
   const [resolvedBackupService] = React.useState(
     () => backupService ?? createNotesBackupService(provider)
   );
@@ -44,12 +59,18 @@ export function NoteWorkspace({
   );
 
   React.useEffect(() => {
-    const unsubscribe = observeIndexedDb
+    const unsubscribeIndexedDb = observeIndexedDb
       ? observeIndexedDbNotes(() => { void store.loadNotes({ background: true }); })
       : undefined;
+    const unsubscribeDeletes = resolvedDeleteChannel.subscribeDelete((deletedId) => {
+      store.reconcileConfirmedDelete(deletedId);
+    });
     void store.loadNotes();
-    return unsubscribe;
-  }, [observeIndexedDb, store]);
+    return () => {
+      unsubscribeIndexedDb?.();
+      unsubscribeDeletes();
+    };
+  }, [observeIndexedDb, resolvedDeleteChannel, store]);
 
   const handleRefresh = React.useCallback(() => {
     void store.loadNotes();
@@ -113,6 +134,27 @@ export function NoteWorkspace({
     [store]
   );
 
+  const handleDeleteNote = React.useCallback(
+    (id: string) => {
+      return store.deleteNote(id);
+    },
+    [store]
+  );
+
+  const handleRetryDeleteNote = React.useCallback(
+    (id: string) => {
+      return store.retryDeleteNote(id);
+    },
+    [store]
+  );
+
+  const handleDismissDeleteError = React.useCallback(
+    (id: string) => {
+      store.dismissDeleteError(id);
+    },
+    [store]
+  );
+
   return (
     <TooltipProvider>
       <NoteCanvas
@@ -127,6 +169,9 @@ export function NoteWorkspace({
         onMoveEnd={handleMoveEnd}
         onBringToFront={handleBringToFront}
         onRetryNote={handleRetryNote}
+        onDeleteNote={handleDeleteNote}
+        onRetryDeleteNote={handleRetryDeleteNote}
+        onDismissDeleteError={handleDismissDeleteError}
       />
     </TooltipProvider>
   );

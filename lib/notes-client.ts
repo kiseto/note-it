@@ -8,7 +8,7 @@ import {
   type UpdateNoteRequest,
 } from "./contracts/notes";
 import { NotesStorageError, type NotesStorage } from "./contracts/notes-storage";
-import { storedNote } from "./contracts/notes-validation";
+import { noteId, storedNote } from "./contracts/notes-validation";
 
 export class NotesApiError extends NotesStorageError {
   readonly status: number;
@@ -40,6 +40,7 @@ const wireError = z.object({
   }),
 });
 const noteResponse = z.object({ data: storedNote });
+const noteDeleteResponse = z.object({ data: z.object({ id: noteId }) });
 const noteListResponse = z.object({
   data: z.array(storedNote).refine(
     (notes) => new Set(notes.map(({ id }) => id.toLowerCase())).size === notes.length,
@@ -59,6 +60,8 @@ function fallbackCodeForStatus(status: number): NoteErrorCode {
       return NOTE_ERROR_CODES.BAD_REQUEST;
     case 404:
       return NOTE_ERROR_CODES.NOT_FOUND;
+    case 410:
+      return NOTE_ERROR_CODES.NOTE_DELETED;
     case 422:
       return NOTE_ERROR_CODES.VALIDATION_ERROR;
     case 503:
@@ -74,6 +77,8 @@ function fallbackMessageForStatus(status: number): string {
       return "The request could not be processed.";
     case 404:
       return "The notes service or note could not be found.";
+    case 410:
+      return "This note was permanently deleted.";
     case 422:
       return "Some note fields are invalid.";
     case 503:
@@ -172,6 +177,13 @@ function confirmationFor(id: string) {
   return noteResponse.refine(({ data }) => data.id.toLowerCase() === id.toLowerCase());
 }
 
+function deleteConfirmationFor(id: string) {
+  const canonicalId = id.toLowerCase();
+  return noteDeleteResponse.refine(
+    ({ data }) => data.id === data.id.toLowerCase() && data.id === canonicalId
+  );
+}
+
 export function createHttpNotesApi(fetchImpl: typeof fetch = fetch): NotesStorage {
   return {
     async listNotes(signal?: AbortSignal): Promise<NoteDTO[]> {
@@ -214,6 +226,18 @@ export function createHttpNotesApi(fetchImpl: typeof fetch = fetch): NotesStorag
         fetchImpl
       );
       return response.data;
+    },
+
+    async deleteNote(id: string, signal?: AbortSignal): Promise<void> {
+      await requestJson(
+        `/api/notes/${encodeURIComponent(id)}`,
+        {
+          method: "DELETE",
+          signal,
+        },
+        deleteConfirmationFor(id),
+        fetchImpl
+      );
     },
   };
 }
