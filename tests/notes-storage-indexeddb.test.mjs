@@ -4,7 +4,7 @@ import test, { after, before } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { backupBytes, backupFile, backupNote, verifyNotesBackup } from "./notes-backup-contract.mjs";
-import { verifyNotesStorage } from "./notes-storage-contract.mjs";
+import { verifyNotesDeletion, verifyNotesStorage } from "./notes-storage-contract.mjs";
 
 // Point to the Playwright package and a disposable Next app with the fixture page.
 const { chromium } = await import(process.env.NOTES_TEST_PLAYWRIGHT ?? "playwright");
@@ -42,6 +42,7 @@ function storageFor(page) {
     listNotes: () => invoke("listNotes"),
     createNote: (payload) => invoke("createNote", payload),
     updateNote: (id, patch) => invoke("updateNote", id, patch),
+    deleteNote: (id) => invoke("deleteNote", id),
   };
 }
 
@@ -131,7 +132,7 @@ test("an incompatible version remains unavailable and its data is preserved", as
     const page = await openFixture(context);
     const data = await page.evaluate(async () => {
       const db = await new Promise((resolve, reject) => {
-        const request = indexedDB.open("note-it", 20);
+        const request = indexedDB.open("note-it", 30);
         request.onupgradeneeded = () => {
           const notes = request.result.createObjectStore("notes", { keyPath: "id" });
           notes.put({ id: "retained", content: "Existing data" });
@@ -152,7 +153,7 @@ test("an incompatible version remains unavailable and its data is preserved", as
         db.close();
       }
     });
-    assert.equal(data.version, 20);
+    assert.equal(data.version, 30);
     assert.deepEqual(data.row, { id: "retained", content: "Existing data" });
     assert.equal(data.snapshot.boardStatus, "unavailable");
     assert.match(data.snapshot.boardError, /open your stored notes/i);
@@ -167,7 +168,7 @@ test("a different schema at the same version is left intact", async () => {
     const page = await openFixture(context);
     const result = await page.evaluate(async () => {
       const open = () => new Promise((resolve, reject) => {
-        const request = indexedDB.open("note-it", 10);
+        const request = indexedDB.open("note-it", 20);
         request.onupgradeneeded = () => request.result.createObjectStore("other", { keyPath: "id" });
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
@@ -187,7 +188,7 @@ test("a different schema at the same version is left intact", async () => {
         untouched.close();
       }
     });
-    assert.deepEqual(result, { status: "unavailable", version: 10, stores: ["other"] });
+    assert.deepEqual(result, { status: "unavailable", version: 20, stores: ["other"] });
   } finally {
     await context.close();
   }
@@ -205,9 +206,10 @@ test("a blocked schema upgrade reports unavailable and recovers without discardi
     };
     await first.evaluate(async (fixture) => {
       window.oldConnection = await new Promise((resolve, reject) => {
-        const request = indexedDB.open("note-it", 1);
+        const request = indexedDB.open("note-it", 10);
         request.onupgradeneeded = () => {
           const notes = request.result.createObjectStore("notes", { keyPath: "id" });
+          notes.createIndex("zIndex", "zIndex", { unique: true });
           notes.put(fixture);
         };
         request.onsuccess = () => resolve(request.result);
@@ -222,7 +224,7 @@ test("a blocked schema upgrade reports unavailable and recovers without discardi
     await first.evaluate(() => window.oldConnection.close());
     // A native open queued after the upgrade resolves when the schema is ready.
     await second.evaluate(() => new Promise((resolve, reject) => {
-      const request = indexedDB.open("note-it", 10);
+      const request = indexedDB.open("note-it", 20);
       request.onsuccess = () => { request.result.close(); resolve(); };
       request.onerror = () => reject(request.error);
     }));
@@ -456,6 +458,82 @@ test("IndexedDB keeps the restored safe stacking limit and rejects overflowing w
     const updated = await storage.updateNote(last.id, { title: "Can still edit" });
     assert.deepEqual(await storage.createNote({ id: last.id }), updated);
     assert.equal(updated.zIndex, Number.MAX_SAFE_INTEGER);
+  } finally {
+    await context.close();
+  }
+});
+
+test("IndexedDB atomically retires UUIDs across tabs and persists only the key", async () => {
+  const context = await browser.newContext();
+  try {
+    const first = await openFixture(context);
+    const second = await openFixture(context);
+    const note = await verifyNotesDeletion(storageFor(first), backupFor(first), storageFor(second), backupFor(second));
+    await second.reload();
+    await second.waitForFunction(() => Boolean(window.fixtureNotesStorage));
+    await assert.rejects(() => storageFor(second).createNote({ id: note.id }), { code: "NOTE_DELETED" });
+
+    const state = await second.evaluate(async (id) => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open("note-it", 20);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        const tx = db.transaction(["notes", "noteTombstones"]);
+        const get = (store) => new Promise((resolve, reject) => {
+          const request = tx.objectStore(store).get(id);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        return await Promise.all([get("notes"), get("noteTombstones")]);
+      } finally {
+        db.close();
+      }
+    }, note.id);
+    assert.deepEqual(state, [undefined, { id: note.id }]);
+
+    const fresh = await browser.newContext();
+    try {
+      const freshService = backupFor(await openFixture(fresh));
+      assert.deepEqual(await freshService.restoreBackup(backupBytes(backupFile([note]))),
+        { status: "restored", added: 1, unchanged: 0 });
+    } finally {
+      await fresh.close();
+    }
+  } finally {
+    await context.close();
+  }
+});
+
+test("IndexedDB rolls back UUID retirement and hard removal when delete aborts", async () => {
+  const context = await browser.newContext();
+  try {
+    const page = await openFixture(context);
+    const storage = storageFor(page);
+    const note = await storage.createNote({ id: randomUUID(), content: "Synthetic rollback check" });
+    const before = await page.evaluate(() => window.fixtureNoteChanges);
+    const result = await page.evaluate(async (id) => {
+      const remove = IDBObjectStore.prototype.delete;
+      IDBObjectStore.prototype.delete = function (...args) {
+        const request = remove.apply(this, args);
+        request.addEventListener("success", () => this.transaction.abort(), { once: true });
+        return request;
+      };
+      try {
+        await window.fixtureNotesStorage.deleteNote(id);
+      } catch (error) {
+        return error.code;
+      } finally {
+        IDBObjectStore.prototype.delete = remove;
+      }
+    }, note.id);
+    assert.equal(result, "STORAGE_UNAVAILABLE");
+    assert.deepEqual(await storage.listNotes(), [note]);
+    assert.deepEqual(await storage.createNote({ id: note.id }), note);
+    await storage.deleteNote(note.id);
+    await page.waitForFunction((previous) => window.fixtureNoteChanges > previous, before);
+    assert.deepEqual(await storage.listNotes(), []);
   } finally {
     await context.close();
   }

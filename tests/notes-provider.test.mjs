@@ -16,6 +16,7 @@ test("database endpoints honor the configured provider", async () => {
     ["/api/notes", { method: "GET" }],
     ["/api/notes", { method: "POST", body: JSON.stringify({ id }) }],
     [`/api/notes/${id}`, { method: "PATCH", body: JSON.stringify({ title: "Synthetic" }) }],
+    [`/api/notes/${id}`, { method: "DELETE" }],
     ["/api/health/database", { method: "GET" }],
   ];
 

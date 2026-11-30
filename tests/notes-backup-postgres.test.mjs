@@ -217,3 +217,44 @@ test("PostgreSQL restore applies the server-side statement timeout within its tr
     await db.end();
   }
 });
+
+test("PostgreSQL rolls back retirement when hard removal fails and persists only the UUID on retry", { skip: !socketDirectory }, async () => {
+  const note = backupNote(34000, { title: "Synthetic delete rollback" });
+  const bytes = backupBytes(backupFile([note]));
+  assert.deepEqual(await service.restoreBackup(bytes), { status: "restored", added: 1, unchanged: 0 });
+  const endpoint = new URL(`/api/notes/${note.id}`, origin);
+  const remove = () => fetch(endpoint, { method: "DELETE" });
+  const db = await disposableDatabase();
+
+  try {
+    await db.query(`
+      CREATE FUNCTION test_delete_disk_full() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF OLD.z_index = 34000 THEN
+          RAISE EXCEPTION USING ERRCODE = '53100', MESSAGE = 'Synthetic disk exhaustion';
+        END IF;
+        RETURN OLD;
+      END;
+      $$;
+      CREATE TRIGGER test_delete_disk_full BEFORE DELETE ON notes
+        FOR EACH ROW EXECUTE FUNCTION test_delete_disk_full();
+    `);
+    try {
+      const failed = await remove();
+      assert.equal(failed.status, 503);
+      assert.equal((await failed.json()).error.code, "DATABASE_UNAVAILABLE");
+      assert.deepEqual((await db.query("SELECT * FROM note_tombstones WHERE id = $1", [note.id])).rows, []);
+      assert.deepEqual(await service.previewBackup(bytes), { total: 1, added: 0, unchanged: 1, conflicts: [] });
+    } finally {
+      await db.query("DROP TRIGGER test_delete_disk_full ON notes; DROP FUNCTION test_delete_disk_full();");
+    }
+
+    const removed = await remove();
+    assert.equal(removed.status, 200);
+    assert.deepEqual(await removed.json(), { data: { id: note.id } });
+    assert.deepEqual((await db.query("SELECT * FROM notes WHERE id = $1", [note.id])).rows, []);
+    assert.deepEqual((await db.query("SELECT * FROM note_tombstones WHERE id = $1", [note.id])).rows, [{ id: note.id }]);
+  } finally {
+    await db.end();
+  }
+});

@@ -12,8 +12,10 @@ import {
   applyPinchGesture,
   clampCamera,
   clampNoteToWorldBounds,
+  clampWorldPoint,
   computeReachablePositionForCamera,
   createCenteredCamera,
+  getContextCreatePosition,
   getOffscreenNoteIdsForCamera,
   getViewportWorldCenter,
   getVisibleSpawnPosition,
@@ -21,6 +23,7 @@ import {
   panCameraBy,
   preserveCameraOnResize,
   revealNoteInCamera,
+  screenToWorldPoint,
   zoomCameraAtPoint,
 } from "./canvas-viewport";
 
@@ -199,5 +202,44 @@ describe("canvas-viewport finite 4096x4096 camera and bounds", () => {
     assert.ok(offscreenNote.x + offscreenNote.width <= zoomedRect.right);
     assert.ok(offscreenNote.y >= zoomedRect.top);
     assert.ok(offscreenNote.y + offscreenNote.height <= zoomedRect.bottom);
+  });
+
+  it("converts screen coordinates to clamped world coordinates and contextual note spawn positions across zoom and pan", () => {
+    const viewport = { width: 1200, height: 800 };
+
+    for (const zoom of [0.5, 1, 1.5, 2]) {
+      const camera = createCenteredCamera(viewport, { x: 1600, y: 2400 }, zoom);
+      const centerScreen = { x: viewport.width / 2, y: viewport.height / 2 };
+      const centerWorld = clampWorldPoint(screenToWorldPoint(centerScreen, camera));
+      assert.equal(centerWorld.x, 1600);
+      assert.equal(centerWorld.y, 2400);
+
+      const offsetScreen = { x: centerScreen.x + 150, y: centerScreen.y - 90 };
+      const expectedWorld = clampWorldPoint({
+        x: 1600 + 150 / zoom,
+        y: 2400 - 90 / zoom,
+      });
+      assert.deepEqual(clampWorldPoint(screenToWorldPoint(offsetScreen, camera)), expectedWorld);
+      assert.deepEqual(getContextCreatePosition(offsetScreen, camera), expectedWorld);
+    }
+
+    // Edge clamping near top-left and bottom-right of the 4096x4096 world
+    const topLeftCam = clampCamera({ panX: 0, panY: 0, zoom: 1 }, viewport);
+    assert.deepEqual(clampWorldPoint(screenToWorldPoint({ x: -25, y: -40 }, topLeftCam)), {
+      x: 0,
+      y: 0,
+    });
+    assert.deepEqual(getContextCreatePosition({ x: -25, y: -40 }, topLeftCam), { x: 0, y: 0 });
+
+    const bottomRightCam = panCameraBy(topLeftCam, -10_000, -10_000, viewport);
+    const farEdgeScreen = { x: viewport.width - 10, y: viewport.height - 10 };
+    assert.deepEqual(clampWorldPoint(screenToWorldPoint(farEdgeScreen, bottomRightCam)), {
+      x: WORLD_WIDTH - 10,
+      y: WORLD_HEIGHT - 10,
+    });
+    assert.deepEqual(getContextCreatePosition(farEdgeScreen, bottomRightCam, 280, 250), {
+      x: WORLD_WIDTH - 280,
+      y: WORLD_HEIGHT - 250,
+    });
   });
 });

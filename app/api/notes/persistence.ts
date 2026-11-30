@@ -1,11 +1,11 @@
 import "server-only";
 
-import { max, sql } from "drizzle-orm";
+import { eq, max, sql } from "drizzle-orm";
 
 import { type NoteDTO } from "@/lib/contracts/notes";
 import { NotesStorageError } from "@/lib/contracts/notes-storage";
-import { getDatabase, withDatabaseTransaction } from "@/lib/db";
-import { notes } from "@/lib/notes-schema";
+import { type DatabaseOperations, withDatabaseTransaction } from "@/lib/db";
+import { notes, noteTombstones } from "@/lib/notes-schema";
 
 export function toDTO(note: typeof notes.$inferSelect): NoteDTO {
   return {
@@ -15,10 +15,13 @@ export function toDTO(note: typeof notes.$inferSelect): NoteDTO {
   };
 }
 
-type StackWriter = Pick<ReturnType<typeof getDatabase>, "select" | "insert" | "update">;
+export async function requireActiveId(tx: Pick<DatabaseOperations, "select">, id: string) {
+  const [retired] = await tx.select({ id: noteTombstones.id }).from(noteTombstones).where(eq(noteTombstones.id, id));
+  if (retired) throw new NotesStorageError("Note was permanently deleted.", "NOTE_DELETED");
+}
 
 /** Read and validate the next position with the stack writer lock held. */
-export async function nextZIndex(tx: StackWriter): Promise<number> {
+export async function nextZIndex(tx: Pick<DatabaseOperations, "select">): Promise<number> {
   const [current] = await tx.select({ zIndex: max(notes.zIndex) }).from(notes);
   const next = Math.max(0, current.zIndex ?? 0) + 1;
   if (!Number.isSafeInteger(next)) {
@@ -27,10 +30,10 @@ export async function nextZIndex(tx: StackWriter): Promise<number> {
   return next;
 }
 
-export function stackTransaction<T>(operation: (tx: StackWriter) => Promise<T>) {
+export function notesWriteTransaction<T>(operation: (tx: DatabaseOperations) => Promise<T>) {
   return withDatabaseTransaction(async (tx) => {
-    // Serialize stack allocations across app instances while allowing list reads.
+    // Serialize mutations of live notes and tombstones across app instances.
     await tx.execute(sql`lock table ${notes} in share row exclusive mode`);
     return operation(tx);
-  });
+  }, { isolationLevel: "read committed" });
 }

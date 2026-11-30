@@ -22,27 +22,39 @@ import {
 } from "./notes-store";
 
 interface MockRequestLog {
-  method: "GET" | "POST" | "PATCH";
+  method: "GET" | "POST" | "PATCH" | "DELETE";
   id?: string;
   payload?: unknown;
 }
 
 class ContractMockBackend implements NotesStorage {
   readonly notes = new Map<string, NoteDTO>();
+  readonly retiredIds = new Set<string>();
   readonly requests: MockRequestLog[] = [];
   private zCounter = 1;
   private failNextCreate: NotesApiError | null = null;
   private failAfterCreateCommit: NotesApiError | null = null;
   private failNextUpdate: NotesApiError | null = null;
   private failAfterUpdateCommit: NotesApiError | null = null;
+  private failNextDelete: NotesApiError | null = null;
+  private failAfterDeleteCommit: NotesApiError | null = null;
   private failNextList: NotesApiError | null = null;
   private createGate: (() => Promise<void>) | null = null;
   private updateGate: (() => Promise<void>) | null = null;
+  private deleteGate: (() => Promise<void>) | null = null;
   private listGate: (() => Promise<void>) | null = null;
 
   seed(note: NoteDTO): void {
-    this.notes.set(note.id, { ...note });
+    const key = note.id.toLowerCase();
+    this.retiredIds.delete(key);
+    this.notes.set(key, { ...note, id: key });
     this.zCounter = Math.max(this.zCounter, note.zIndex + 1);
+  }
+
+  removeRemotely(id: string): void {
+    const key = id.toLowerCase();
+    this.notes.delete(key);
+    this.retiredIds.add(key);
   }
 
   setFailNextList(error: NotesApiError | null): void {
@@ -65,12 +77,24 @@ class ContractMockBackend implements NotesStorage {
     this.failAfterUpdateCommit = error;
   }
 
+  setFailNextDelete(error: NotesApiError | null): void {
+    this.failNextDelete = error;
+  }
+
+  setFailAfterDeleteCommit(error: NotesApiError | null): void {
+    this.failAfterDeleteCommit = error;
+  }
+
   setCreateGate(gate: (() => Promise<void>) | null): void {
     this.createGate = gate;
   }
 
   setUpdateGate(gate: (() => Promise<void>) | null): void {
     this.updateGate = gate;
+  }
+
+  setDeleteGate(gate: (() => Promise<void>) | null): void {
+    this.deleteGate = gate;
   }
 
   setListGate(gate: (() => Promise<void>) | null): void {
@@ -96,7 +120,8 @@ class ContractMockBackend implements NotesStorage {
   }
 
   async createNote(payload: CreateNoteRequest): Promise<NoteDTO> {
-    this.requests.push({ method: "POST", id: payload.id, payload });
+    const key = payload.id.toLowerCase();
+    this.requests.push({ method: "POST", id: key, payload });
     if (this.createGate) {
       const gate = this.createGate;
       this.createGate = null;
@@ -107,13 +132,20 @@ class ContractMockBackend implements NotesStorage {
       this.failNextCreate = null;
       throw err;
     }
-    const existing = this.notes.get(payload.id);
+    if (this.retiredIds.has(key)) {
+      throw new NotesApiError({
+        status: 410,
+        code: NOTE_ERROR_CODES.NOTE_DELETED,
+        message: "Note was permanently deleted",
+      });
+    }
+    const existing = this.notes.get(key);
     if (existing) {
       return { ...existing };
     }
     const now = new Date().toISOString();
     const created: NoteDTO = {
-      id: payload.id,
+      id: key,
       title: payload.title ?? NOTE_DEFAULTS.title,
       content: payload.content ?? NOTE_DEFAULTS.content,
       color: payload.color ?? NOTE_DEFAULTS.color,
@@ -134,7 +166,8 @@ class ContractMockBackend implements NotesStorage {
   }
 
   async updateNote(id: string, payload: UpdateNoteRequest): Promise<NoteDTO> {
-    this.requests.push({ method: "PATCH", id, payload });
+    const key = id.toLowerCase();
+    this.requests.push({ method: "PATCH", id: key, payload });
     if (this.updateGate) {
       const gate = this.updateGate;
       this.updateGate = null;
@@ -145,7 +178,14 @@ class ContractMockBackend implements NotesStorage {
       this.failNextUpdate = null;
       throw err;
     }
-    const existing = this.notes.get(id);
+    if (this.retiredIds.has(key)) {
+      throw new NotesApiError({
+        status: 410,
+        code: NOTE_ERROR_CODES.NOTE_DELETED,
+        message: "Note was permanently deleted",
+      });
+    }
+    const existing = this.notes.get(key);
     if (!existing) {
       throw new NotesApiError({
         status: 404,
@@ -165,13 +205,35 @@ class ContractMockBackend implements NotesStorage {
       ...(payload.bringToFront ? { zIndex: this.zCounter++ } : {}),
       updatedAt: new Date().toISOString(),
     };
-    this.notes.set(id, updated);
+    this.notes.set(key, updated);
     if (this.failAfterUpdateCommit) {
       const err = this.failAfterUpdateCommit;
       this.failAfterUpdateCommit = null;
       throw err;
     }
     return { ...updated };
+  }
+
+  async deleteNote(id: string): Promise<void> {
+    const key = id.toLowerCase();
+    this.requests.push({ method: "DELETE", id: key });
+    if (this.deleteGate) {
+      const gate = this.deleteGate;
+      this.deleteGate = null;
+      await gate();
+    }
+    if (this.failNextDelete) {
+      const err = this.failNextDelete;
+      this.failNextDelete = null;
+      throw err;
+    }
+    this.notes.delete(key);
+    this.retiredIds.add(key);
+    if (this.failAfterDeleteCommit) {
+      const err = this.failAfterDeleteCommit;
+      this.failAfterDeleteCommit = null;
+      throw err;
+    }
   }
 }
 
@@ -1280,5 +1342,416 @@ describe("storage boundary regressions", () => {
     await store.waitForAll();
     assert.equal(store.getSnapshot().notes[0].confirmed?.title, "Valid 🌱");
     assert.deepEqual(backend.requests.map(({ method }) => method), ["GET", "PATCH"]);
+  });
+});
+
+describe("HTTP DELETE adapter and NotesStore deletion & reconciliation", () => {
+  const sampleNote: NoteDTO = {
+    ...NOTE_DEFAULTS,
+    id: "7777777a-1111-4111-8111-11111111111b",
+    title: "To delete",
+    content: "Original",
+    zIndex: 1,
+    createdAt: "2026-11-30T08:00:00.000Z",
+    updatedAt: "2026-11-30T08:00:00.000Z",
+  };
+
+  it("sends DELETE /api/notes/:id without body, validates canonical UUID confirmation, and maps 410 NOTE_DELETED", async () => {
+    const calls: Array<{ url: string; method: string; body: unknown; headers: HeadersInit | undefined }> = [];
+    let nextStatus = 200;
+    let nextBody: unknown = { data: { id: sampleNote.id } };
+    let nextRawText: string | null = null;
+
+    const api = createHttpNotesApi(async (input, init) => {
+      calls.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        body: init?.body,
+        headers: init?.headers,
+      });
+      assert.equal(init?.cache, "no-store");
+      if (nextRawText !== null) {
+        const text = nextRawText;
+        nextRawText = null;
+        return new Response(text, { status: nextStatus });
+      }
+      return Response.json(nextBody, { status: nextStatus });
+    });
+
+    // Accepts canonical lowercase confirmation for uppercase request ID and sends no body
+    await api.deleteNote(sampleNote.id.toUpperCase());
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].method, "DELETE");
+    assert.equal(calls[0].url, `/api/notes/${encodeURIComponent(sampleNote.id.toUpperCase())}`);
+    assert.equal(calls[0].body, undefined);
+    assert.equal((calls[0].headers as Record<string, string>)["Content-Type"], undefined);
+
+    // Rejects mismatched UUID, uppercase UUID, non-UUID, or missing envelope
+    for (const bad of [
+      {},
+      { data: { id: "88888888-1111-4111-8111-111111111111" } },
+      { data: { id: sampleNote.id.toUpperCase() } },
+      { data: { id: "not-a-uuid" } },
+    ]) {
+      nextStatus = 200;
+      nextBody = bad;
+      await assert.rejects(() => api.deleteNote(sampleNote.id), { code: "INTERNAL_ERROR" });
+    }
+
+    // Only the application error and matching HTTP status confirm retirement.
+    nextStatus = 410;
+    nextBody = { error: { code: "NOTE_DELETED", message: "Already retired" } };
+    await assert.rejects(
+      () => api.updateNote(sampleNote.id, { title: "Late" }),
+      (err: unknown) => {
+        assert.ok(err instanceof NotesApiError);
+        assert.equal(err.status, 410);
+        assert.equal(err.code, "NOTE_DELETED");
+        assert.equal(err.message, "Already retired");
+        return true;
+      }
+    );
+
+    nextStatus = 410;
+    nextRawText = "Gone";
+    await assert.rejects(
+      () => api.createNote({ id: sampleNote.id }),
+      (err: unknown) => {
+        assert.ok(err instanceof NotesApiError);
+        assert.equal(err.status, 410);
+        assert.equal(err.code, "INTERNAL_ERROR");
+        return true;
+      }
+    );
+  });
+
+  it("keeps a live note when DELETE reports an unconfirmed HTTP error", async () => {
+    for (const response of [
+      new Response("Endpoint unavailable", { status: 410 }),
+      Response.json({ error: { code: "NOTE_DELETED" } }, { status: 500 }),
+    ]) {
+      const store = new NotesStore(createHttpNotesApi(async (_path, init) =>
+        init?.method === "DELETE" ? response : Response.json({ data: [sampleNote] })
+      ));
+      await store.loadNotes();
+      assert.equal(await store.deleteNote(sampleNote.id), false);
+      const [record] = store.getSnapshot().notes;
+      assert.equal(record?.note.id, sampleNote.id);
+      assert.equal(record?.deleteStatus, "error");
+    }
+  });
+
+  it("settles an acknowledged save and keeps any unsent edit retryable when deletion fails", async () => {
+    for (const queuedEdit of [false, true]) {
+      const backend = new ContractMockBackend();
+      backend.seed(sampleNote);
+      const store = new NotesStore(backend);
+      await store.loadNotes();
+
+      const update = Promise.withResolvers<void>();
+      backend.setUpdateGate(() => update.promise);
+      backend.setFailNextDelete(new NotesApiError({
+        status: 503,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Temporary deletion failure",
+      }));
+      store.updateNote(sampleNote.id, { title: "Confirmed edit" });
+      if (queuedEdit) store.updateNote(sampleNote.id, { content: "Queued content" });
+      const deleting = store.deleteNote(sampleNote.id);
+      update.resolve();
+
+      assert.equal(await deleting, false);
+      const [record] = store.getSnapshot().notes;
+      assert.equal(record.deleteStatus, "error");
+      assert.equal(record.confirmed?.title, "Confirmed edit");
+      assert.equal(record.syncStatus, queuedEdit ? "error" : "saved");
+      assert.equal(record.hasUnsavedChanges, queuedEdit);
+      if (queuedEdit) {
+        assert.equal(record.note.content, "Queued content");
+        store.retryNote(sampleNote.id);
+        await store.waitForAll();
+        assert.equal(backend.notes.get(sampleNote.id)?.content, "Queued content");
+        assert.equal(store.getSnapshot().notes[0].syncStatus, "saved");
+      }
+    }
+  });
+
+  it("removes a failed-PATCH persisted note on fresh refresh after remote deletion (reproduced defect fix)", async () => {
+    const backend = new ContractMockBackend();
+    backend.seed(sampleNote);
+    const store = new NotesStore(backend);
+    await store.loadNotes();
+
+    backend.setFailNextUpdate(
+      new NotesApiError({
+        status: 503,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Offline",
+      })
+    );
+    store.updateNote(sampleNote.id, { title: "Failed local edit" });
+    await store.waitForAll();
+
+    assert.equal(store.getSnapshot().notes.length, 1);
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "error");
+    assert.equal(store.getSnapshot().notes[0].hasUnsavedChanges, true);
+
+    // Remote client permanently deletes the row
+    backend.removeRemotely(sampleNote.id);
+
+    // Fresh refresh removes the note and supersedes its failed PATCH / retry state
+    await store.loadNotes();
+    assert.equal(store.getSnapshot().notes.length, 0);
+
+    // Delayed draft flush or stale retry after retirement is ignored
+    store.updateNote(sampleNote.id, { title: "Delayed flush" });
+    store.retryNote(sampleNote.id);
+    await store.waitForAll();
+    assert.equal(store.getSnapshot().notes.length, 0);
+    assert.equal(backend.requests.filter((r) => r.method === "PATCH").length, 1);
+  });
+
+  it("suspends writes during pending delete, retains pending edits on failed delete, and removes only after confirmed retry", async () => {
+    const backend = new ContractMockBackend();
+    backend.seed(sampleNote);
+    const confirmedDeletes: string[] = [];
+    const store = new NotesStore(backend, {
+      onConfirmedDelete: (id) => confirmedDeletes.push(id),
+    });
+    await store.loadNotes();
+
+    // Queue a failed edit first
+    backend.setFailNextUpdate(
+      new NotesApiError({
+        status: 503,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Save failed",
+      })
+    );
+    store.updateNote(sampleNote.id, { title: "Unsaved edit before delete" });
+    await store.waitForAll();
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "error");
+
+    // Gate DELETE and force it to fail
+    let releaseDelete!: () => void;
+    const deleteStarted = new Promise<void>((resolve) => {
+      backend.setDeleteGate(
+        () =>
+          new Promise<void>((release) => {
+            releaseDelete = release;
+            resolve();
+          })
+      );
+    });
+    backend.setFailNextDelete(
+      new NotesApiError({
+        status: 503,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Delete failed temporarily",
+      })
+    );
+
+    const deletePromise = store.deleteNote(sampleNote.id);
+    await deleteStarted;
+
+    // While pending: card stays mounted, deleteStatus is "deleting", new writes/retries are suspended
+    assert.equal(store.getSnapshot().notes.length, 1);
+    assert.equal(store.getSnapshot().notes[0].deleteStatus, "deleting");
+    assert.deepEqual(confirmedDeletes, []);
+    store.updateNote(sampleNote.id, { title: "Should be suspended" });
+    store.retryNote(sampleNote.id);
+    assert.equal(store.getSnapshot().notes[0].note.title, "Unsaved edit before delete");
+
+    // Release failed DELETE: card AND pending edit AND retry state remain intact
+    releaseDelete();
+    const firstResult = await deletePromise;
+    assert.equal(firstResult, false);
+    assert.deepEqual(confirmedDeletes, []);
+    const afterFail = store.getSnapshot().notes[0];
+    assert.equal(afterFail.deleteStatus, "error");
+    assert.equal(afterFail.deleteError?.message, "Delete failed temporarily");
+    assert.equal(afterFail.syncStatus, "error");
+    assert.equal(afterFail.hasUnsavedChanges, true);
+    assert.equal(afterFail.note.title, "Unsaved edit before delete");
+
+    // Refresh while row still exists on server keeps the note and its queued edit intact
+    await store.loadNotes();
+    assert.equal(store.getSnapshot().notes.length, 1);
+    assert.equal(store.getSnapshot().notes[0].note.title, "Unsaved edit before delete");
+    assert.equal(store.getSnapshot().notes[0].deleteStatus, "error");
+
+    // Retry delete succeeds -> removes entry and broadcasts confirmed deletion
+    const retryResult = await store.retryDeleteNote(sampleNote.id);
+    assert.equal(retryResult, true);
+    assert.equal(store.getSnapshot().notes.length, 0);
+    assert.deepEqual(confirmedDeletes, [sampleNote.id]);
+    assert.equal(backend.notes.has(sampleNote.id), false);
+    assert.equal(backend.retiredIds.has(sampleNote.id), true);
+  });
+
+  it("serializes delete behind an in-flight PATCH and handles ambiguous delete recovery on refresh", async () => {
+    const backend = new ContractMockBackend();
+    backend.seed(sampleNote);
+    const store = new NotesStore(backend);
+    await store.loadNotes();
+
+    let releasePatch!: () => void;
+    const patchStarted = new Promise<void>((resolve) => {
+      backend.setUpdateGate(
+        () =>
+          new Promise<void>((release) => {
+            releasePatch = release;
+            resolve();
+          })
+      );
+    });
+    backend.setFailAfterDeleteCommit(
+      new NotesApiError({
+        status: 0,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Lost response after delete commit",
+        isNetworkError: true,
+      })
+    );
+
+    store.updateNote(sampleNote.id, { title: "In-flight edit" });
+    await patchStarted;
+
+    const deletePromise = store.deleteNote(sampleNote.id);
+    assert.equal(store.getSnapshot().notes[0].deleteStatus, "deleting");
+    releasePatch();
+    const deleted = await deletePromise;
+
+    // Delete committed on server, but response was lost -> card stays with error until refresh confirms absence
+    assert.equal(deleted, false);
+    assert.equal(backend.notes.has(sampleNote.id), false);
+    assert.equal(store.getSnapshot().notes.length, 1);
+    assert.equal(store.getSnapshot().notes[0].deleteStatus, "error");
+
+    await store.loadNotes();
+    assert.equal(store.getSnapshot().notes.length, 0);
+  });
+
+  it("retires an unconfirmed draft on NOTE_DELETED or cross-tab delete while preserving brand-new drafts on refresh", async () => {
+    const backend = new ContractMockBackend();
+    const draftA = "88888888-1111-4111-8111-111111111111";
+    const draftB = "88888888-2222-4222-8222-222222222222";
+    const store = new NotesStore(backend);
+    await store.loadNotes();
+
+    // Draft A fails initial POST (ambiguous or offline), must survive refresh
+    backend.setFailNextCreate(
+      new NotesApiError({
+        status: 503,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Offline",
+      })
+    );
+    store.createNote({ id: draftA, title: "Local draft A" });
+    await store.waitForAll();
+    assert.equal(store.getSnapshot().notes.length, 1);
+    assert.equal(store.getSnapshot().notes[0].isPersisted, false);
+
+    await store.loadNotes();
+    assert.equal(store.getSnapshot().notes.length, 1);
+    assert.equal(store.getSnapshot().notes[0].note.id, draftA);
+
+    // Storage retires draftA (simulating committed create deleted elsewhere) -> retry gets NOTE_DELETED and retires immediately
+    backend.removeRemotely(draftA);
+    store.retryNote(draftA);
+    await store.waitForAll();
+    assert.equal(store.getSnapshot().notes.length, 0);
+
+    // Draft B fails initial POST, then same-origin tab broadcasts confirmed delete -> retires immediately
+    backend.setFailNextCreate(
+      new NotesApiError({
+        status: 503,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Offline",
+      })
+    );
+    store.createNote({ id: draftB, title: "Local draft B" });
+    await store.waitForAll();
+    assert.equal(store.getSnapshot().notes.length, 1);
+
+    store.reconcileConfirmedDelete(draftB);
+    assert.equal(store.getSnapshot().notes.length, 0);
+
+    // Deleting an unconfirmed ambiguous draft still invokes storage.deleteNote to retire its UUID
+    const draftC = "88888888-3333-4333-8333-333333333333";
+    backend.setFailAfterCreateCommit(
+      new NotesApiError({
+        status: 0,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Lost create response",
+        isNetworkError: true,
+      })
+    );
+    store.createNote({ id: draftC, title: "Ambiguous draft C" });
+    await store.waitForAll();
+    assert.equal(store.getSnapshot().notes[0].isPersisted, false);
+    assert.equal(backend.notes.has(draftC), true);
+
+    assert.equal(await store.deleteNote(draftC), true);
+    assert.equal(store.getSnapshot().notes.length, 0);
+    assert.equal(backend.notes.has(draftC), false);
+    assert.equal(backend.retiredIds.has(draftC), true);
+  });
+
+  it("prevents stale GET and late PATCH acknowledgements from resurrecting a deleted note, and allows deleting invalid drafts", async () => {
+    const backend = new ContractMockBackend();
+    backend.seed(sampleNote);
+    const store = new NotesStore(backend);
+    await store.loadNotes();
+
+    // Start a stale GET before deletion
+    let releaseStaleList!: () => void;
+    const staleListStarted = new Promise<void>((resolve) => {
+      backend.setListGate(
+        () =>
+          new Promise<void>((release) => {
+            releaseStaleList = release;
+            resolve();
+          })
+      );
+    });
+    const staleListPromise = store.loadNotes();
+    await staleListStarted;
+
+    // Start an in-flight PATCH on the same note, then reconcile a cross-tab confirmed delete
+    let releaseLatePatch!: () => void;
+    const latePatchStarted = new Promise<void>((resolve) => {
+      backend.setUpdateGate(
+        () =>
+          new Promise<void>((release) => {
+            releaseLatePatch = release;
+            resolve();
+          })
+      );
+    });
+    store.updateNote(sampleNote.id, { title: "Late write" });
+    await latePatchStarted;
+
+    // Cross-tab delete arrives while BOTH GET and PATCH are in flight
+    store.reconcileConfirmedDelete(sampleNote.id);
+    assert.equal(store.getSnapshot().notes.length, 0);
+
+    // Both stale GET and late PATCH resolve -> neither resurrects the note
+    releaseLatePatch();
+    await store.waitForAll();
+    releaseStaleList();
+    await staleListPromise;
+    assert.equal(store.getSnapshot().notes.length, 0);
+
+    // Note with client-side validation error (over-length title) is still deletable
+    const invalidId = "99999999-1111-4111-8111-111111111111";
+    backend.seed({ ...sampleNote, id: invalidId, zIndex: 5 });
+    await store.loadNotes();
+    store.updateNote(invalidId, { title: "x".repeat(NOTE_LIMITS.titleLength + 5) });
+    assert.equal(store.getSnapshot().notes[0].error?.code, "VALIDATION_ERROR");
+
+    assert.equal(await store.deleteNote(invalidId), true);
+    assert.equal(store.getSnapshot().notes.length, 0);
+    assert.equal(backend.retiredIds.has(invalidId), true);
   });
 });

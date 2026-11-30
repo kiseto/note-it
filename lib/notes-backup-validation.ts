@@ -125,7 +125,7 @@ export function makeBackupExport(rows: NoteDTO[]): NotesBackupV1 {
 
 const persistedFields = Object.keys(backupNote.shape) as (keyof NoteDTO)[];
 
-export function analyzeBackup(incoming: NoteDTO[], existing: NoteDTO[]) {
+export function analyzeBackup(incoming: NoteDTO[], existing: NoteDTO[], retired: ReadonlySet<string>) {
   const byId = new Map(existing.map((note) => [note.id.toLowerCase(), note]));
   const byPosition = new Map(existing.map((note) => [note.zIndex, note.id.toLowerCase()]));
   const additions: NoteDTO[] = [];
@@ -134,7 +134,9 @@ export function analyzeBackup(incoming: NoteDTO[], existing: NoteDTO[]) {
   for (const note of incoming) {
     const current = byId.get(note.id);
     const existingId = byPosition.get(note.zIndex);
-    if (current) {
+    if (retired.has(note.id)) {
+      preview.conflicts.push({ type: "id", id: note.id });
+    } else if (current) {
       const canonical = { ...current, id: current.id.toLowerCase() };
       if (persistedFields.every((field) => note[field] === canonical[field])) preview.unchanged++;
       else preview.conflicts.push({ type: "id", id: note.id });

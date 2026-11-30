@@ -1,20 +1,34 @@
 "use client";
 
 import * as React from "react";
+import Image from "next/image";
 import {
   AlertTriangle,
+  Check,
   Compass,
   DatabaseBackup,
+  Layers,
   LayoutGrid,
   List,
+  Loader2,
   LocateFixed,
   Minus,
+  Palette,
+  Pencil,
   Plus,
   RefreshCw,
-  StickyNote as StickyNoteIcon,
+  RotateCcw,
+  Tag,
+  Trash2,
   Upload,
 } from "lucide-react";
-import { NOTE_COLORS, type NoteColor, type UpdateNoteRequest } from "@/lib/contracts/notes";
+import {
+  NOTE_COLORS,
+  NOTE_STATUSES,
+  type NoteColor,
+  type NoteStatus,
+  type UpdateNoteRequest,
+} from "@/lib/contracts/notes";
 import type { NotesBackupService } from "@/lib/contracts/notes-backup";
 import type { NotesStorageProvider } from "@/lib/contracts/notes-storage";
 import {
@@ -27,14 +41,18 @@ import {
   WORLD_WIDTH,
   ZOOM_STEP,
   applyPinchGesture,
+  clampNoteToWorldBounds,
+  clampWorldPoint,
   computeReachablePositionForCamera,
   createCenteredCamera,
+  getContextCreatePosition,
   getOffscreenNoteIdsForCamera,
   getViewportWorldCenter,
   getVisibleSpawnPosition,
   panCameraBy,
   preserveCameraOnResize,
   revealNoteInCamera,
+  screenToWorldPoint,
   zoomCameraAtPoint,
   type CanvasCamera,
   type Point2D,
@@ -46,14 +64,28 @@ import {
   type ViewportSize,
 } from "@/lib/notes-store";
 import { Button } from "@/components/ui/button";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuGroup,
+  ContextMenuItem,
+  ContextMenuLabel,
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+} from "@/components/ui/context-menu";
 import { SaveStatus } from "@/components/shared/save-status";
 import { StickyNote } from "./sticky-note";
+import { NoteDeleteDialog } from "./note-delete-dialog";
 import { NoteEditorDialog } from "./note-editor-dialog";
 import {
   NotesBackupDialog,
   type BackupRestoreRefreshResult,
 } from "./notes-backup-dialog";
-import { NOTE_COLOR_THEMES } from "./note-theme";
+import { NOTE_COLOR_THEMES, NOTE_STATUS_META } from "./note-theme";
 import { cn } from "@/lib/utils";
 
 export interface NoteCanvasProps {
@@ -68,7 +100,25 @@ export interface NoteCanvasProps {
   onMoveEnd: (id: string, x: number, y: number) => void;
   onBringToFront: (id: string) => void;
   onRetryNote: (id: string) => void;
+  onDeleteNote?: (id: string) => Promise<boolean> | void;
+  onRetryDeleteNote?: (id: string) => Promise<boolean> | void;
+  onDismissDeleteError?: (id: string) => void;
 }
+
+type WorkspaceContextMenuState =
+  | {
+      kind: "canvas";
+      clientX: number;
+      clientY: number;
+      worldPoint: Point2D;
+      spawnPoint: Point2D;
+    }
+  | {
+      kind: "note";
+      noteId: string;
+      clientX: number;
+      clientY: number;
+    };
 
 const NARROW_MEDIA_QUERY = "(max-width: 767px)";
 const DEFAULT_VIEWPORT: ViewportSize = { width: 1200, height: 720 };
@@ -127,6 +177,14 @@ function isScrollableTextarea(target: EventTarget | null): boolean {
   return target.scrollHeight > target.clientHeight;
 }
 
+function isEditableContextTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if (target instanceof HTMLElement && target.isContentEditable) return true;
+  return Boolean(
+    target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')
+  );
+}
+
 export function NoteCanvas({
   snapshot,
   provider = "indexeddb",
@@ -139,13 +197,22 @@ export function NoteCanvas({
   onMoveEnd,
   onBringToFront,
   onRetryNote,
+  onDeleteNote,
+  onRetryDeleteNote,
+  onDismissDeleteError,
 }: NoteCanvasProps) {
   const viewportRef = React.useRef<HTMLDivElement | null>(null);
+  const coordIndicatorRef = React.useRef<HTMLDivElement | null>(null);
+  const coordXRef = React.useRef<HTMLSpanElement | null>(null);
+  const coordYRef = React.useRef<HTMLSpanElement | null>(null);
+  const coordModeRef = React.useRef<"pointer" | "center">("center");
+  const lastDesktopPointerLocalRef = React.useRef<Point2D | null>(null);
 
   const [viewport, setViewport] = React.useState<ViewportSize>(DEFAULT_VIEWPORT);
   const [camera, setCamera] = React.useState<CanvasCamera>(() =>
     createCenteredCamera(DEFAULT_VIEWPORT, { x: WORLD_CENTER_X, y: WORLD_CENTER_Y }, DEFAULT_ZOOM)
   );
+  const cameraRef = React.useRef<CanvasCamera>(camera);
   const hasMeasuredViewportRef = React.useRef(false);
   const prevViewportRef = React.useRef<ViewportSize>(DEFAULT_VIEWPORT);
   const viewportSizeRef = React.useRef<ViewportSize>(DEFAULT_VIEWPORT);
@@ -158,6 +225,102 @@ export function NoteCanvas({
   const pinchStateRef = React.useRef<{ midpoint: Point2D; distance: number } | null>(null);
   const singlePanPointRef = React.useRef<Point2D | null>(null);
   const isPointerDownRef = React.useRef(false);
+  const draftFlushMapRef = React.useRef<Map<string, () => void>>(new Map());
+
+  const [contextMenu, setContextMenu] = React.useState<WorkspaceContextMenuState | null>(null);
+  const contextMenuReturnFocusRef = React.useRef<HTMLElement | null>(null);
+  const suppressContextMenuReturnFocusRef = React.useRef(false);
+  const [deleteConfirmNoteId, setDeleteConfirmNoteId] = React.useState<string | null>(null);
+  const [deleteConfirmedNotice, setDeleteConfirmedNotice] = React.useState<string | null>(null);
+  const deleteNoticeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = React.useRef(true);
+
+  React.useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (deleteNoticeTimerRef.current) {
+        clearTimeout(deleteNoticeTimerRef.current);
+        deleteNoticeTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const registerDraftFlush = React.useCallback(
+    (id: string, flush: (() => void) | null) => {
+      if (flush) {
+        draftFlushMapRef.current.set(id, flush);
+      } else {
+        draftFlushMapRef.current.delete(id);
+      }
+    },
+    []
+  );
+
+  const announceConfirmedDeletion = React.useCallback(() => {
+    if (!isMountedRef.current) return;
+    setDeleteConfirmedNotice("Note deleted.");
+    if (deleteNoticeTimerRef.current) {
+      clearTimeout(deleteNoticeTimerRef.current);
+    }
+    deleteNoticeTimerRef.current = setTimeout(() => {
+      deleteNoticeTimerRef.current = null;
+      if (isMountedRef.current) {
+        setDeleteConfirmedNotice(null);
+      }
+    }, 4500);
+  }, []);
+
+  const handleConfirmDeleteNote = React.useCallback(
+    (id: string) => {
+      setDeleteConfirmedNotice(null);
+      const result = onDeleteNote?.(id);
+      if (result && typeof (result as Promise<boolean>).then === "function") {
+        void (result as Promise<boolean>).then((confirmed) => {
+          if (confirmed) {
+            announceConfirmedDeletion();
+          }
+        });
+      }
+    },
+    [announceConfirmedDeletion, onDeleteNote]
+  );
+
+  const handleRetryDelete = React.useCallback(
+    (id: string) => {
+      setDeleteConfirmedNotice(null);
+      const result = onRetryDeleteNote?.(id);
+      if (result && typeof (result as Promise<boolean>).then === "function") {
+        void (result as Promise<boolean>).then((confirmed) => {
+          if (confirmed) {
+            announceConfirmedDeletion();
+          }
+        });
+      }
+    },
+    [announceConfirmedDeletion, onRetryDeleteNote]
+  );
+
+  const writeCoordIndicator = React.useCallback(
+    (worldPoint: Point2D, source: "pointer" | "center") => {
+      const clamped = clampWorldPoint(worldPoint);
+      const xText = String(clamped.x);
+      const yText = String(clamped.y);
+      if (coordXRef.current && coordXRef.current.textContent !== xText) {
+        coordXRef.current.textContent = xText;
+      }
+      if (coordYRef.current && coordYRef.current.textContent !== yText) {
+        coordYRef.current.textContent = yText;
+      }
+      const container = coordIndicatorRef.current;
+      if (container) {
+        if (container.dataset.coordX !== xText) container.dataset.coordX = xText;
+        if (container.dataset.coordY !== yText) container.dataset.coordY = yText;
+        if (container.dataset.coordSource !== source) container.dataset.coordSource = source;
+      }
+    },
+    []
+  );
 
   const claimNoteGesture = React.useCallback((noteId: string): boolean => {
     const owner = gestureOwnerRef.current;
@@ -279,6 +442,24 @@ export function NoteCanvas({
     return () => el.removeEventListener("wheel", handleWheel);
   }, [viewMode]);
 
+  // Keep camera ref and bottom-left coordinate indicator synced without pointer rerenders
+  React.useLayoutEffect(() => {
+    cameraRef.current = camera;
+    if (viewMode !== "canvas") {
+      lastDesktopPointerLocalRef.current = null;
+      coordModeRef.current = "center";
+      return;
+    }
+    if (coordModeRef.current === "pointer" && lastDesktopPointerLocalRef.current) {
+      writeCoordIndicator(
+        screenToWorldPoint(lastDesktopPointerLocalRef.current, camera),
+        "pointer"
+      );
+    } else {
+      writeCoordIndicator(getViewportWorldCenter(camera, viewport), "center");
+    }
+  }, [camera, viewMode, viewport, writeCoordIndicator]);
+
   // Clear pointer gesture refs if switching out of canvas mode
   React.useEffect(() => {
     if (viewMode !== "canvas") {
@@ -307,6 +488,19 @@ export function NoteCanvas({
 
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (viewMode !== "canvas") return;
+    if (e.pointerType === "touch") {
+      lastDesktopPointerLocalRef.current = null;
+      coordModeRef.current = "center";
+      writeCoordIndicator(
+        getViewportWorldCenter(cameraRef.current, viewportSizeRef.current),
+        "center"
+      );
+    } else {
+      const hoverLocal = toViewportLocal(e.clientX, e.clientY);
+      lastDesktopPointerLocalRef.current = hoverLocal;
+      coordModeRef.current = "pointer";
+      writeCoordIndicator(screenToWorldPoint(hoverLocal, cameraRef.current), "pointer");
+    }
     if (e.pointerType === "mouse" && e.button !== 0 && e.button !== 1) return;
     if (gestureOwnerRef.current.kind === "note") return;
     if (isInteractiveGestureTarget(e.target)) return;
@@ -335,6 +529,23 @@ export function NoteCanvas({
 
   const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (viewMode !== "canvas") return;
+
+    if (e.pointerType === "touch") {
+      if (coordModeRef.current !== "center") {
+        lastDesktopPointerLocalRef.current = null;
+        coordModeRef.current = "center";
+        writeCoordIndicator(
+          getViewportWorldCenter(cameraRef.current, viewportSizeRef.current),
+          "center"
+        );
+      }
+    } else {
+      const hoverLocal = toViewportLocal(e.clientX, e.clientY);
+      lastDesktopPointerLocalRef.current = hoverLocal;
+      coordModeRef.current = "pointer";
+      writeCoordIndicator(screenToWorldPoint(hoverLocal, cameraRef.current), "pointer");
+    }
+
     if (gestureOwnerRef.current.kind !== "background") return;
     if (!activePointersRef.current.has(e.pointerId)) return;
 
@@ -372,6 +583,16 @@ export function NoteCanvas({
         setCamera((prev) => panCameraBy(prev, dx, dy, currentViewport));
       }
     }
+  };
+
+  const handleViewportPointerLeave = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (viewMode !== "canvas" || e.pointerType === "touch") return;
+    lastDesktopPointerLocalRef.current = null;
+    coordModeRef.current = "center";
+    writeCoordIndicator(
+      getViewportWorldCenter(cameraRef.current, viewportSizeRef.current),
+      "center"
+    );
   };
 
   const handleViewportPointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -440,7 +661,115 @@ export function NoteCanvas({
     );
   };
 
+  const handleViewportContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isEditableContextTarget(e.target)) return;
+    if (
+      e.target instanceof Element &&
+      e.target.closest('[data-canvas-hud="true"], [role="dialog"], [role="menu"]')
+    ) {
+      return;
+    }
+
+    const noteEl =
+      e.target instanceof Element
+        ? e.target.closest<HTMLElement>("[data-note-id]")
+        : null;
+    if (noteEl?.dataset.noteId) {
+      e.preventDefault();
+      const noteId = noteEl.dataset.noteId;
+      onFocusNote(noteId);
+      contextMenuReturnFocusRef.current =
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement !== document.body
+          ? document.activeElement
+          : noteEl;
+      suppressContextMenuReturnFocusRef.current = false;
+      setContextMenu({
+        kind: "note",
+        noteId,
+        clientX: e.clientX,
+        clientY: e.clientY,
+      });
+      return;
+    }
+
+    if (viewMode !== "canvas") return;
+    if (e.target instanceof Element && e.target.closest("button, a")) return;
+
+    e.preventDefault();
+    const localPt = toViewportLocal(e.clientX, e.clientY);
+    const currentCam = cameraRef.current;
+    const worldPoint = clampWorldPoint(screenToWorldPoint(localPt, currentCam));
+    const spawnPoint = getContextCreatePosition(localPt, currentCam);
+    contextMenuReturnFocusRef.current =
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body
+        ? document.activeElement
+        : viewportRef.current;
+    suppressContextMenuReturnFocusRef.current = false;
+    setContextMenu({
+      kind: "canvas",
+      clientX: e.clientX,
+      clientY: e.clientY,
+      worldPoint,
+      spawnPoint,
+    });
+  };
+
   const handleViewportKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const isContextMenuKey =
+      e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey);
+    if (isContextMenuKey) {
+      if (isEditableContextTarget(e.target)) return;
+      if (
+        e.target instanceof Element &&
+        e.target.closest('[data-canvas-hud="true"], [role="dialog"], [role="menu"]')
+      ) {
+        return;
+      }
+
+      const noteEl =
+        e.target instanceof Element
+          ? e.target.closest<HTMLElement>("[data-note-id]")
+          : null;
+      if (noteEl?.dataset.noteId) {
+        e.preventDefault();
+        e.stopPropagation();
+        const focusEl = e.target instanceof HTMLElement ? e.target : noteEl;
+        const rect = focusEl.getBoundingClientRect();
+        const noteId = noteEl.dataset.noteId;
+        onFocusNote(noteId);
+        contextMenuReturnFocusRef.current = focusEl;
+        suppressContextMenuReturnFocusRef.current = false;
+        setContextMenu({
+          kind: "note",
+          noteId,
+          clientX: Math.round(rect.left + Math.min(24, rect.width / 2)),
+          clientY: Math.round(rect.bottom),
+        });
+        return;
+      }
+
+      if (viewMode === "canvas" && e.target === e.currentTarget) {
+        e.preventDefault();
+        const rect = e.currentTarget.getBoundingClientRect();
+        const centerLocal = { x: rect.width / 2, y: rect.height / 2 };
+        const currentCam = cameraRef.current;
+        const worldPoint = clampWorldPoint(screenToWorldPoint(centerLocal, currentCam));
+        const spawnPoint = getContextCreatePosition(centerLocal, currentCam);
+        contextMenuReturnFocusRef.current = e.currentTarget;
+        suppressContextMenuReturnFocusRef.current = false;
+        setContextMenu({
+          kind: "canvas",
+          clientX: Math.round(rect.left + centerLocal.x),
+          clientY: Math.round(rect.top + centerLocal.y),
+          worldPoint,
+          spawnPoint,
+        });
+        return;
+      }
+    }
+
     if (viewMode !== "canvas") return;
     if (e.target !== e.currentTarget) return;
 
@@ -540,14 +869,34 @@ export function NoteCanvas({
     return getOffscreenNoteIdsForCamera(notesList, camera, viewport);
   }, [camera, notesList, viewMode, viewport]);
 
-  const handleCreate = (explicitColor?: NoteColor) => {
+  const handleCreate = (explicitColor?: NoteColor, explicitPosition?: Point2D) => {
     const color = explicitColor ?? NOTE_COLORS[nextColorIndex % NOTE_COLORS.length];
     if (!explicitColor) {
       setNextColorIndex((prev) => (prev + 1) % NOTE_COLORS.length);
     }
-    const pos = getVisibleSpawnPosition(notesList, camera, viewport);
+    const pos = explicitPosition ?? getVisibleSpawnPosition(notesList, camera, viewport);
     onCreateNote({ color, x: pos.x, y: pos.y });
   };
+
+  const handleMoveNoteToWorldCenter = (noteId: string) => {
+    const noteEl = viewportRef.current?.querySelector<HTMLElement>(
+      `article[data-note-id="${noteId}"]`
+    );
+    const width = noteEl?.offsetWidth || NOTE_CARD_WIDTH;
+    const height = noteEl?.offsetHeight || NOTE_CARD_ESTIMATED_HEIGHT;
+    const centered = clampNoteToWorldBounds(
+      WORLD_CENTER_X - width / 2,
+      WORLD_CENTER_Y - height / 2,
+      width,
+      height
+    );
+    onMoveEnd(noteId, centered.x, centered.y);
+  };
+
+  const handleOpenEditorForNote = React.useCallback((noteId: string) => {
+    draftFlushMapRef.current.get(noteId)?.();
+    setEditingNoteId(noteId);
+  }, []);
 
   const handleBringOffscreenIntoView = () => {
     const targetIds = new Set(offscreenNoteIds);
@@ -570,7 +919,52 @@ export function NoteCanvas({
       ? snapshot.notes.find((r) => r.note.id === editingNoteId) ?? null
       : null;
 
+  const deleteConfirmRecord =
+    deleteConfirmNoteId !== null
+      ? snapshot.notes.find((r) => r.note.id === deleteConfirmNoteId) ?? null
+      : null;
+
+  const contextMenuNoteRecord =
+    contextMenu?.kind === "note"
+      ? snapshot.notes.find((r) => r.note.id === contextMenu.noteId) ?? null
+      : null;
+
+  const isContextMenuOpen =
+    contextMenu !== null &&
+    ((contextMenu.kind === "canvas" && viewMode === "canvas") ||
+      (contextMenu.kind === "note" && contextMenuNoteRecord !== null));
+
+  // Base UI ContextMenu applies a 500ms outside-press grace period when opened via
+  // the controlled `open` prop; dismiss immediately on any pointerdown outside the popup.
+  React.useEffect(() => {
+    if (!isContextMenuOpen) return;
+    const handleOutsidePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest('[data-slot="context-menu-content"], [data-slot="context-menu-sub-content"]')
+      ) {
+        return;
+      }
+      setContextMenu(null);
+    };
+    document.addEventListener("pointerdown", handleOutsidePointerDown, { capture: true });
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsidePointerDown, { capture: true });
+    };
+  }, [isContextMenuOpen]);
+
+  const contextMenuAnchor = React.useMemo(() => {
+    if (!contextMenu) return undefined;
+    const { clientX, clientY } = contextMenu;
+    return {
+      getBoundingClientRect: () =>
+        DOMRect.fromRect({ x: clientX, y: clientY, width: 0, height: 0 }),
+    };
+  }, [contextMenu]);
+
   const savingCount = snapshot.notes.filter((r) => r.syncStatus === "saving").length;
+  const deletingCount = snapshot.notes.filter((r) => r.deleteStatus === "deleting").length;
   const errorRecords = snapshot.notes.filter((r) => r.syncStatus === "error");
   const errorCount = errorRecords.length;
   const savedCount = snapshot.notes.filter((r) => r.syncStatus === "saved").length;
@@ -604,17 +998,16 @@ export function NoteCanvas({
         }}
       >
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-          <div className="flex items-center gap-2 shrink-0">
-            <span
-              className="inline-flex size-7 items-center justify-center rounded-lg bg-[#FAF0B8] text-[#231E10] shadow-xs"
-              aria-hidden="true"
-            >
-              <StickyNoteIcon className="size-4" strokeWidth={2.2} />
-            </span>
-            <h1 className="text-sm font-semibold tracking-tight text-foreground">
-              Note It!
-            </h1>
-          </div>
+          <h1 className="flex items-center shrink-0">
+            <Image
+              src="/note_it_logo.png"
+              alt="Note It!"
+              width={2170}
+              height={725}
+              priority
+              className="h-7 sm:h-8 w-auto object-contain invert opacity-95 select-none pointer-events-none"
+            />
+          </h1>
 
           <span className="hidden sm:inline-block h-4 w-px bg-white/12" aria-hidden="true" />
 
@@ -626,21 +1019,46 @@ export function NoteCanvas({
               {snapshot.notes.length}{" "}
               {snapshot.notes.length === 1 ? "note" : "notes"}
             </span>
-            {workspaceSaveStatus !== "idle" && (
-              <SaveStatus
-                status={workspaceSaveStatus}
-                errorMessage={errorRecords[0]?.error?.message}
-                onRetry={errorCount > 0 ? handleRetryFailedNotes : undefined}
-                tone="surface"
-              />
+            {deletingCount > 0 ? (
+              <span
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground"
+              >
+                <Loader2
+                  className="size-3 shrink-0 animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+                <span>Deleting…</span>
+              </span>
+            ) : (
+              workspaceSaveStatus !== "idle" && (
+                <SaveStatus
+                  status={workspaceSaveStatus}
+                  errorMessage={errorRecords[0]?.error?.message}
+                  onRetry={errorCount > 0 ? handleRetryFailedNotes : undefined}
+                  tone="surface"
+                />
+              )
             )}
-            {savingCount > 0 && errorCount > 0 && (
+            {savingCount > 0 && errorCount > 0 && deletingCount === 0 && (
               <SaveStatus
                 status="error"
                 errorMessage={errorRecords[0]?.error?.message}
                 onRetry={handleRetryFailedNotes}
                 tone="surface"
               />
+            )}
+            {deleteConfirmedNotice && deletingCount === 0 && (
+              <span
+                role="status"
+                aria-live="polite"
+                data-testid="delete-confirmed-status"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400"
+              >
+                <Check className="size-3 shrink-0" aria-hidden="true" />
+                <span>{deleteConfirmedNotice}</span>
+              </span>
             )}
           </div>
         </div>
@@ -768,8 +1186,10 @@ export function NoteCanvas({
             : "Sticky notes list"
         }
         onKeyDown={handleViewportKeyDown}
+        onContextMenu={handleViewportContextMenu}
         onPointerDown={handleViewportPointerDown}
         onPointerMove={handleViewportPointerMove}
+        onPointerLeave={handleViewportPointerLeave}
         onPointerUp={handleViewportPointerEnd}
         onPointerCancel={handleViewportPointerEnd}
         onLostPointerCapture={handleViewportPointerEnd}
@@ -881,6 +1301,10 @@ export function NoteCanvas({
                 onBringToFront={onBringToFront}
                 onRetry={onRetryNote}
                 onOpenEditor={setEditingNoteId}
+                onRequestDelete={onDeleteNote ? setDeleteConfirmNoteId : undefined}
+                onRetryDelete={onRetryDeleteNote ? handleRetryDelete : undefined}
+                onDismissDeleteError={onDismissDeleteError}
+                onRegisterDraftFlush={registerDraftFlush}
                 onClaimNoteGesture={claimNoteGesture}
                 onReleaseNoteGesture={releaseNoteGesture}
                 isBackgroundGestureActive={isBackgroundGestureActive}
@@ -1022,8 +1446,32 @@ export function NoteCanvas({
                 onBringToFront={onBringToFront}
                 onRetry={onRetryNote}
                 onOpenEditor={setEditingNoteId}
+                onRequestDelete={onDeleteNote ? setDeleteConfirmNoteId : undefined}
+                onRetryDelete={onRetryDeleteNote ? handleRetryDelete : undefined}
+                onDismissDeleteError={onDismissDeleteError}
+                onRegisterDraftFlush={registerDraftFlush}
               />
             ))}
+          </div>
+        )}
+
+        {/* Bottom-left world coordinate indicator in Canvas mode (direct DOM updates, zero pointer rerenders) */}
+        {viewMode === "canvas" && (
+          <div
+            ref={coordIndicatorRef}
+            data-canvas-hud="true"
+            data-testid="canvas-coords-indicator"
+            aria-label="Canvas coordinates"
+            className="pointer-events-none absolute left-3 bottom-3 sm:left-4 sm:bottom-4 z-20 inline-flex items-center gap-1.5 rounded-xl border border-white/12 px-2.5 py-1.5 font-mono text-[11px] font-medium tabular-nums text-foreground/90 shadow-lg backdrop-blur-md select-none"
+            style={{ backgroundColor: "var(--workspace-chrome)" }}
+          >
+            <span className="text-muted-foreground">X</span>
+            <span ref={coordXRef} suppressHydrationWarning />
+            <span className="text-white/25" aria-hidden="true">
+              ·
+            </span>
+            <span className="text-muted-foreground">Y</span>
+            <span ref={coordYRef} suppressHydrationWarning />
           </div>
         )}
 
@@ -1081,6 +1529,212 @@ export function NoteCanvas({
           </div>
         )}
       </main>
+
+      {/* Contextual menu for Canvas background and Note actions */}
+      <ContextMenu
+        open={isContextMenuOpen}
+        onOpenChange={(open) => {
+          if (!open) {
+            setContextMenu(null);
+          }
+        }}
+      >
+        <ContextMenuContent
+          anchor={contextMenuAnchor}
+          collisionPadding={8}
+          className="w-52"
+          data-testid={
+            contextMenu?.kind === "note"
+              ? "note-context-menu"
+              : "canvas-context-menu"
+          }
+          finalFocus={() => {
+            if (suppressContextMenuReturnFocusRef.current) {
+              suppressContextMenuReturnFocusRef.current = false;
+              return false;
+            }
+            const el = contextMenuReturnFocusRef.current;
+            return el && el.isConnected ? el : false;
+          }}
+        >
+          {contextMenu?.kind === "canvas" && (
+            <>
+              <ContextMenuGroup>
+                <ContextMenuLabel className="tabular-nums">
+                  Canvas · X {contextMenu.worldPoint.x}, Y {contextMenu.worldPoint.y}
+                </ContextMenuLabel>
+                <ContextMenuItem
+                  onClick={() => handleCreate(undefined, contextMenu.spawnPoint)}
+                >
+                  <Plus className="size-3.5" />
+                  New note here
+                </ContextMenuItem>
+              </ContextMenuGroup>
+              <ContextMenuSeparator />
+              <ContextMenuGroup>
+                <ContextMenuItem onClick={handleResetZoom}>
+                  <RotateCcw className="size-3.5" />
+                  Reset zoom (100%)
+                </ContextMenuItem>
+                <ContextMenuItem onClick={handleRecenter}>
+                  <LocateFixed className="size-3.5" />
+                  Recenter canvas
+                </ContextMenuItem>
+              </ContextMenuGroup>
+              <ContextMenuSeparator />
+              <ContextMenuGroup>
+                <ContextMenuItem
+                  onClick={() => {
+                    setIsPanning(false);
+                    setUserViewOverride("stack");
+                  }}
+                >
+                  <List className="size-3.5" />
+                  Switch to list view
+                </ContextMenuItem>
+              </ContextMenuGroup>
+            </>
+          )}
+
+          {contextMenu?.kind === "note" && contextMenuNoteRecord && (
+            <>
+              <ContextMenuGroup>
+                <ContextMenuLabel className="truncate">
+                  {contextMenuNoteRecord.note.title.trim() || "Untitled note"}
+                </ContextMenuLabel>
+                <ContextMenuItem
+                  disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                  onClick={() => {
+                    suppressContextMenuReturnFocusRef.current = true;
+                    handleOpenEditorForNote(contextMenuNoteRecord.note.id);
+                  }}
+                >
+                  <Pencil className="size-3.5" />
+                  Edit note
+                </ContextMenuItem>
+                <ContextMenuItem
+                  disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                  onClick={() => onBringToFront(contextMenuNoteRecord.note.id)}
+                >
+                  <Layers className="size-3.5" />
+                  Bring to front
+                </ContextMenuItem>
+                <ContextMenuItem
+                  disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                  onClick={() =>
+                    handleMoveNoteToWorldCenter(contextMenuNoteRecord.note.id)
+                  }
+                >
+                  <RotateCcw className="size-3.5" />
+                  Move to center
+                </ContextMenuItem>
+              </ContextMenuGroup>
+              <ContextMenuSeparator />
+              <ContextMenuGroup>
+                <ContextMenuSub>
+                  <ContextMenuSubTrigger
+                    disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                  >
+                    <Tag className="size-3.5" />
+                    Status
+                  </ContextMenuSubTrigger>
+                  <ContextMenuSubContent className="w-40">
+                    <ContextMenuRadioGroup
+                      value={contextMenuNoteRecord.note.status}
+                      onValueChange={(value) => {
+                        const nextStatus = value as NoteStatus;
+                        if (nextStatus !== contextMenuNoteRecord.note.status) {
+                          onUpdateNote(contextMenuNoteRecord.note.id, {
+                            status: nextStatus,
+                          });
+                        }
+                      }}
+                    >
+                      {NOTE_STATUSES.map((statusId) => (
+                        <ContextMenuRadioItem
+                          key={statusId}
+                          value={statusId}
+                          closeOnClick
+                          disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                        >
+                          {NOTE_STATUS_META[statusId].label}
+                        </ContextMenuRadioItem>
+                      ))}
+                    </ContextMenuRadioGroup>
+                  </ContextMenuSubContent>
+                </ContextMenuSub>
+                <ContextMenuSub>
+                  <ContextMenuSubTrigger
+                    disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                  >
+                    <Palette className="size-3.5" />
+                    Color
+                  </ContextMenuSubTrigger>
+                  <ContextMenuSubContent className="w-40">
+                    <ContextMenuRadioGroup
+                      value={contextMenuNoteRecord.note.color}
+                      onValueChange={(value) => {
+                        const nextColor = value as NoteColor;
+                        if (nextColor !== contextMenuNoteRecord.note.color) {
+                          onUpdateNote(contextMenuNoteRecord.note.id, {
+                            color: nextColor,
+                          });
+                        }
+                      }}
+                    >
+                      {NOTE_COLORS.map((colorId) => (
+                        <ContextMenuRadioItem
+                          key={colorId}
+                          value={colorId}
+                          closeOnClick
+                          disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                        >
+                          <span
+                            className="size-3 rounded-full border border-white/20"
+                            style={{
+                              backgroundColor: NOTE_COLOR_THEMES[colorId].swatch,
+                            }}
+                            aria-hidden="true"
+                          />
+                          <span>{NOTE_COLOR_THEMES[colorId].label}</span>
+                        </ContextMenuRadioItem>
+                      ))}
+                    </ContextMenuRadioGroup>
+                  </ContextMenuSubContent>
+                </ContextMenuSub>
+              </ContextMenuGroup>
+              {onDeleteNote && (
+                <>
+                  <ContextMenuSeparator />
+                  <ContextMenuGroup>
+                    <ContextMenuItem
+                      variant="destructive"
+                      disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                      onClick={() => {
+                        suppressContextMenuReturnFocusRef.current = true;
+                        setDeleteConfirmNoteId(contextMenuNoteRecord.note.id);
+                      }}
+                    >
+                      <Trash2 className="size-3.5" />
+                      Delete note…
+                    </ContextMenuItem>
+                  </ContextMenuGroup>
+                </>
+              )}
+            </>
+          )}
+        </ContextMenuContent>
+      </ContextMenu>
+
+      {/* Permanent deletion confirmation dialog */}
+      <NoteDeleteDialog
+        record={deleteConfirmRecord}
+        open={Boolean(deleteConfirmRecord)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteConfirmNoteId(null);
+        }}
+        onConfirmDelete={handleConfirmDeleteNote}
+      />
 
       {/* Full accessible editor & non-drag position dialog */}
       <NoteEditorDialog
