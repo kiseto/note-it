@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 
-// Runs against the normal production home page (no fixture routes required).
+// Runs against the normal production workspace page (no fixture routes required).
 const { chromium, devices } = await import(process.env.NOTES_TEST_PLAYWRIGHT ?? "playwright");
 const origin = new URL(process.env.NOTES_TEST_ORIGIN ?? "http://127.0.0.1:3000");
 assert.equal(origin.hostname, "127.0.0.1");
+const workspaceUrl = new URL("/workspace", origin).href;
 
 let browser;
 before(async () => {
@@ -27,7 +28,7 @@ test("desktop: grip handle drags note, click focuses for keyboard nudge, and zoo
     const pageErrors = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
-    await page.goto(origin.href);
+    await page.goto(workspaceUrl);
     await page.getByText("Your workspace is clear").waitFor();
 
     await page.getByRole("button", { name: "New peach note" }).click();
@@ -123,7 +124,7 @@ test("desktop: failed refresh with existing notes shows non-blocking alert banne
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(8_000);
-    await page.goto(origin.href);
+    await page.goto(workspaceUrl);
     await page.getByRole("button", { name: "New note", exact: true }).first().click();
 
     const card = page.locator("article[data-note-id]").first();
@@ -171,7 +172,7 @@ test("desktop: canvas pan/zoom/recenter, view switching, pre-debounce flush, and
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(8_000);
-    await page.goto(origin.href);
+    await page.goto(workspaceUrl);
     const viewport = page.getByTestId("note-canvas-viewport");
     await page.getByText("Your workspace is clear").waitFor();
 
@@ -267,7 +268,7 @@ test("mobile/touch (360x780): accessible view-switcher names, zero overflow, sta
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(8_000);
-    await page.goto(origin.href);
+    await page.goto(workspaceUrl);
     await page.getByText("Your workspace is clear").waitFor();
 
     const viewport = page.getByTestId("note-canvas-viewport");
@@ -323,7 +324,7 @@ test("reduced motion: disables entrance and drag scale animations while keeping 
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(8_000);
-    await page.goto(origin.href);
+    await page.goto(workspaceUrl);
     await page.getByRole("button", { name: "New note", exact: true }).first().click();
     const card = page.locator("article[data-note-id]").first();
     await card.waitFor();

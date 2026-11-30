@@ -10,6 +10,7 @@ import { verifyNotesDeletion, verifyNotesStorage } from "./notes-storage-contrac
 const { chromium } = await import(process.env.NOTES_TEST_PLAYWRIGHT ?? "playwright");
 const origin = new URL(process.env.NOTES_TEST_ORIGIN ?? "http://127.0.0.1:3000");
 assert.equal(origin.hostname, "127.0.0.1");
+const workspaceUrl = new URL("/workspace", origin).href;
 const fixture = new URL("/notes-indexeddb-fixture", origin).href;
 
 let browser;
@@ -244,7 +245,7 @@ test("the default workspace uses IndexedDB to create, edit, drag, restack, and r
     page.on("request", (request) => {
       if (/^\/api\/notes(?:\/|$)/.test(new URL(request.url()).pathname)) remoteRequests.push(request.url());
     });
-    await page.goto(origin.href);
+    await page.goto(workspaceUrl);
     await page.getByText("Your workspace is clear").waitFor();
     const newNote = page.getByRole("button", { name: "New note", exact: true }).first();
     const cards = page.locator("article[data-note-id]");
@@ -278,7 +279,7 @@ test("the default workspace uses IndexedDB to create, edit, drag, restack, and r
     ), "the drag and restack");
 
     const secondWorkspace = await context.newPage();
-    await secondWorkspace.goto(origin.href);
+    await secondWorkspace.goto(workspaceUrl);
     const secondCard = secondWorkspace.locator(`article[data-note-id="${firstId}"]`);
     await secondCard.getByRole("textbox", { name: "Note content" }).waitFor();
 

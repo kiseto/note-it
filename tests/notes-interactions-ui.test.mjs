@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 
 // Runs against a disposable Next app with tests/fixtures/notes-backup-workspace.tsx
-// mounted at app/notes-backup-fixture/page.tsx and the real home page (with intercepted
+// mounted at app/notes-backup-fixture/page.tsx and the real workspace page (with intercepted
 // /api/notes HTTP routes when NOTES_STORAGE=postgres).
 const { chromium, devices } = await import(process.env.NOTES_TEST_PLAYWRIGHT ?? "playwright");
 const origin = new URL(process.env.NOTES_TEST_ORIGIN ?? "http://127.0.0.1:3000");
 assert.equal(origin.hostname, "127.0.0.1");
+const workspaceUrl = new URL("/workspace", origin).href;
 const fixtureUrl = new URL("/notes-backup-fixture", origin).href;
 
 let browser;
@@ -67,9 +68,9 @@ test("desktop: supplied logo proportions, SVG favicon, X/Y indicator accuracy ac
       const link = document.querySelector('link[rel="icon"]');
       return link ? { href: link.getAttribute("href"), type: link.getAttribute("type") } : null;
     });
-    assert.ok(faviconHref?.href?.includes("/note-it-favicon.svg"));
+    assert.ok(faviconHref?.href?.includes("/note-it-favicon-adaptive-transparent.svg"));
     assert.equal(faviconHref?.type, "image/svg+xml");
-    const faviconResp = await page.request.get(new URL("/note-it-favicon.svg", origin).href);
+    const faviconResp = await page.request.get(new URL("/note-it-favicon-adaptive-transparent.svg", origin).href);
     assert.equal(faviconResp.status(), 200);
     assert.match(await faviconResp.text(), /<svg/);
 
@@ -572,8 +573,8 @@ test("desktop multi-tab (intercepted HTTP contract): cross-tab confirmed deletio
     tabA.setDefaultTimeout(8_000);
     tabB.setDefaultTimeout(8_000);
 
-    await tabA.goto(origin.href);
-    await tabB.goto(origin.href);
+    await tabA.goto(workspaceUrl);
+    await tabB.goto(workspaceUrl);
 
     const cardA = tabA.locator(`article[data-note-id="${NOTE_1.id}"]`);
     const cardB = tabB.locator(`article[data-note-id="${NOTE_1.id}"]`);

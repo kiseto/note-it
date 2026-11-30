@@ -49,7 +49,7 @@ for (const { provider, origin } of providerOrigins) {
         page.on("request", (request) => {
           if (new URL(request.url()).pathname === "/api/notes/backup") requests.push(request);
         });
-        await page.goto(String(origin));
+        await page.goto(new URL("/workspace", origin).href);
         const opener = page.getByRole("button", { name: "Backup & restore", exact: true });
         await opener.click();
         const dialog = page.getByRole("dialog", { name: "Backup & restore" });
@@ -114,7 +114,7 @@ test("a browser-blocked download is never reported as a completed save", async (
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(8_000);
-    await page.goto(indexeddb.href);
+    await page.goto(new URL("/workspace", indexeddb).href);
     await page.getByRole("button", { name: "Backup & restore", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Backup & restore" });
     const downloading = page.waitForEvent("download");

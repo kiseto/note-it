@@ -13,7 +13,8 @@ after(async () => { await browser?.close(); });
 
 for (const [provider, origin] of [["IndexedDB", indexeddb], ["PostgreSQL", postgres]]) {
   test(`${provider}: a confirmed workspace delete removes a dirty cross-tab copy and survives reload`, { skip: !origin }, async () => {
-    assert.equal(new URL(origin).hostname, "127.0.0.1");
+    const workspaceUrl = new URL("/workspace", origin);
+    assert.equal(workspaceUrl.hostname, "127.0.0.1");
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     try {
       const first = await context.newPage();
@@ -27,7 +28,7 @@ for (const [provider, origin] of [["IndexedDB", indexeddb], ["PostgreSQL", postg
         });
       }
 
-      await first.goto(origin);
+      await first.goto(workspaceUrl.href);
       await first.getByText("Your workspace is clear").waitFor();
       await first.getByRole("button", { name: "New note", exact: true }).first().click();
       const newCard = first.locator("article[data-note-id]");
@@ -35,7 +36,7 @@ for (const [provider, origin] of [["IndexedDB", indexeddb], ["PostgreSQL", postg
       const id = await newCard.getAttribute("data-note-id");
       const firstCard = first.locator(`article[data-note-id="${id}"]`);
       const secondCard = second.locator(`article[data-note-id="${id}"]`);
-      await second.goto(origin);
+      await second.goto(workspaceUrl.href);
       await secondCard.waitFor();
 
       if (provider === "IndexedDB") {

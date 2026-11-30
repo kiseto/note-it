@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 100">
+  <style>
+    .mark { color: #000000; }
+    @media (prefers-color-scheme: dark) {
+      .mark { color: #ffffff; }
+    }
+  </style>
+  <g class="mark">
+    <g fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M25 44 Q27 62 30 77 C36 49 54 23 63 48 Q69 65 74 66"/>
+      <path d="M92 22 L87 49"/>
+    </g>
+    <circle cx="85" cy="65" r="4.7" fill="currentColor"/>
+  </g>
+</svg>
