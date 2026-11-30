@@ -5,7 +5,7 @@ import { createNoteInput } from "@/lib/contracts/notes-validation";
 import { withDatabaseTransaction } from "@/lib/db";
 import { notes } from "@/lib/notes-schema";
 
-import { nextZIndex, stackTransaction, toDTO } from "./persistence";
+import { nextZIndex, notesWriteTransaction, requireActiveId, toDTO } from "./persistence";
 import { databaseError, json, postgresRouteError, readNote } from "./request";
 
 export async function GET() {
@@ -31,7 +31,8 @@ export async function POST(request: Request) {
   if (parsed.response) return parsed.response;
 
   try {
-    return await stackTransaction(async (tx) => {
+    return await notesWriteTransaction(async (tx) => {
+      await requireActiveId(tx, parsed.data.id);
       const [existing] = await tx.select().from(notes).where(eq(notes.id, parsed.data.id));
       if (existing) return json({ data: toDTO(existing) });
 

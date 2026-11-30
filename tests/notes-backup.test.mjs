@@ -57,10 +57,10 @@ test("conflict comparison checks every persisted field after ID normalization", 
     { title: "Other" }, { content: "" }, { color: "peach" }, { status: "todo" }, { x: 0 }, { y: 1 },
     { zIndex: b.zIndex }, { createdAt: a.updatedAt }, { updatedAt: a.createdAt },
   ]) {
-    const { preview } = analyzeBackup([{ ...a, ...patch }], [a, b]);
+    const { preview } = analyzeBackup([{ ...a, ...patch }], [a, b], new Set());
     assert.deepEqual(preview.conflicts, [{ type: "id", id: a.id }]);
   }
-  assert.equal(analyzeBackup([a], [{ ...a, id: a.id.toUpperCase() }]).preview.unchanged, 1);
+  assert.equal(analyzeBackup([a], [{ ...a, id: a.id.toUpperCase() }], new Set()).preview.unchanged, 1);
 });
 
 test("backup HTTP sends original bytes and rejects false confirmation responses", async () => {

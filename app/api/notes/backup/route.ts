@@ -1,7 +1,8 @@
+import { sql } from "drizzle-orm";
 import { connection } from "next/server";
 
 import { NotesBackupError } from "@/lib/contracts/notes-backup";
-import { withDatabaseTransaction } from "@/lib/db";
+import { type DatabaseOperations, withDatabaseTransaction } from "@/lib/db";
 import {
   analyzeBackup,
   assertBackupSize,
@@ -9,9 +10,10 @@ import {
   MalformedNotesBackupError,
   parseBackupBytes,
 } from "@/lib/notes-backup-validation";
-import { notes } from "@/lib/notes-schema";
+import type { NoteDTO } from "@/lib/contracts/notes";
+import { notes, noteTombstones } from "@/lib/notes-schema";
 
-import { stackTransaction, toDTO } from "../persistence";
+import { notesWriteTransaction, toDTO } from "../persistence";
 import { isDatabaseUnavailable, json, postgresRouteError } from "../request";
 
 function checkProvider() {
@@ -89,6 +91,14 @@ export async function GET() {
 
 const INSERT_BATCH_SIZE = 500;
 
+async function analyzeStoredBackup(tx: Pick<DatabaseOperations, "select">, incoming: NoteDTO[]) {
+  const rows = await tx.select().from(notes);
+  const ids = incoming.map(({ id }) => id);
+  const retired = await tx.select({ id: noteTombstones.id }).from(noteTombstones)
+    .where(sql`${noteTombstones.id} = any(${sql.param(ids)}::uuid[])`);
+  return analyzeBackup(incoming, rows.map(toDTO), new Set(retired.map(({ id }) => id)));
+}
+
 export async function POST(request: Request) {
   const disabled = checkProvider();
   if (disabled) return disabled;
@@ -101,13 +111,15 @@ export async function POST(request: Request) {
   try {
     const backup = await readBackup(request);
     if (mode === "preview") {
-      const rows = await withDatabaseTransaction((tx) => tx.select().from(notes));
-      return json({ data: analyzeBackup(backup.notes, rows.map(toDTO)).preview });
+      const { preview } = await withDatabaseTransaction(
+        (tx) => analyzeStoredBackup(tx, backup.notes),
+        { isolationLevel: "repeatable read", accessMode: "read only" },
+      );
+      return json({ data: preview });
     }
 
-    const result = await stackTransaction(async (tx) => {
-      const rows = await tx.select().from(notes);
-      const { preview, additions } = analyzeBackup(backup.notes, rows.map(toDTO));
+    const result = await notesWriteTransaction(async (tx) => {
+      const { preview, additions } = await analyzeStoredBackup(tx, backup.notes);
       if (preview.conflicts.length) return { status: "conflict", preview };
 
       for (let start = 0; start < additions.length; start += INSERT_BATCH_SIZE) {

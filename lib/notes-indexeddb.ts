@@ -14,9 +14,21 @@ import {
 import { analyzeBackup, makeBackupExport, parseBackupBytes } from "./notes-backup-validation";
 
 const DATABASE_NAME = "note-it";
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const NATIVE_VERSION = SCHEMA_VERSION * 10; // Dexie expresses versions in tenths.
+const TOMBSTONES = "noteTombstones";
 const NOTES_PART = `idb://${DATABASE_NAME}/notes/`;
+const TOMBSTONES_PART = `idb://${DATABASE_NAME}/${TOMBSTONES}/`;
+
+function tombstonesTable(db: Dexie) {
+  return db.table<{ id: string }, string>(TOMBSTONES);
+}
+
+async function requireActiveId(tombstones: ReturnType<typeof tombstonesTable>, id: string) {
+  if (await tombstones.get(id)) {
+    throw new NotesStorageError("Note was permanently deleted.", "NOTE_DELETED");
+  }
+}
 
 function browserStorageError(error: unknown): NotesStorageError {
   if (error instanceof NotesStorageError) return error;
@@ -57,7 +69,7 @@ async function nextStackPosition(notes: Table<NoteDTO, string>): Promise<number>
 /** Notify the workspace after Dexie commits notes in this origin, including from other tabs. */
 export function observeIndexedDbNotes(onChange: () => void): () => void {
   const handleMutation = (parts: ObservabilitySet) => {
-    if (Object.keys(parts).some((part) => part.startsWith(NOTES_PART))) onChange();
+    if (Object.keys(parts).some((part) => part.startsWith(NOTES_PART) || part.startsWith(TOMBSTONES_PART))) onChange();
   };
   Dexie.on("storagemutated", handleMutation);
   return () => Dexie.on.storagemutated.unsubscribe(handleMutation);
@@ -85,7 +97,8 @@ function createNotesDatabaseRunner() {
         },
       };
       database = new Dexie(DATABASE_NAME, { autoOpen: false, indexedDB });
-      database.version(SCHEMA_VERSION).stores({ notes: "id, &zIndex" });
+      database.version(1).stores({ notes: "id, &zIndex" });
+      database.version(SCHEMA_VERSION).stores({ [TOMBSTONES]: "id" });
     }
 
     const db = database;
@@ -152,7 +165,8 @@ export function createIndexedDbNotesStorage(): NotesStorage {
       }
 
       const id = keyFor(validated.data.id);
-      return run((db, notes) => db.transaction("rw", notes, async () => {
+      return run((db, notes) => db.transaction("rw", [notes, tombstonesTable(db)], async () => {
+        await requireActiveId(tombstonesTable(db), id);
         const existing = await notes.get(id);
         if (existing !== undefined) return readStoredNote(existing);
 
@@ -189,7 +203,8 @@ export function createIndexedDbNotesStorage(): NotesStorage {
       }
 
       const { bringToFront, ...fields } = validated.data;
-      return run((db, notes) => db.transaction("rw", notes, async () => {
+      return run((db, notes) => db.transaction("rw", [notes, tombstonesTable(db)], async () => {
+        await requireActiveId(tombstonesTable(db), key);
         const existing = await notes.get(key);
         if (existing === undefined) throw new NotesStorageError("Note was not found.", "NOT_FOUND");
 
@@ -210,6 +225,17 @@ export function createIndexedDbNotesStorage(): NotesStorage {
         return next;
       }), signal);
     },
+
+    async deleteNote(id, signal) {
+      const key = keyFor(id);
+      return run((db, notes) => {
+        const tombstones = tombstonesTable(db);
+        return db.transaction("rw", [notes, tombstones], async () => {
+          await tombstones.put({ id: key });
+          await notes.delete(key);
+        });
+      }, signal);
+    },
   };
 }
 
@@ -218,6 +244,12 @@ function backupStorageError(error: unknown): NotesBackupError {
   const mapped = browserStorageError(error);
   const code = mapped.code === "STORAGE_UNAVAILABLE" ? "STORAGE_UNAVAILABLE" : "INTERNAL_ERROR";
   return new NotesBackupError(code, mapped.message);
+}
+
+async function analyzeStoredBackup(notes: Table<NoteDTO, string>, tombstones: ReturnType<typeof tombstonesTable>, incoming: NoteDTO[]) {
+  const rows = await notes.toArray();
+  const retired = await tombstones.bulkGet(incoming.map(({ id }) => id));
+  return analyzeBackup(incoming, rows, new Set(retired.flatMap((row) => row ? [row.id] : [])));
 }
 
 export function createIndexedDbNotesBackup(): NotesBackupService {
@@ -230,19 +262,25 @@ export function createIndexedDbNotesBackup(): NotesBackupService {
 
     async previewBackup(bytes) {
       const backup = parseBackupBytes(bytes);
-      return run(async (_db, notes) => {
-        return analyzeBackup(backup.notes, await notes.toArray()).preview;
+      return run((db, notes) => {
+        const tombstones = tombstonesTable(db);
+        return db.transaction("r", [notes, tombstones], async () =>
+          (await analyzeStoredBackup(notes, tombstones, backup.notes)).preview,
+        );
       }, undefined, backupStorageError);
     },
 
     async restoreBackup(bytes) {
       const backup = parseBackupBytes(bytes);
-      return run((db, notes) => db.transaction("rw", notes, async () => {
-        const { preview, additions } = analyzeBackup(backup.notes, await notes.toArray());
-        if (preview.conflicts.length) return { status: "conflict", preview };
-        if (additions.length) await notes.bulkAdd(additions);
-        return { status: "restored", added: preview.added, unchanged: preview.unchanged };
-      }), undefined, backupStorageError);
+      return run((db, notes) => {
+        const tombstones = tombstonesTable(db);
+        return db.transaction("rw", [notes, tombstones], async () => {
+          const { preview, additions } = await analyzeStoredBackup(notes, tombstones, backup.notes);
+          if (preview.conflicts.length) return { status: "conflict", preview };
+          if (additions.length) await notes.bulkAdd(additions);
+          return { status: "restored", added: preview.added, unchanged: preview.unchanged };
+        });
+      }, undefined, backupStorageError);
     },
   };
 }
