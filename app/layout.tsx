@@ -5,12 +5,45 @@ import { cn } from "@/lib/utils";
 
 const geist = Geist({ subsets: ["latin"], variable: "--font-sans" });
 
+function resolveMetadataBase(): URL | undefined {
+  const explicitUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  const vercelHost =
+    process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim() ||
+    process.env.VERCEL_URL?.trim();
+  const raw =
+    explicitUrl || (vercelHost ? `https://${vercelHost}` : undefined);
+
+  if (!raw) return undefined;
+
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed;
+    }
+  } catch {
+    // Ignore invalid optional metadataBase env values
+  }
+  return undefined;
+}
+
+const metadataBase = resolveMetadataBase();
+
 export const metadata: Metadata = {
-  title: "Note It! — Sticky-Note Workspace",
+  ...(metadataBase ? { metadataBase } : {}),
+  title: {
+    default: "Note It! — Local-First Sticky-Note Workspace",
+    template: "%s — Note It!",
+  },
   description:
-    "A calm, tactile sticky-note workspace for capturing, editing, and arranging tasks on a freeform canvas.",
+    "A calm, desktop-inspired sticky-note workspace for capturing, editing, and arranging tasks on a freeform canvas. Saves locally in your browser by default.",
+  applicationName: "Note It!",
   icons: {
-    icon: [{ url: "/note-it-favicon-adaptive-transparent.svg", type: "image/svg+xml" }],
+    icon: [
+      {
+        url: "/note-it-favicon-adaptive-transparent.svg",
+        type: "image/svg+xml",
+      },
+    ],
     shortcut: "/note-it-favicon-adaptive-transparent.svg",
   },
 };

@@ -1,0 +1,97 @@
+"use client";
+
+import * as React from "react";
+import { Monitor, Moon, Sun } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+export type PublicThemePreference = "system" | "light" | "dark";
+
+interface PublicThemeContextValue {
+  theme: PublicThemePreference;
+  setTheme: (theme: PublicThemePreference) => void;
+}
+
+const PublicThemeContext = React.createContext<PublicThemeContextValue | null>(
+  null
+);
+
+export function PublicThemeProvider({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  // Intentionally transient in-memory state: public pages stay storage-free.
+  const [theme, setTheme] = React.useState<PublicThemePreference>("system");
+
+  const value = React.useMemo(() => ({ theme, setTheme }), [theme]);
+
+  return (
+    <PublicThemeContext.Provider value={value}>
+      <div
+        className="public-site flex min-h-dvh flex-col"
+        data-public-theme={theme}
+      >
+        {children}
+      </div>
+    </PublicThemeContext.Provider>
+  );
+}
+
+export function usePublicTheme() {
+  const ctx = React.useContext(PublicThemeContext);
+  if (!ctx) {
+    throw new Error("usePublicTheme must be used inside PublicThemeProvider.");
+  }
+  return ctx;
+}
+
+const THEME_OPTIONS: ReadonlyArray<{
+  value: PublicThemePreference;
+  label: string;
+  Icon: typeof Monitor;
+}> = [
+  { value: "system", label: "System theme", Icon: Monitor },
+  { value: "light", label: "Light theme", Icon: Sun },
+  { value: "dark", label: "Dark theme", Icon: Moon },
+];
+
+export function PublicThemeToggle({ className }: { className?: string }) {
+  const { theme, setTheme } = usePublicTheme();
+
+  return (
+    <div
+      role="group"
+      aria-label="Color theme"
+      className={cn(
+        "inline-flex items-center rounded-lg border p-0.5",
+        className
+      )}
+      style={{
+        borderColor: "var(--pub-border)",
+        backgroundColor: "var(--pub-surface-subtle)",
+      }}
+    >
+      {THEME_OPTIONS.map(({ value, label, Icon }) => {
+        const active = theme === value;
+        return (
+          <button
+            key={value}
+            type="button"
+            onClick={() => setTheme(value)}
+            aria-label={label}
+            aria-pressed={active}
+            title={label}
+            className={cn(
+              "inline-flex size-7 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              active
+                ? "bg-[var(--pub-surface)] text-[var(--pub-fg)] shadow-xs"
+                : "text-[var(--pub-muted)] hover:text-[var(--pub-fg)]"
+            )}
+          >
+            <Icon className="size-3.5" aria-hidden="true" />
+          </button>
+        );
+      })}
+    </div>
+  );
+}

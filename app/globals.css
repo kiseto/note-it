@@ -166,6 +166,249 @@
   display: none;
 }
 
+/* ==========================================================================
+   Scoped public website surfaces (/, /docs).
+   Workspace (/workspace) renders outside .public-site and keeps its dark
+   charcoal presentation untouched.
+   ========================================================================== */
+
+.public-site {
+  /* Default dark palette matching the Note It! charcoal workspace */
+  --pub-bg: #151619;
+  --pub-surface: #1c1e23;
+  --pub-surface-elevated: #22252c;
+  --pub-surface-subtle: rgba(255, 255, 255, 0.035);
+  --pub-chrome: rgba(21, 22, 25, 0.86);
+  --pub-fg: #f4f4f6;
+  --pub-muted: #a1a5b0;
+  --pub-border: rgba(255, 255, 255, 0.11);
+  --pub-border-strong: rgba(255, 255, 255, 0.18);
+  --pub-dot: rgba(255, 255, 255, 0.09);
+  --pub-dot-active: #e5cb90;
+  --pub-logo-filter: invert(1);
+  --pub-code-bg: rgba(255, 255, 255, 0.06);
+  --pub-spotlight-default: rgba(248, 211, 119, 0.38);
+  --pub-spotlight-yellow: rgba(248, 211, 119, 0.38);
+  --pub-spotlight-peach: rgba(250, 169, 119, 0.44);
+  --pub-spotlight-sage: rgba(161, 222, 170, 0.40);
+  --pub-spotlight-lavender: rgba(197, 169, 252, 0.46);
+  --pub-spotlight-copy: #e5e6eb;
+  --pub-stage-bg: #151619;
+  --pub-stage-chrome: rgba(28, 30, 35, 0.9);
+  --pub-stage-border: rgba(255, 255, 255, 0.12);
+
+  color-scheme: dark;
+  background-color: var(--pub-bg);
+  color: var(--pub-fg);
+}
+
+/* Explicit light theme OR system light preference when theme is "system" */
+.public-site[data-public-theme="light"] {
+  --pub-bg: #faf8f4;
+  --pub-surface: #ffffff;
+  --pub-surface-elevated: #f4f1ea;
+  --pub-surface-subtle: rgba(24, 24, 27, 0.035);
+  --pub-chrome: rgba(250, 248, 244, 0.88);
+  --pub-fg: #18181b;
+  --pub-muted: #52525b;
+  --pub-border: rgba(24, 24, 27, 0.11);
+  --pub-border-strong: rgba(24, 24, 27, 0.2);
+  --pub-dot: rgba(24, 24, 27, 0.095);
+  --pub-dot-active: #796343;
+  --pub-logo-filter: none;
+  --pub-code-bg: rgba(24, 24, 27, 0.06);
+  --pub-spotlight-default: rgba(229, 175, 65, 0.42);
+  --pub-spotlight-yellow: rgba(229, 175, 65, 0.42);
+  --pub-spotlight-peach: rgba(242, 141, 94, 0.37);
+  --pub-spotlight-sage: rgba(113, 185, 123, 0.39);
+  --pub-spotlight-lavender: rgba(162, 123, 225, 0.39);
+  --pub-spotlight-copy: var(--pub-muted);
+  --pub-stage-bg: #17181c;
+  --pub-stage-chrome: rgba(28, 30, 35, 0.92);
+  --pub-stage-border: rgba(24, 24, 27, 0.16);
+
+  /* Override shadcn semantic tokens inside light public surfaces */
+  --background: #faf8f4;
+  --foreground: #18181b;
+  --card: #ffffff;
+  --card-foreground: #18181b;
+  --popover: #ffffff;
+  --popover-foreground: #18181b;
+  --primary: #1c1d21;
+  --primary-foreground: #faf8f4;
+  --secondary: #efece5;
+  --secondary-foreground: #18181b;
+  --muted: #f1eee7;
+  --muted-foreground: #52525b;
+  --accent: #ece8df;
+  --accent-foreground: #18181b;
+  --border: rgba(24, 24, 27, 0.12);
+  --input: rgba(24, 24, 27, 0.16);
+  --ring: #78716c;
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: light) {
+  .public-site:not([data-public-theme="dark"]) {
+    --pub-bg: #faf8f4;
+    --pub-surface: #ffffff;
+    --pub-surface-elevated: #f4f1ea;
+    --pub-surface-subtle: rgba(24, 24, 27, 0.035);
+    --pub-chrome: rgba(250, 248, 244, 0.88);
+    --pub-fg: #18181b;
+    --pub-muted: #52525b;
+    --pub-border: rgba(24, 24, 27, 0.11);
+    --pub-border-strong: rgba(24, 24, 27, 0.2);
+    --pub-dot: rgba(24, 24, 27, 0.095);
+    --pub-dot-active: #796343;
+    --pub-logo-filter: none;
+    --pub-code-bg: rgba(24, 24, 27, 0.06);
+    --pub-spotlight-default: rgba(229, 175, 65, 0.42);
+    --pub-spotlight-yellow: rgba(229, 175, 65, 0.42);
+    --pub-spotlight-peach: rgba(242, 141, 94, 0.37);
+    --pub-spotlight-sage: rgba(113, 185, 123, 0.39);
+    --pub-spotlight-lavender: rgba(162, 123, 225, 0.39);
+    --pub-spotlight-copy: var(--pub-muted);
+    --pub-stage-bg: #17181c;
+    --pub-stage-chrome: rgba(28, 30, 35, 0.92);
+    --pub-stage-border: rgba(24, 24, 27, 0.16);
+
+    --background: #faf8f4;
+    --foreground: #18181b;
+    --card: #ffffff;
+    --card-foreground: #18181b;
+    --popover: #ffffff;
+    --popover-foreground: #18181b;
+    --primary: #1c1d21;
+    --primary-foreground: #faf8f4;
+    --secondary: #efece5;
+    --secondary-foreground: #18181b;
+    --muted: #f1eee7;
+    --muted-foreground: #52525b;
+    --accent: #ece8df;
+    --accent-foreground: #18181b;
+    --border: rgba(24, 24, 27, 0.12);
+    --input: rgba(24, 24, 27, 0.16);
+    --ring: #78716c;
+
+    color-scheme: light;
+  }
+
+  body:has(.public-site:not([data-public-theme="dark"])) {
+    background-color: #faf8f4;
+    color: #18181b;
+  }
+
+  html:has(.public-site:not([data-public-theme="dark"])) {
+    color-scheme: light;
+  }
+}
+
+body:has(.public-site[data-public-theme="light"]) {
+  background-color: #faf8f4;
+  color: #18181b;
+}
+
+html:has(.public-site[data-public-theme="light"]) {
+  color-scheme: light;
+}
+
+.public-dot-surface {
+  background-image: radial-gradient(circle, var(--pub-dot) 1px, transparent 1px);
+  background-size: 24px 24px;
+  overflow: clip;
+}
+
+.public-spotlight {
+  background-color: var(--pub-surface);
+  border-color: var(--pub-border);
+  transition: border-color 160ms ease-out;
+}
+
+.public-spotlight-light {
+  opacity: 0;
+  background: radial-gradient(240px circle at 50% 50%, var(--spotlight-color), transparent 85%);
+  transition: opacity 180ms ease-out;
+}
+
+.public-spotlight:is([data-spotlight-tracking], [data-spotlight-pressed], :focus-within) {
+  border-color: color-mix(in srgb, var(--spotlight-color) 86%, var(--pub-border-strong));
+}
+
+.public-spotlight:is([data-spotlight-tracking], [data-spotlight-pressed], :focus-within) .public-spotlight-light {
+  opacity: 1;
+}
+
+.public-spotlight[data-spotlight-pressed] .public-spotlight-light {
+  transition-duration: 0ms;
+}
+
+.public-note-stack-card {
+  z-index: -1;
+  transform: translate(var(--stack-x, 0), var(--stack-y, 0)) rotate(var(--stack-rotate, 0deg)) scale(var(--stack-scale, 1));
+}
+
+.public-note-stack-card[data-depth="1"] {
+  z-index: -2;
+  --stack-x: 4px;
+  --stack-y: 13px;
+  --stack-rotate: 3deg;
+  --stack-scale: 0.97;
+}
+
+.public-note-stack-card[data-depth="2"] {
+  z-index: -3;
+  --stack-x: -4px;
+  --stack-y: 23px;
+  --stack-rotate: -4deg;
+  --stack-scale: 0.93;
+}
+
+.public-note-stack-card[aria-hidden="true"] .public-note-stack-copy {
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .public-spotlight[data-spotlight-tracking]:not([data-spotlight-pressed]) .public-spotlight-light {
+    background: radial-gradient(240px circle at var(--spotlight-x, 50%) var(--spotlight-y, 50%), var(--spotlight-color), transparent 85%);
+  }
+
+  .public-blur-word {
+    animation: public-blur-in 430ms cubic-bezier(0.22, 1, 0.36, 1) var(--blur-delay) backwards;
+  }
+
+  .public-note-stack-card {
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .public-note-stack-card[data-depth="0"] {
+    --stack-x: var(--stack-drag, 0px);
+  }
+
+  .public-note-stack:has(button:active) .public-note-stack-card[data-depth="0"] {
+    transition-duration: 80ms;
+  }
+
+  .public-animated-content[data-revealed] {
+    animation: public-content-in 580ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@keyframes public-blur-in {
+  from { filter: blur(8px); opacity: 0.36; transform: translateY(-8px); }
+  to { filter: blur(0); opacity: 1; transform: translateY(0); }
+}
+
+@keyframes public-content-in {
+  from { opacity: 0.36; transform: translateY(24px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.public-logo {
+  filter: var(--pub-logo-filter);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
