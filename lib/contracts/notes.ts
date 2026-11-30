@@ -61,6 +61,7 @@ export const NOTE_ERROR_CODES = {
   BAD_REQUEST: "BAD_REQUEST",
   VALIDATION_ERROR: "VALIDATION_ERROR",
   NOT_FOUND: "NOT_FOUND",
+  NOTE_DELETED: "NOTE_DELETED",
   DATABASE_UNAVAILABLE: "DATABASE_UNAVAILABLE",
   INTERNAL_ERROR: "INTERNAL_ERROR",
 } as const;
@@ -69,6 +70,7 @@ export type NoteErrorCode = keyof typeof NOTE_ERROR_CODES;
 
 export type NoteResponse = { data: NoteDTO };
 export type NoteListResponse = { data: NoteDTO[] };
+export type NoteDeleteResponse = { data: { id: string } };
 
 export interface NoteErrorResponse {
   error: {

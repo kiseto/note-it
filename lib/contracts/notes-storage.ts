@@ -2,17 +2,20 @@ import type { CreateNoteRequest, NoteDTO, UpdateNoteRequest } from "./notes";
 
 export type NotesStorageProvider = "indexeddb" | "postgres";
 
-/** Mutations resolve with the committed note. Replaying a create UUID returns the existing note. */
+/** Writes resolve after commit. Replaying a live create UUID returns the existing note. */
 export interface NotesStorage {
   listNotes(signal?: AbortSignal): Promise<NoteDTO[]>;
   createNote(payload: CreateNoteRequest, signal?: AbortSignal): Promise<NoteDTO>;
   updateNote(id: string, payload: UpdateNoteRequest, signal?: AbortSignal): Promise<NoteDTO>;
+  /** Permanently remove the note and retire its UUID, including when no live row exists. */
+  deleteNote(id: string, signal?: AbortSignal): Promise<void>;
 }
 
 export type NotesStorageErrorCode =
   | "BAD_REQUEST"
   | "VALIDATION_ERROR"
   | "NOT_FOUND"
+  | "NOTE_DELETED"
   | "STORAGE_UNAVAILABLE"
   | "INTERNAL_ERROR";
 
