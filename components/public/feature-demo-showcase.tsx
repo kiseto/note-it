@@ -70,6 +70,7 @@ interface FeatureDemoMotionContextValue {
   togglePaused: () => void;
   getPlaybackState: (id: string) => DemoPlaybackState;
   isStageInView: (id: string) => boolean;
+  isStageStarted: (id: string) => boolean;
   registerStage: (id: string, element: Element | null) => void;
 }
 
@@ -223,6 +224,11 @@ export function FeatureDemoMotionProvider({
     [stageState]
   );
 
+  const isStageStarted = useCallback(
+    (id: string) => stageState.started.has(id),
+    [stageState]
+  );
+
   const value = useMemo(
     () => ({
       motionAllowed,
@@ -231,12 +237,14 @@ export function FeatureDemoMotionProvider({
       togglePaused,
       getPlaybackState,
       isStageInView,
+      isStageStarted,
       registerStage,
     }),
     [
       getPlaybackState,
       hasToggled,
       isStageInView,
+      isStageStarted,
       motionAllowed,
       registerStage,
       togglePaused,
@@ -249,6 +257,29 @@ export function FeatureDemoMotionProvider({
       {children}
     </FeatureDemoMotionContext.Provider>
   );
+}
+
+export function useFeatureDemoPlayback(id: string): {
+  motionAllowed: boolean;
+  playback: DemoPlaybackState;
+  inView: boolean;
+  started: boolean;
+} {
+  const ctx = useContext(FeatureDemoMotionContext);
+  if (!ctx) {
+    return {
+      motionAllowed: false,
+      playback: undefined,
+      inView: false,
+      started: false,
+    };
+  }
+  return {
+    motionAllowed: ctx.motionAllowed,
+    playback: ctx.getPlaybackState(id),
+    inView: ctx.isStageInView(id),
+    started: ctx.isStageStarted(id),
+  };
 }
 
 export function FeatureDemoMotionToggle({

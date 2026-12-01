@@ -187,15 +187,23 @@ export default function LandingPage() {
           >
             {FEATURE_ITEMS.map((item, index) => {
               const isReversed = index % 2 === 1;
+              const isCanvasFeature = item.id === "freeform-canvas";
               return (
                 <AnimatedContent key={item.id}>
                   <article
                     data-feature-item={item.id}
-                    className="grid grid-cols-1 items-center gap-7 md:grid-cols-12 md:gap-12 lg:gap-16"
+                    className={cn(
+                      "grid grid-cols-1 items-center",
+                      isCanvasFeature
+                        ? "gap-6 md:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] md:gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,7fr)] lg:gap-12"
+                        : "gap-7 md:grid-cols-12 md:gap-12 lg:gap-16"
+                    )}
                   >
                     <div
+                      data-feature-copy=""
                       className={cn(
-                        "space-y-3 md:col-span-5",
+                        "space-y-3",
+                        !isCanvasFeature && "md:col-span-5",
                         isReversed && "md:order-2"
                       )}
                     >
@@ -214,7 +222,10 @@ export default function LandingPage() {
 
                       <p
                         data-feature-description=""
-                        className="max-w-md text-sm leading-relaxed text-[var(--pub-muted)] sm:text-base"
+                        className={cn(
+                          "text-sm leading-relaxed text-[var(--pub-muted)] sm:text-base",
+                          isCanvasFeature ? "max-w-sm" : "max-w-md"
+                        )}
                       >
                         {item.description}
                       </p>
@@ -223,7 +234,8 @@ export default function LandingPage() {
                     <div
                       data-feature-visual=""
                       className={cn(
-                        "public-feature-visual md:col-span-7",
+                        "public-feature-visual",
+                        !isCanvasFeature && "md:col-span-7",
                         isReversed && "md:order-1"
                       )}
                     >

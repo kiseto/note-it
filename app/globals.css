@@ -451,44 +451,12 @@ html:has(.public-site[data-public-theme="light"]) {
      tab visibility, user Pause/Resume state, and prefers-reduced-motion.
      ======================================================================== */
 
-  .public-demo-canvas-peach {
-    --canvas-drag-x: -10px;
-    --canvas-drag-y: -52px;
-  }
-
-  @media (min-width: 640px) {
-    .public-demo-canvas-peach {
-      --canvas-drag-x: -18px;
-      --canvas-drag-y: 56px;
-    }
-  }
-
-  @media (min-width: 1024px) {
-    .public-demo-canvas-peach {
-      --canvas-drag-x: -108px;
-      --canvas-drag-y: 54px;
-    }
-  }
-
   .public-demo-stage[data-demo-playback="running"] {
     --demo-play-state: running;
   }
 
   .public-demo-stage[data-demo-playback="paused"] {
     --demo-play-state: paused;
-  }
-
-  /* 1. Freeform canvas (7.2s): lift & glide peach note A -> B -> A with yellow companion nudge */
-  .public-demo-stage[data-demo-playback] .public-demo-canvas-yellow {
-    animation: public-demo-canvas-yellow 7200ms ease-in-out 0ms infinite;
-  }
-
-  .public-demo-stage[data-demo-playback] .public-demo-canvas-peach {
-    animation: public-demo-canvas-peach 7200ms ease-in-out 0ms infinite;
-  }
-
-  .public-demo-stage[data-demo-playback] .public-demo-canvas-grip {
-    animation: public-demo-canvas-grip 7200ms ease-out 0ms infinite;
   }
 
   /* 2. List view (6.6s): prior rows make room, new To do appends, holds, then dissolves cleanly */
@@ -572,50 +540,6 @@ html:has(.public-site[data-public-theme="light"]) {
 @keyframes public-feature-visual-in {
   from { opacity: 0.55; transform: translateY(14px); }
   to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes public-demo-canvas-yellow {
-  0%, 10% { transform: translate3d(0, 0, 0) scale(1); }
-  16% { transform: translate3d(0, 2px, 0) scale(1.015); }
-  34%, 60% { transform: translate3d(0, 14px, 0) scale(1); }
-  66% { transform: translate3d(0, 12px, 0) scale(1.015); }
-  84%, 100% { transform: translate3d(0, 0, 0) scale(1); }
-}
-
-@keyframes public-demo-canvas-peach {
-  0%, 6% {
-    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), var(--note-shadow);
-  }
-  11% {
-    transform: translate3d(0, -3px, 0) scale(1.035) rotate(-1.1deg);
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.48), var(--note-shadow-dragging);
-  }
-  32% {
-    transform: translate3d(var(--canvas-drag-x), calc(var(--canvas-drag-y) - 2px), 0) scale(1.03) rotate(0.4deg);
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45), var(--note-shadow-dragging);
-  }
-  38%, 56% {
-    transform: translate3d(var(--canvas-drag-x), var(--canvas-drag-y), 0) scale(1) rotate(0deg);
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), var(--note-shadow);
-  }
-  61% {
-    transform: translate3d(var(--canvas-drag-x), calc(var(--canvas-drag-y) - 3px), 0) scale(1.035) rotate(1deg);
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.48), var(--note-shadow-dragging);
-  }
-  82% {
-    transform: translate3d(0, -2px, 0) scale(1.03) rotate(-0.4deg);
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45), var(--note-shadow-dragging);
-  }
-  88%, 100% {
-    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), var(--note-shadow);
-  }
-}
-
-@keyframes public-demo-canvas-grip {
-  0%, 7%, 38%, 57%, 88%, 100% { opacity: 0.55; }
-  11%, 32%, 61%, 82% { opacity: 0.95; }
 }
 
 @keyframes public-demo-list-shift-1 {

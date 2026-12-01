@@ -3,165 +3,21 @@ import {
   Check,
   DatabaseBackup,
   FileJson,
-  GripHorizontal,
   LayoutGrid,
   List,
   Loader2,
   RotateCw,
 } from "lucide-react";
 
+export { FreeformCanvasDemo } from "./freeform-canvas-demo";
+
 /**
- * Four accurate miniature product demonstrations for the landing page
- * "What you can do" open editorial showcase. Pure static/SSR-safe markup using
- * Note It!'s real workspace tokens, pastel palettes, status labels, save
- * states, and additive backup preview counters. Calm repeating internal
- * choreography is driven by scoped CSS keyframes gated on FeatureDemoStage
- * visibility, tab visibility, user Pause/Resume state, and
- * prefers-reduced-motion: no-preference.
+ * Miniature product demonstrations for the landing page "What you can do" open
+ * editorial showcase. FreeformCanvasDemo uses a GSAP Timeline in its dedicated
+ * client module; ListViewDemo, SaveFeedbackDemo, and BackupRestoreDemo remain
+ * pure SSR Server Components driven by scoped CSS keyframes under
+ * FeatureDemoStage.
  */
-
-export function FreeformCanvasDemo() {
-  return (
-    <div
-      aria-hidden="true"
-      data-demo-kind="freeform-canvas"
-      className="relative h-56 w-full overflow-hidden rounded-2xl border shadow-lg sm:h-60"
-      style={{
-        backgroundColor: "var(--pub-stage-bg)",
-        borderColor: "var(--pub-stage-border)",
-        backgroundImage:
-          "radial-gradient(circle, rgba(255, 255, 255, 0.085) 1px, transparent 1px)",
-        backgroundSize: "16px 16px",
-      }}
-    >
-      {/* Yellow note — top-left, nudges gently into place */}
-      <div
-        data-demo-canvas-note="yellow"
-        className="public-demo-canvas-yellow absolute top-3.5 left-3 w-[120px] rounded-lg border shadow-md sm:top-4 sm:left-5 sm:w-[162px]"
-        style={{
-          backgroundColor: "var(--note-yellow-bg)",
-          borderColor: "var(--note-yellow-border)",
-          color: "var(--note-yellow-ink)",
-        }}
-      >
-        <div
-          className="flex items-center justify-between rounded-t-[7px] border-b px-2 py-1"
-          style={{
-            backgroundColor: "var(--note-yellow-header)",
-            borderColor: "var(--note-yellow-border)",
-          }}
-        >
-          <GripHorizontal className="size-3 opacity-55" />
-          <span className="inline-flex items-center gap-1 rounded-full border border-black/12 bg-black/8 px-1.5 py-px text-[9px] font-medium text-black/80">
-            <span className="size-1 rounded-full bg-stone-700" />
-            To do
-          </span>
-        </div>
-        <div className="space-y-1 px-2 py-1.5">
-          <p className="truncate text-[11px] font-semibold leading-tight">
-            Sprint notes
-          </p>
-          <p
-            className="line-clamp-2 text-[10px] leading-snug"
-            style={{ color: "var(--note-yellow-muted)" }}
-          >
-            Draft checklist and pin open tasks.
-          </p>
-        </div>
-      </div>
-
-      {/* Peach note — foreground note lifted by its header and dragged across the board */}
-      <div
-        data-demo-canvas-note="peach"
-        className="public-demo-canvas-peach absolute top-[74px] right-3 z-10 w-[126px] rounded-lg border shadow-lg ring-1 ring-white/35 sm:top-9 sm:right-5 sm:w-[172px] lg:right-6"
-        style={{
-          backgroundColor: "var(--note-peach-bg)",
-          borderColor: "var(--note-peach-border)",
-          color: "var(--note-peach-ink)",
-        }}
-      >
-        <div
-          className="flex items-center justify-between rounded-t-[7px] border-b px-2 py-1"
-          style={{
-            backgroundColor: "var(--note-peach-header)",
-            borderColor: "var(--note-peach-border)",
-          }}
-        >
-          <GripHorizontal
-            data-demo-canvas-grip=""
-            className="public-demo-canvas-grip size-3 opacity-55"
-          />
-          <span className="inline-flex items-center gap-1 rounded-full border border-amber-950/20 bg-amber-950/12 px-1.5 py-px text-[9px] font-medium text-amber-950">
-            <span className="size-1 rounded-full bg-amber-800" />
-            In progress
-          </span>
-        </div>
-        <div className="space-y-1 px-2 py-1.5">
-          <p className="truncate text-[11px] font-semibold leading-tight">
-            Shelf layout
-          </p>
-          <p
-            className="line-clamp-2 text-[10px] leading-snug"
-            style={{ color: "var(--note-peach-muted)" }}
-          >
-            Compare oak brackets and wall width.
-          </p>
-        </div>
-      </div>
-
-      {/* Sage note — anchored lower-left on tablet/desktop as spatial reference */}
-      <div
-        data-demo-canvas-note="sage"
-        className="absolute bottom-10 left-5 hidden w-[156px] rounded-lg border shadow-md sm:block"
-        style={{
-          backgroundColor: "var(--note-sage-bg)",
-          borderColor: "var(--note-sage-border)",
-          color: "var(--note-sage-ink)",
-        }}
-      >
-        <div
-          className="flex items-center justify-between rounded-t-[7px] border-b px-2 py-1"
-          style={{
-            backgroundColor: "var(--note-sage-header)",
-            borderColor: "var(--note-sage-border)",
-          }}
-        >
-          <GripHorizontal className="size-3 opacity-55" />
-          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-950/20 bg-emerald-950/12 px-1.5 py-px text-[9px] font-medium text-emerald-950">
-            <span className="size-1 rounded-full bg-emerald-800" />
-            Done
-          </span>
-        </div>
-        <div className="px-2 py-1.5">
-          <p className="truncate text-[11px] font-semibold leading-tight line-through opacity-75">
-            Order coffee beans
-          </p>
-        </div>
-      </div>
-
-      {/* Miniature bottom-left coordinate pill & bottom-right zoom pill */}
-      <div
-        className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 rounded-lg border border-white/12 px-2 py-0.5 font-mono text-[10px] tabular-nums text-white/85"
-        style={{ backgroundColor: "var(--pub-stage-chrome)" }}
-      >
-        <span className="text-white/50">X</span>
-        <span>2048</span>
-        <span className="text-white/25">·</span>
-        <span className="text-white/50">Y</span>
-        <span>2048</span>
-      </div>
-
-      <div
-        className="absolute right-2.5 bottom-2.5 inline-flex items-center gap-1.5 rounded-lg border border-white/12 px-2 py-0.5 font-mono text-[10px] tabular-nums text-white/85"
-        style={{ backgroundColor: "var(--pub-stage-chrome)" }}
-      >
-        <span>4096×4096</span>
-        <span className="text-white/25">·</span>
-        <span className="text-white">100%</span>
-      </div>
-    </div>
-  );
-}
 
 export function ListViewDemo() {
   // Ordered identically to NotesStore.sortNotes (zIndex ascending): existing
