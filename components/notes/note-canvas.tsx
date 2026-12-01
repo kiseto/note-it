@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import Image from "next/image";
+import { BrandLogo } from "@/components/shared/brand-logo";
 import {
   AlertTriangle,
   Check,
@@ -999,13 +999,10 @@ export function NoteCanvas({
       >
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <h1 className="flex items-center shrink-0">
-            <Image
-              src="/note_it_logo.png"
-              alt="Note It!"
-              width={2170}
-              height={725}
+            <BrandLogo
+              className="h-7 sm:h-8"
+              imageClassName="invert opacity-95 pointer-events-none"
               priority
-              className="h-7 sm:h-8 w-auto object-contain invert opacity-95 select-none pointer-events-none"
             />
           </h1>
 

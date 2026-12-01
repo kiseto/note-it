@@ -1,10 +1,10 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { BrandLogo } from "@/components/shared/brand-logo";
 import { buttonVariants } from "@/components/ui/button";
 import { PublicThemeToggle } from "./public-theme";
 import { GITHUB_REPO_URL } from "./site-links";
@@ -27,13 +27,10 @@ export function PublicHeader() {
           aria-label="Note It! home"
           className="inline-flex shrink-0 items-center rounded-md py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Image
-            src="/note_it_logo.png"
-            alt="Note It!"
-            width={2170}
-            height={725}
+          <BrandLogo
+            className="h-6 sm:h-8"
+            imageClassName="public-logo opacity-95"
             priority
-            className="public-logo h-6 w-auto select-none object-contain opacity-95 sm:h-8"
           />
         </Link>
 

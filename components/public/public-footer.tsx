@@ -1,6 +1,6 @@
-import Image from "next/image";
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
+import { BrandLogo } from "@/components/shared/brand-logo";
 import { GITHUB_REPO_URL } from "./site-links";
 import { PublicThemeToggle } from "./public-theme";
 
@@ -16,14 +16,11 @@ export function PublicFooter() {
             <Link
               href="/"
               aria-label="Note It! home"
-              className="inline-flex items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex shrink-0 items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Image
-                src="/note_it_logo.png"
-                alt="Note It!"
-                width={2170}
-                height={725}
-                className="public-logo h-6 w-auto select-none object-contain opacity-90"
+              <BrandLogo
+                className="h-6"
+                imageClassName="public-logo opacity-90"
               />
             </Link>
             <div className="flex items-center gap-1" aria-hidden="true">

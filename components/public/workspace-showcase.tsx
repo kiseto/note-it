@@ -604,7 +604,7 @@ export function WorkspaceShowcase() {
                         onPointerMove={handleHeaderPointerMove}
                         onPointerUp={handleHeaderPointerUp}
                         onPointerCancel={handleHeaderPointerUp}
-                        className="flex cursor-grab items-center justify-between gap-1 rounded-t-[11px] border-b px-2 py-1.5 touch-none active:cursor-grabbing"
+                        className="flex cursor-grab items-center justify-between gap-1 rounded-t-[var(--note-inner-radius)] border-b px-2 py-1.5 touch-none active:cursor-grabbing"
                         style={{
                           backgroundColor: theme.headerVar,
                           borderColor: theme.borderVar,
@@ -753,18 +753,23 @@ export function WorkspaceShowcase() {
                           placeholder="Jot down a task or thought…"
                           aria-label="Preview note content"
                           rows={3}
-                          className="-mx-1 w-full resize-none rounded bg-transparent px-1 py-0.5 text-xs leading-relaxed placeholder:text-black/38 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35"
-                          style={{ color: theme.inkVar }}
+                          className="-mx-1 w-full resize-none rounded bg-transparent px-1 py-0.5 text-xs leading-relaxed placeholder:text-[var(--note-muted)] placeholder:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35"
+                          style={
+                            {
+                              color: theme.inkVar,
+                              "--note-muted": theme.mutedVar,
+                            } as React.CSSProperties
+                          }
                         />
                       </div>
 
                       {/* Footer */}
                       <div
-                        className="flex items-center justify-between px-3 py-1.5 text-[10px]"
+                        className="flex items-center justify-between rounded-b-[var(--note-inner-radius)] px-3 py-1.5 text-[10px]"
                         style={{ color: theme.mutedVar }}
                       >
-                        <span className="opacity-75">Preview only</span>
-                        <span className="tabular-nums opacity-70">
+                        <span>Preview only</span>
+                        <span className="tabular-nums">
                           {WORLD_OFFSET_X + pos.x}, {WORLD_OFFSET_Y + pos.y}
                         </span>
                       </div>
@@ -797,7 +802,7 @@ export function WorkspaceShowcase() {
                     }}
                   >
                     <div
-                      className="flex items-center justify-between gap-1 rounded-t-[11px] border-b px-2.5 py-2"
+                      className="flex items-center justify-between gap-1 rounded-t-[var(--note-inner-radius)] border-b px-2.5 py-2"
                       style={{
                         backgroundColor: theme.headerVar,
                         borderColor: theme.borderVar,
@@ -916,8 +921,13 @@ export function WorkspaceShowcase() {
                         placeholder="Jot down a task or thought…"
                         aria-label="Preview note content"
                         rows={3}
-                        className="-mx-1 w-full resize-none rounded bg-transparent px-1 py-0.5 text-xs leading-relaxed placeholder:text-black/38 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35"
-                        style={{ color: theme.inkVar }}
+                        className="-mx-1 w-full resize-none rounded bg-transparent px-1 py-0.5 text-xs leading-relaxed placeholder:text-[var(--note-muted)] placeholder:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35"
+                        style={
+                          {
+                            color: theme.inkVar,
+                            "--note-muted": theme.mutedVar,
+                          } as React.CSSProperties
+                        }
                       />
                     </div>
                   </article>

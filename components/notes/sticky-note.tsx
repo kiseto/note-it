@@ -663,7 +663,7 @@ export function StickyNote({
           ref={handleRef}
           data-drag-handle="true"
           className={cn(
-            "flex items-center justify-between gap-1.5 rounded-t-[11px] border-b px-2.5 py-2",
+            "flex items-center justify-between gap-1.5 rounded-t-[var(--note-inner-radius)] border-b px-2.5 py-2",
             mode === "canvas" ? "cursor-grab active:cursor-grabbing touch-none" : ""
           )}
           style={{
@@ -912,8 +912,13 @@ export function StickyNote({
             aria-label="Note content"
             aria-invalid={contentTooLong || Boolean(error?.fieldErrors?.content)}
             rows={4}
-            className="w-full min-h-[96px] resize-none bg-transparent text-[13px] leading-relaxed placeholder:text-black/38 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5 disabled:opacity-60"
-            style={{ color: theme.inkVar }}
+            className="w-full min-h-[96px] resize-none bg-transparent text-[13px] leading-relaxed placeholder:text-[var(--note-muted)] placeholder:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5 disabled:opacity-60"
+            style={
+              {
+                color: theme.inkVar,
+                "--note-muted": theme.mutedVar,
+              } as React.CSSProperties
+            }
           />
 
           {deleteStatus === "error" && (
@@ -974,7 +979,7 @@ export function StickyNote({
 
         {/* Compact footer with truthful save status & timestamp */}
         <div
-          className="flex items-center justify-between gap-2 rounded-b-[11px] px-3 py-2 text-[11px]"
+          className="flex items-center justify-between gap-2 rounded-b-[var(--note-inner-radius)] px-3 py-2 text-[11px]"
           style={{ color: theme.mutedVar }}
         >
           <div className="min-w-0 flex items-center gap-1.5">
@@ -998,13 +1003,13 @@ export function StickyNote({
                 tone="note"
               />
             ) : (
-              <span className="truncate opacity-80">
+              <span className="truncate">
                 {formatManilaTimestamp(note.updatedAt)}
               </span>
             )}
           </div>
 
-          <span className="shrink-0 tabular-nums opacity-65 text-[10px]">
+          <span className="shrink-0 tabular-nums text-[10px]">
             {note.x}, {note.y}
           </span>
         </div>

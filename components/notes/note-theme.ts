@@ -74,7 +74,7 @@ export const NOTE_STATUS_META: Record<NoteStatus, NoteStatusMeta> = {
     id: "in_progress",
     label: "In progress",
     shortLabel: "Doing",
-    dotClass: "bg-amber-700",
+    dotClass: "bg-amber-800",
     badgeClass: "bg-amber-950/12 text-amber-950 border-amber-950/20",
   },
   done: {
