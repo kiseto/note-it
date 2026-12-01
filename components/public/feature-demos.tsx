@@ -3,121 +3,20 @@ import {
   Check,
   DatabaseBackup,
   FileJson,
-  LayoutGrid,
-  List,
   Loader2,
   RotateCw,
 } from "lucide-react";
 
 export { FreeformCanvasDemo } from "./freeform-canvas-demo";
+export { ListViewDemo } from "./list-view-demo";
 
 /**
  * Miniature product demonstrations for the landing page "What you can do" open
- * editorial showcase. FreeformCanvasDemo uses a GSAP Timeline in its dedicated
- * client module; ListViewDemo, SaveFeedbackDemo, and BackupRestoreDemo remain
+ * editorial showcase. FreeformCanvasDemo and ListViewDemo use GSAP Timelines in
+ * their dedicated client modules; SaveFeedbackDemo and BackupRestoreDemo remain
  * pure SSR Server Components driven by scoped CSS keyframes under
  * FeatureDemoStage.
  */
-
-export function ListViewDemo() {
-  // Ordered identically to NotesStore.sortNotes (zIndex ascending): existing
-  // rows glide upward to make room while a newly created To do note appends.
-  const rows = [
-    {
-      role: "existing-1",
-      rowClass: "public-demo-list-row-existing-1",
-      title: "Measure kitchen wall",
-      status: "In progress",
-      dotClass: "bg-amber-800",
-      badgeClass: "border-amber-950/20 bg-amber-950/12 text-amber-950",
-      bg: "var(--note-peach-bg)",
-      border: "var(--note-peach-border)",
-      ink: "var(--note-peach-ink)",
-      done: false,
-    },
-    {
-      role: "existing-2",
-      rowClass: "public-demo-list-row-existing-2",
-      title: "Return library books",
-      status: "Done",
-      dotClass: "bg-emerald-800",
-      badgeClass: "border-emerald-950/20 bg-emerald-950/12 text-emerald-950",
-      bg: "var(--note-sage-bg)",
-      border: "var(--note-sage-border)",
-      ink: "var(--note-sage-ink)",
-      done: true,
-    },
-    {
-      role: "entering",
-      rowClass: "public-demo-list-row-entering",
-      title: "Morning priorities",
-      status: "To do",
-      dotClass: "bg-stone-700",
-      badgeClass: "border-black/12 bg-black/8 text-black/80",
-      bg: "var(--note-yellow-bg)",
-      border: "var(--note-yellow-border)",
-      ink: "var(--note-yellow-ink)",
-      done: false,
-    },
-  ] as const;
-
-  return (
-    <div
-      aria-hidden="true"
-      data-demo-kind="list-view"
-      className="flex h-56 w-full flex-col justify-between overflow-hidden rounded-2xl border p-3.5 shadow-lg sm:h-60 sm:p-4"
-      style={{
-        backgroundColor: "var(--pub-stage-bg)",
-        borderColor: "var(--pub-stage-border)",
-      }}
-    >
-      {/* Mini view switcher chrome */}
-      <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2.5">
-        <span className="text-[10.5px] font-medium text-white/60">
-          3 notes · Stacked
-        </span>
-        <div className="inline-flex items-center rounded-md border border-white/10 bg-black/30 p-0.5 text-[10px]">
-          <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-white/55">
-            <LayoutGrid className="size-2.5" />
-            Canvas
-          </span>
-          <span className="inline-flex items-center gap-1 rounded bg-white/15 px-1.5 py-0.5 font-medium text-white">
-            <List className="size-2.5" />
-            List
-          </span>
-        </div>
-      </div>
-
-      {/* Stacked pastel list rows */}
-      <div className="flex flex-1 flex-col justify-center gap-2.5 pt-2">
-        {rows.map((row) => (
-          <div
-            key={row.title}
-            data-demo-list-row={row.role}
-            className={`${row.rowClass} flex items-center justify-between gap-2 rounded-lg border px-3 py-2.5`}
-            style={{
-              backgroundColor: row.bg,
-              borderColor: row.border,
-              color: row.ink,
-            }}
-          >
-            <span
-              className={`truncate text-xs font-semibold ${row.done ? "line-through opacity-75" : ""}`}
-            >
-              {row.title}
-            </span>
-            <span
-              className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9.5px] font-medium ${row.badgeClass}`}
-            >
-              <span className={`size-1.5 rounded-full ${row.dotClass}`} />
-              {row.status}
-            </span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 export function SaveFeedbackDemo() {
   return (

@@ -45,6 +45,8 @@ test("public navigation and preview leave the workspace and notes storage untouc
     for (const hash of ["#storage-and-offline", "#backup-and-restore", "#self-hosting"]) {
       assert.ok(await page.locator(`a[href="/docs${hash}"]`).first().isVisible());
     }
+    await page.locator('[data-demo-kind="list-view"]').scrollIntoViewIfNeeded();
+    await page.locator('[data-demo-kind="list-view"][data-demo-list-state="running"]').waitFor();
     await page.locator("[data-closing-cta]").scrollIntoViewIfNeeded();
     await page.locator("[data-closing-cta]").hover();
 
@@ -173,7 +175,7 @@ for (const width of [320, 800]) {
       );
       const reducedDemoParts = await showcase
         .locator(
-          '[data-demo-canvas-world], [data-demo-canvas-note="peach"], [data-demo-canvas-note="yellow"], [data-demo-list-row="entering"], [data-demo-save-spinner], [data-demo-save-step="saved"], [data-demo-backup-file], [data-demo-backup-stat="to-add"], [data-demo-backup-footer]'
+          '[data-demo-canvas-world], [data-demo-canvas-note="peach"], [data-demo-canvas-note="yellow"], [data-demo-list-note="yellow"], [data-demo-list-note="peach"], [data-demo-list-note="sage"], [data-demo-save-spinner], [data-demo-save-step="saved"], [data-demo-backup-file], [data-demo-backup-stat="to-add"], [data-demo-backup-footer]'
         )
         .evaluateAll((elements) =>
           elements.map((el) => {
@@ -186,7 +188,7 @@ for (const width of [320, 800]) {
             };
           })
         );
-      assert.equal(reducedDemoParts.length, 9);
+      assert.equal(reducedDemoParts.length, 11);
       assert.ok(
         reducedDemoParts.every(
           (part) =>
@@ -196,6 +198,27 @@ for (const width of [320, 800]) {
             part.activeAnimations === 0
         )
       );
+      const reducedList = await showcase.locator('[data-demo-kind="list-view"]').evaluate((board) => {
+        const cursor = board.querySelector("[data-demo-list-cursor]");
+        return {
+          state: board.getAttribute("data-demo-list-state"),
+          phase: board.getAttribute("data-demo-phase"),
+          view: board.getAttribute("data-demo-view"),
+          cursorMode: cursor?.getAttribute("data-demo-cursor-mode"),
+          cursorOpacity: cursor ? getComputedStyle(cursor).opacity : null,
+          yellowBody: board.querySelector("[data-demo-list-body-text]")?.textContent,
+          yellowStatus: board.querySelector("[data-demo-status-badge]")?.getAttribute("data-demo-status-badge"),
+          boardCursor: getComputedStyle(board).cursor,
+        };
+      });
+      assert.equal(reducedList.state, "static");
+      assert.equal(reducedList.phase, "static");
+      assert.equal(reducedList.view, "list");
+      assert.equal(reducedList.cursorMode, "hidden");
+      assert.equal(reducedList.cursorOpacity, "0");
+      assert.equal(reducedList.yellowBody, "Draft agenda");
+      assert.equal(reducedList.yellowStatus, "todo");
+      assert.notEqual(reducedList.boardCursor, "none");
       const reducedCanvas = await showcase.locator('[data-demo-kind="freeform-canvas"]').evaluate((board) => {
         const cursor = board.querySelector("[data-demo-canvas-cursor]");
         return {
@@ -468,40 +491,69 @@ for (const colorScheme of ["dark", "light"]) {
         }
       }
 
-      // Verify Freeform Canvas uses an approx 30/70 desktop proportion with a visually prominent board
-      const canvasRowMetrics = await canvasItem.evaluate((el) => {
-        const copyBox = el.querySelector("[data-feature-copy]").getBoundingClientRect();
-        const visualBox = el.querySelector("[data-feature-visual]").getBoundingClientRect();
-        const board = el.querySelector('[data-demo-kind="freeform-canvas"]');
-        const boardBox = board.getBoundingClientRect();
-        const listBoardBox = document.querySelector('[data-demo-kind="list-view"]').getBoundingClientRect();
-        const totalTracks = copyBox.width + visualBox.width;
+      // Verify Freeform Canvas & List View both use matching ~30/70 (and 70/30) desktop tracks with identical stage geometry
+      const prominentRowMetrics = await showcase.evaluate((root) => {
+        const measureRow = (id, demoKind) => {
+          const item = root.querySelector(`[data-feature-item="${id}"]`);
+          const copyBox = item.querySelector("[data-feature-copy]").getBoundingClientRect();
+          const visualBox = item.querySelector("[data-feature-visual]").getBoundingClientRect();
+          const board = item.querySelector(`[data-demo-kind="${demoKind}"]`);
+          const boardBox = board.getBoundingClientRect();
+          const boardStyle = getComputedStyle(board);
+          const totalTracks = copyBox.width + visualBox.width;
+          return {
+            copyShare: copyBox.width / totalTracks,
+            visualShare: visualBox.width / totalTracks,
+            boardWidth: boardBox.width,
+            boardHeight: boardBox.height,
+            borderRadius: boardStyle.borderRadius,
+            borderWidth: boardStyle.borderTopWidth,
+            boxShadow: boardStyle.boxShadow,
+            boardCursor: boardStyle.cursor,
+          };
+        };
+        const saveBoardBox = root.querySelector('[data-demo-kind="save-feedback"]').getBoundingClientRect();
         return {
-          copyShare: copyBox.width / totalTracks,
-          visualShare: visualBox.width / totalTracks,
-          boardWidth: boardBox.width,
-          boardHeight: boardBox.height,
-          listBoardHeight: listBoardBox.height,
-          boardCursor: getComputedStyle(board).cursor,
+          canvas: measureRow("freeform-canvas", "freeform-canvas"),
+          list: measureRow("list-view", "list-view"),
+          saveBoardHeight: saveBoardBox.height,
         };
       });
+      for (const [label, metrics] of [
+        ["freeform-canvas", prominentRowMetrics.canvas],
+        ["list-view", prominentRowMetrics.list],
+      ]) {
+        assert.ok(
+          metrics.copyShare >= 0.27 && metrics.copyShare <= 0.33,
+          `${label}: Expected ~30% desktop copy track, got ${(metrics.copyShare * 100).toFixed(1)}%`
+        );
+        assert.ok(
+          metrics.visualShare >= 0.67 && metrics.visualShare <= 0.73,
+          `${label}: Expected ~70% desktop visual track, got ${(metrics.visualShare * 100).toFixed(1)}%`
+        );
+        assert.ok(metrics.boardWidth >= 700, `${label}: Expected prominent width >= 700px, got ${metrics.boardWidth}`);
+        assert.ok(metrics.boardHeight >= 400, `${label}: Expected prominent height >= 400px, got ${metrics.boardHeight}`);
+        assert.notEqual(metrics.boardCursor, "none");
+      }
       assert.ok(
-        canvasRowMetrics.copyShare >= 0.27 && canvasRowMetrics.copyShare <= 0.33,
-        `Expected ~30% desktop copy track, got ${(canvasRowMetrics.copyShare * 100).toFixed(1)}%`
+        Math.abs(prominentRowMetrics.list.boardWidth - prominentRowMetrics.canvas.boardWidth) <= 1,
+        `List width (${prominentRowMetrics.list.boardWidth}) must match Canvas width (${prominentRowMetrics.canvas.boardWidth})`
       );
       assert.ok(
-        canvasRowMetrics.visualShare >= 0.67 && canvasRowMetrics.visualShare <= 0.73,
-        `Expected ~70% desktop visual track, got ${(canvasRowMetrics.visualShare * 100).toFixed(1)}%`
+        Math.abs(prominentRowMetrics.list.boardHeight - prominentRowMetrics.canvas.boardHeight) <= 1,
+        `List height (${prominentRowMetrics.list.boardHeight}) must match Canvas height (${prominentRowMetrics.canvas.boardHeight})`
       );
-      assert.ok(canvasRowMetrics.boardWidth >= 700, `Expected prominent canvas width >= 700px, got ${canvasRowMetrics.boardWidth}`);
-      assert.ok(canvasRowMetrics.boardHeight >= 400, `Expected prominent canvas height >= 400px, got ${canvasRowMetrics.boardHeight}`);
-      assert.ok(canvasRowMetrics.listBoardHeight <= 260, "List view demo height should remain unchanged");
-      assert.notEqual(canvasRowMetrics.boardCursor, "none");
+      assert.equal(prominentRowMetrics.list.borderRadius, prominentRowMetrics.canvas.borderRadius);
+      assert.equal(prominentRowMetrics.list.borderWidth, prominentRowMetrics.canvas.borderWidth);
+      assert.equal(prominentRowMetrics.list.boxShadow, prominentRowMetrics.canvas.boxShadow);
+      assert.ok(prominentRowMetrics.saveBoardHeight <= 260, "Save feedback demo height should remain unchanged");
 
       // Verify accurate product demonstration content
       assert.match(await canvasItem.textContent(), /Freeform canvas/);
       assert.match(await canvasItem.textContent(), /2048/);
       assert.match(await listItem.textContent(), /List view/);
+      assert.match(await listItem.textContent(), /From scattered thoughts to a clear list/);
+      assert.match(await listItem.textContent(), /Switch between a freeform canvas and an organized list without losing your notes or their original positions\./);
       assert.match(await listItem.textContent(), /In progress/);
       assert.match(await saveItem.textContent(), /Saving…/);
       assert.match(await saveItem.textContent(), /Saved/);
@@ -642,7 +694,7 @@ test("landing page feature showcase and continuous backdrop stay immediately leg
     assert.ok(styles.every((entry) => entry.opacity === "1" && entry.transform === "none"));
     const noJsDemoParts = await page
       .locator(
-        '[data-feature-showcase] :is([data-demo-canvas-world], [data-demo-canvas-note="yellow"], [data-demo-canvas-note="peach"], [data-demo-canvas-note="sage"], [data-demo-list-row="entering"], [data-demo-save-step="saved"], [data-demo-backup-file], [data-demo-backup-stat="to-add"], [data-demo-backup-footer])'
+        '[data-feature-showcase] :is([data-demo-canvas-world], [data-demo-canvas-note="yellow"], [data-demo-canvas-note="peach"], [data-demo-canvas-note="sage"], [data-demo-list-note="yellow"], [data-demo-list-note="peach"], [data-demo-list-note="sage"], [data-demo-save-step="saved"], [data-demo-backup-file], [data-demo-backup-stat="to-add"], [data-demo-backup-footer])'
       )
       .evaluateAll((elements) =>
         elements.map((el) => ({
@@ -650,8 +702,18 @@ test("landing page feature showcase and continuous backdrop stay immediately leg
           transform: getComputedStyle(el).transform,
         }))
       );
-    assert.equal(noJsDemoParts.length, 9);
+    assert.equal(noJsDemoParts.length, 11);
     assert.ok(noJsDemoParts.every((entry) => entry.opacity === "1" && entry.transform === "none"));
+    const noJsListStage = await page.locator('[data-demo-kind="list-view"]').evaluate((board) => ({
+      cursorOpacity: getComputedStyle(board.querySelector("[data-demo-list-cursor]")).opacity,
+      yellowStatus: board.querySelector("[data-demo-status-badge]")?.textContent?.trim(),
+      listActive: board.querySelector('[data-demo-view-tab="list"]')?.getAttribute("data-active"),
+      yellowBody: board.querySelector("[data-demo-list-body-text]")?.textContent,
+    }));
+    assert.equal(noJsListStage.cursorOpacity, "0");
+    assert.equal(noJsListStage.yellowStatus, "To do");
+    assert.equal(noJsListStage.listActive, "true");
+    assert.equal(noJsListStage.yellowBody, "Draft agenda");
     const noJsCanvasHud = await page.locator('[data-demo-kind="freeform-canvas"]').evaluate((board) => ({
       cursorOpacity: getComputedStyle(board.querySelector("[data-demo-canvas-cursor]")).opacity,
       hudX: board.querySelector("[data-demo-hud-x]")?.textContent,
@@ -979,6 +1041,19 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
             worldTransform: world ? getComputedStyle(world).transform : null,
           };
         }
+        if (id === "list-view") {
+          const board = el.querySelector('[data-demo-kind="list-view"]');
+          const cursor = el.querySelector("[data-demo-list-cursor]");
+          return {
+            id,
+            inView: el.getAttribute("data-demo-in-view"),
+            playback: el.getAttribute("data-demo-playback"),
+            playState: board?.getAttribute("data-demo-list-state") ?? null,
+            currentTime: parseFloat(board?.getAttribute("data-demo-time") ?? "-1"),
+            cursorMode: cursor?.getAttribute("data-demo-cursor-mode") ?? null,
+            worldTransform: null,
+          };
+        }
         const anim = el.querySelector('[class*="public-demo-"]')?.getAnimations()[0];
         return {
           id,
@@ -1000,6 +1075,8 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
     const initialCanvas = initialStates.find((s) => s.id === "freeform-canvas");
     assert.equal(initialCanvas?.cursorMode, "hidden");
     assert.equal(initialCanvas?.worldTransform, "none");
+    const initialList = initialStates.find((s) => s.id === "list-view");
+    assert.equal(initialList?.cursorMode, "hidden");
 
     // Demos never introduce faux interactive/focusable controls inside visual stages
     assert.equal(
@@ -1442,16 +1519,26 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
     await scrollDemoIntoView("list-view");
     const pausedListSnapshot = await page.evaluate(() => {
       const stage = document.querySelector('[data-demo-stage="list-view"]');
-      const entering = document.querySelector('[data-demo-list-row="entering"]');
+      const board = stage.querySelector('[data-demo-kind="list-view"]');
+      const notes = [...board.querySelectorAll("[data-demo-list-note]")];
+      const cursor = board.querySelector("[data-demo-list-cursor]");
       return {
         playback: stage.getAttribute("data-demo-playback"),
-        opacity: getComputedStyle(entering).opacity,
-        transform: getComputedStyle(entering).transform,
+        listState: board.getAttribute("data-demo-list-state"),
+        view: board.getAttribute("data-demo-view"),
+        cursorOpacity: getComputedStyle(cursor).opacity,
+        notes: notes.map((el) => ({
+          opacity: getComputedStyle(el).opacity,
+          transform: getComputedStyle(el).transform,
+        })),
       };
     });
     assert.equal(pausedListSnapshot.playback, null);
-    assert.equal(pausedListSnapshot.opacity, "1");
-    assert.equal(pausedListSnapshot.transform, "none");
+    assert.equal(pausedListSnapshot.listState, "static");
+    assert.equal(pausedListSnapshot.view, "list");
+    assert.equal(pausedListSnapshot.cursorOpacity, "0");
+    assert.equal(pausedListSnapshot.notes.length, 3);
+    assert.ok(pausedListSnapshot.notes.every((n) => n.opacity === "1" && n.transform === "none"));
 
     // Keyboard Space resumes motion and starts currently visible List demo
     await resumeToggle.focus();
@@ -1463,68 +1550,389 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
       "Feature animations resumed."
     );
 
-    // Demo 2: List view — rows make room, To do appends, holds, resets cleanly without drag-reordering, repeats into cycle 2
+    // Demo 2: List view — GSAP ~10.2s Canvas -> FLIP List -> inline edit -> status menu -> FLIP Canvas -> hold -> zero-jump data reset & repeat
     await scrollDemoIntoView("list-view");
     await page.locator('[data-demo-stage="list-view"][data-demo-playback="running"]').waitFor();
-    const listLoop = await page.evaluate(async () => {
-      const root = document.querySelector('[data-demo-kind="list-view"]');
-      const row1 = root.querySelector('[data-demo-list-row="existing-1"]');
-      const row2 = root.querySelector('[data-demo-list-row="existing-2"]');
-      const entering = root.querySelector('[data-demo-list-row="entering"]');
-      const anims = [row1.getAnimations()[0], row2.getAnimations()[0], entering.getAnimations()[0]];
-      if (anims.some((a) => !a)) return { ok: false };
+    await page.locator('[data-demo-kind="list-view"][data-demo-list-state="running"]').waitFor();
+    const listChoreography = await page.evaluate(async () => {
+      const board = document.querySelector('[data-demo-kind="list-view"]');
+      const surface = board.querySelector("[data-demo-list-surface]");
+      const canvasTab = board.querySelector('[data-demo-view-tab="canvas"]');
+      const listTab = board.querySelector('[data-demo-view-tab="list"]');
+      const yellow = board.querySelector('[data-demo-list-note="yellow"]');
+      const peach = board.querySelector('[data-demo-list-note="peach"]');
+      const sage = board.querySelector('[data-demo-list-note="sage"]');
+      const editable = board.querySelector("[data-demo-list-editable]");
+      const bodyTextEl = board.querySelector("[data-demo-list-body-text]");
+      const caretEl = board.querySelector("[data-demo-list-caret]");
+      const statusPill = board.querySelector("[data-demo-status-badge]");
+      const cursor = board.querySelector("[data-demo-list-cursor]");
+      const pressRing = board.querySelector("[data-demo-list-press-ring]");
 
-      const duration = Number(anims[0].effect.getComputedTiming().duration);
-      const sampleAt = (timeMs) => {
-        for (const a of anims) a.currentTime = timeMs;
-        const r1 = row1.getBoundingClientRect();
-        const r2 = row2.getBoundingClientRect();
-        const r3 = entering.getBoundingClientRect();
+      const noteRefs = { yellow, peach, sage };
+      const phasesSeen = new Set();
+      const cursorModesSeen = new Set();
+      const typedLengthsSeen = new Set();
+      let sameDomNodesAlways = true;
+      let startCanvasRects = null;
+      let listRowRects = null;
+      let returnCanvasRects = null;
+      let sawIntermediateToList = false;
+      let sawIntermediateToCanvas = false;
+      let listTabCursorInside = false;
+      let canvasTabCursorInside = false;
+      let sawTodoBadgePress = false;
+      let maxRingOpacity = 0;
+      let sawFieldFocusRing = false;
+      let sawVisibleCaret = false;
+      let sawFinalTextAfterBlur = false;
+      let sawInProgressInList = false;
+      let sawPreservedEditInCanvas = false;
+      let sawPreservedStatusInCanvas = false;
+      let maxResetGeometryShift = 0;
+      let sawResetTextAndStatus = false;
+      let sawCycle2Wrap = false;
+      let boundsOrOverlapFailure = null;
+      const boardCursorValue = getComputedStyle(board).cursor;
+
+      const relRect = (el, base) => {
+        const r = el.getBoundingClientRect();
         return {
-          row1Y: new DOMMatrixReadOnly(getComputedStyle(row1).transform).m42,
-          enteringOpacity: parseFloat(getComputedStyle(entering).opacity),
-          orderPreserved: r1.top < r2.top && r2.top < r3.top,
+          left: r.left - base.left,
+          top: r.top - base.top,
+          width: r.width,
+          height: r.height,
+          right: r.right - base.left,
+          bottom: r.bottom - base.top,
         };
       };
+      const overlaps = (a, b) =>
+        !(a.right <= b.left + 0.5 || a.left >= b.right - 0.5 || a.bottom <= b.top + 0.5 || a.top >= b.bottom - 0.5);
 
-      const start = sampleAt(0);
-      const hold = sampleAt(duration * 0.5);
-      const resetDissolve = sampleAt(duration * 0.8);
-      const resetRecenter = sampleAt(duration * 0.96);
-      const cycle2Hold = sampleAt(duration + duration * 0.5);
+      await new Promise((resolve) => {
+        const deadline = performance.now() + 15000;
+        const step = () => {
+          const phase = board.getAttribute("data-demo-phase") ?? "";
+          const time = parseFloat(board.getAttribute("data-demo-time") ?? "0");
+          const cycle = parseInt(board.getAttribute("data-demo-cycle") ?? "0", 10);
+          const cursorMode = cursor.getAttribute("data-demo-cursor-mode") ?? "";
+          const cursorX = parseFloat(cursor.getAttribute("data-demo-cursor-x") ?? "0");
+          const cursorY = parseFloat(cursor.getAttribute("data-demo-cursor-y") ?? "0");
 
-      for (const a of anims) a.currentTime = duration + duration * 0.15;
-      const c2Before = Number(entering.getAnimations()[0].currentTime);
-      await new Promise((resolve) => setTimeout(resolve, 180));
-      const c2After = Number(entering.getAnimations()[0].currentTime);
+          if (phase) phasesSeen.add(phase);
+          if (cursorMode) cursorModesSeen.add(cursorMode);
+
+          // Ensure exact same 3 note DOM nodes persist with zero two-board swap
+          if (
+            board.querySelector('[data-demo-list-note="yellow"]') !== noteRefs.yellow ||
+            board.querySelector('[data-demo-list-note="peach"]') !== noteRefs.peach ||
+            board.querySelector('[data-demo-list-note="sage"]') !== noteRefs.sage ||
+            board.querySelectorAll("[data-demo-list-note]").length !== 3
+          ) {
+            sameDomNodesAlways = false;
+          }
+
+          const bRect = board.getBoundingClientRect();
+          const sRect = surface.getBoundingClientRect();
+          const yRect = relRect(yellow, sRect);
+          const pRect = relRect(peach, sRect);
+          const gRect = relRect(sage, sRect);
+          const yMat = new DOMMatrixReadOnly(getComputedStyle(yellow).transform);
+
+          maxRingOpacity = Math.max(maxRingOpacity, parseFloat(getComputedStyle(pressRing).opacity));
+
+          if (!startCanvasRects && (phase === "canvas-rest" || phase === "approach-list-tab") && cycle === 0) {
+            startCanvasRects = { yellow: yRect, peach: pRect, sage: gRect };
+            for (const r of [yRect, pRect, gRect]) {
+              if (r.left < -1 || r.top < -1 || r.right > sRect.width + 1 || r.bottom > sRect.height + 1) {
+                boundsOrOverlapFailure = { phase, r, sWidth: sRect.width, sHeight: sRect.height };
+              }
+            }
+            if (overlaps(yRect, pRect) || overlaps(yRect, gRect) || overlaps(pRect, gRect)) {
+              boundsOrOverlapFailure = { phase, reason: "canvas-overlap" };
+            }
+          }
+
+          if (phase === "click-list-tab") {
+            const tabBox = relRect(listTab, bRect);
+            if (cursorX >= tabBox.left - 3 && cursorX <= tabBox.right + 3 && cursorY >= tabBox.top - 3 && cursorY <= tabBox.bottom + 3) {
+              listTabCursorInside = true;
+            }
+          }
+
+          if (phase === "morph-to-list" && startCanvasRects) {
+            if (
+              Math.abs(yMat.m41 - startCanvasRects.yellow.left) > 5 &&
+              yRect.width > startCanvasRects.yellow.width + 20 &&
+              yRect.width < sRect.width - 60
+            ) {
+              sawIntermediateToList = true;
+            }
+          }
+
+          if ((phase === "approach-field" || phase === "focus-field") && !listRowRects) {
+            listRowRects = { yellow: yRect, peach: pRect, sage: gRect };
+            if (overlaps(yRect, pRect) || overlaps(yRect, gRect) || overlaps(pRect, gRect)) {
+              boundsOrOverlapFailure = { phase, reason: "list-overlap" };
+            }
+          }
+
+          if (phase === "focus-field" || phase === "type-edit") {
+            if (getComputedStyle(editable).boxShadow !== "none") sawFieldFocusRing = true;
+            if (parseFloat(getComputedStyle(caretEl).opacity) > 0.5) sawVisibleCaret = true;
+            typedLengthsSeen.add((bodyTextEl.textContent ?? "").length);
+          }
+
+          if (phase === "approach-status" || phase === "click-status") {
+            if (
+              bodyTextEl.textContent === "Draft agenda for Friday" &&
+              board.getAttribute("data-demo-field-focused") === "false"
+            ) {
+              sawFinalTextAfterBlur = true;
+            }
+          }
+
+          if (phase === "click-status") {
+            const badgeBox = relRect(statusPill, bRect);
+            const badgePressed =
+              cursorX >= badgeBox.left - 2 &&
+              cursorX <= badgeBox.right + 2 &&
+              cursorY >= badgeBox.top - 2 &&
+              cursorY <= badgeBox.bottom + 2 &&
+              parseFloat(getComputedStyle(pressRing).opacity) > 0.12;
+
+            if (badgePressed && statusPill.textContent?.trim() === "To do") {
+              sawTodoBadgePress = true;
+            }
+            if (sawTodoBadgePress && statusPill.textContent?.trim() === "In progress") {
+              sawInProgressInList = true;
+            }
+          }
+
+          if (phase === "click-canvas-tab") {
+            const tabBox = relRect(canvasTab, bRect);
+            if (cursorX >= tabBox.left - 3 && cursorX <= tabBox.right + 3 && cursorY >= tabBox.top - 3 && cursorY <= tabBox.bottom + 3) {
+              canvasTabCursorInside = true;
+            }
+          }
+
+          if (phase === "morph-to-canvas" && startCanvasRects && listRowRects) {
+            if (
+              yRect.width > startCanvasRects.yellow.width + 20 &&
+              yRect.width < listRowRects.yellow.width - 20
+            ) {
+              sawIntermediateToCanvas = true;
+            }
+          }
+
+          if (phase === "canvas-hold" && startCanvasRects) {
+            if (!returnCanvasRects) {
+              returnCanvasRects = { yellow: yRect, peach: pRect, sage: gRect };
+            }
+            if (bodyTextEl.textContent === "Draft agenda for Friday") {
+              sawPreservedEditInCanvas = true;
+            }
+            if (statusPill.textContent?.trim() === "In progress") {
+              sawPreservedStatusInCanvas = true;
+            }
+          }
+
+          if (phase === "reset-data" && startCanvasRects) {
+            for (const [key, r] of [
+              ["yellow", yRect],
+              ["peach", pRect],
+              ["sage", gRect],
+            ]) {
+              const s = startCanvasRects[key];
+              maxResetGeometryShift = Math.max(
+                maxResetGeometryShift,
+                Math.abs(r.left - s.left),
+                Math.abs(r.top - s.top),
+                Math.abs(r.width - s.width),
+                Math.abs(r.height - s.height)
+              );
+            }
+            if (
+              bodyTextEl.textContent === "Draft agenda" &&
+              statusPill.textContent?.trim() === "To do"
+            ) {
+              sawResetTextAndStatus = true;
+            }
+          }
+
+          if (cycle >= 1 && time >= 0.15) {
+            sawCycle2Wrap = true;
+            resolve();
+            return;
+          }
+
+          if (performance.now() >= deadline) {
+            resolve();
+            return;
+          }
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+
+      const returnDrift =
+        startCanvasRects && returnCanvasRects
+          ? Math.max(
+              ...["yellow", "peach", "sage"].flatMap((k) => [
+                Math.abs(returnCanvasRects[k].left - startCanvasRects[k].left),
+                Math.abs(returnCanvasRects[k].top - startCanvasRects[k].top),
+                Math.abs(returnCanvasRects[k].width - startCanvasRects[k].width),
+                Math.abs(returnCanvasRects[k].height - startCanvasRects[k].height),
+              ])
+            )
+          : 999;
+
+      const listStackedOrdered =
+        listRowRects != null &&
+        listRowRects.yellow.bottom <= listRowRects.peach.top + 1 &&
+        listRowRects.peach.bottom <= listRowRects.sage.top + 1 &&
+        listRowRects.yellow.width > (startCanvasRects?.yellow.width ?? 0) + 100;
 
       return {
-        ok: true,
-        iterations: anims.map((a) => a.effect.getComputedTiming().iterations),
-        start,
-        hold,
-        resetDissolve,
-        resetRecenter,
-        cycle2Hold,
-        cycle2Advanced: c2After > c2Before + 40 && c2After > duration,
-        text: root.textContent,
+        phasesSeen: [...phasesSeen],
+        cursorModesSeen: [...cursorModesSeen],
+        typedLengthsSeen: [...typedLengthsSeen].sort((a, b) => a - b),
+        sameDomNodesAlways,
+        boundsOrOverlapFailure,
+        listTabCursorInside,
+        canvasTabCursorInside,
+        sawTodoBadgePress,
+        sawIntermediateToList,
+        sawIntermediateToCanvas,
+        listStackedOrdered,
+        maxRingOpacity,
+        sawFieldFocusRing,
+        sawVisibleCaret,
+        sawFinalTextAfterBlur,
+        sawInProgressInList,
+        sawPreservedEditInCanvas,
+        sawPreservedStatusInCanvas,
+        returnDrift,
+        maxResetGeometryShift,
+        sawResetTextAndStatus,
+        sawCycle2Wrap,
+        boardCursorValue,
       };
     });
-    assert.equal(listLoop.ok, true);
-    assert.deepEqual(listLoop.iterations, [Infinity, Infinity, Infinity]);
-    assert.ok(listLoop.start.row1Y >= 16);
-    assert.ok(listLoop.start.enteringOpacity < 0.1);
-    assert.ok(Math.abs(listLoop.hold.row1Y) < 1 && listLoop.hold.enteringOpacity > 0.99);
-    assert.ok(listLoop.resetDissolve.enteringOpacity < 0.35 && Math.abs(listLoop.resetDissolve.row1Y) < 1);
-    assert.ok(listLoop.resetRecenter.row1Y >= 16 && listLoop.resetRecenter.enteringOpacity < 0.1);
-    assert.ok(listLoop.cycle2Hold.enteringOpacity > 0.99 && Math.abs(listLoop.cycle2Hold.row1Y) < 1);
-    assert.equal(listLoop.cycle2Advanced, true);
-    for (const phase of [listLoop.start, listLoop.hold, listLoop.resetDissolve, listLoop.resetRecenter, listLoop.cycle2Hold]) {
-      assert.equal(phase.orderPreserved, true, "List reset must never imply drag-reordering");
+
+    for (const requiredPhase of [
+      "approach-list-tab",
+      "click-list-tab",
+      "morph-to-list",
+      "approach-field",
+      "focus-field",
+      "type-edit",
+      "approach-status",
+      "click-status",
+      "approach-canvas-tab",
+      "click-canvas-tab",
+      "morph-to-canvas",
+      "canvas-hold",
+      "reset-data",
+    ]) {
+      assert.ok(
+        listChoreography.phasesSeen.includes(requiredPhase),
+        `Expected List choreography to traverse "${requiredPhase}", saw ${JSON.stringify(listChoreography.phasesSeen)}`
+      );
     }
-    assert.match(listLoop.text, /In progress/);
-    assert.match(listLoop.text, /Done/);
-    assert.match(listLoop.text, /To do/);
+    assert.equal(listChoreography.sameDomNodesAlways, true, "Same 3 note DOM nodes must morph continuously without two-board swap");
+    assert.equal(listChoreography.boundsOrOverlapFailure, null);
+    assert.ok(listChoreography.cursorModesSeen.includes("pointer") && listChoreography.cursorModesSeen.includes("text"));
+    assert.equal(listChoreography.listTabCursorInside, true, "Pointer must click inside List tab");
+    assert.equal(listChoreography.canvasTabCursorInside, true, "Pointer must click inside Canvas tab");
+    assert.equal(listChoreography.sawTodoBadgePress, true, "Pointer must press the To do status badge");
+    assert.equal(listChoreography.sawIntermediateToList, true, "Expected visible intermediate FLIP morph frames Canvas -> List");
+    assert.equal(listChoreography.sawIntermediateToCanvas, true, "Expected visible intermediate FLIP morph frames List -> Canvas");
+    assert.equal(listChoreography.listStackedOrdered, true, "Expected vertical ordered List rows wider than Canvas cards");
+    assert.ok(listChoreography.maxRingOpacity > 0.15, "Expected visible press ripple feedback");
+    assert.equal(listChoreography.sawFieldFocusRing, true, "Expected visible focus ring on editable field");
+    assert.equal(listChoreography.sawVisibleCaret, true, "Expected visible typing caret");
+    assert.ok(
+      listChoreography.typedLengthsSeen.some((len) => len > 12 && len < 23) &&
+        listChoreography.typedLengthsSeen.includes(23),
+      `Expected progressive typing from 12 to 23 chars, saw lengths ${JSON.stringify(listChoreography.typedLengthsSeen)}`
+    );
+    assert.equal(listChoreography.sawFinalTextAfterBlur, true, "Typed edit must remain visible after field blur");
+    assert.equal(listChoreography.sawInProgressInList, true, "Status must update to In progress in List view");
+    assert.equal(listChoreography.sawPreservedEditInCanvas, true, "Edited text must persist after switching back to Canvas");
+    assert.equal(listChoreography.sawPreservedStatusInCanvas, true, "Updated In progress status must persist after switching back to Canvas");
+    assert.ok(
+      listChoreography.returnDrift < 1.5,
+      `Notes must return to exact starting Canvas coordinates, drifted ${listChoreography.returnDrift}px`
+    );
+    assert.ok(
+      listChoreography.maxResetGeometryShift < 0.75,
+      `Synthetic data reset must not jump card layout, shifted ${listChoreography.maxResetGeometryShift}px`
+    );
+    assert.equal(listChoreography.sawResetTextAndStatus, true, "Synthetic data must reset cleanly before looping");
+    assert.equal(listChoreography.sawCycle2Wrap, true, "List View GSAP timeline must loop cleanly into cycle 2");
+    assert.notEqual(listChoreography.boardCursorValue, "none");
+
+    // Offscreen scroll, hidden tab, and live viewport resize for List View
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.locator('[data-demo-stage="list-view"][data-demo-playback="paused"]').waitFor();
+    await page.locator('[data-demo-kind="list-view"][data-demo-list-state="paused"]').waitFor();
+    const listOffscreenFreeze = await page.evaluate(async () => {
+      const board = document.querySelector('[data-demo-kind="list-view"]');
+      const before = parseFloat(board.getAttribute("data-demo-time") ?? "0");
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return Math.abs(parseFloat(board.getAttribute("data-demo-time") ?? "0") - before);
+    });
+    assert.ok(listOffscreenFreeze < 0.001, `Expected offscreen List demo to freeze, drifted ${listOffscreenFreeze}s`);
+
+    await scrollDemoIntoView("list-view");
+    await page.locator('[data-demo-kind="list-view"][data-demo-list-state="running"]').waitFor();
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "hidden",
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.locator('[data-demo-kind="list-view"][data-demo-list-state="paused"]').waitFor();
+    const listTabFreeze = await page.evaluate(async () => {
+      const board = document.querySelector('[data-demo-kind="list-view"]');
+      const before = parseFloat(board.getAttribute("data-demo-time") ?? "0");
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return Math.abs(parseFloat(board.getAttribute("data-demo-time") ?? "0") - before);
+    });
+    assert.ok(listTabFreeze < 0.001, `Expected hidden tab to freeze List demo, drifted ${listTabFreeze}s`);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "visible",
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.locator('[data-demo-kind="list-view"][data-demo-list-state="running"]').waitFor();
+
+    // Live responsive resize mid-playback preserves running state and in-bounds geometry
+    await page.setViewportSize({ width: 768, height: 840 });
+    await scrollDemoIntoView("list-view");
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const resizedListCheck = await page.evaluate(() => {
+      const board = document.querySelector('[data-demo-kind="list-view"]');
+      const surface = board.querySelector("[data-demo-list-surface]");
+      const sRect = surface.getBoundingClientRect();
+      const notes = [...board.querySelectorAll("[data-demo-list-note]")].map((el) => el.getBoundingClientRect());
+      return {
+        state: board.getAttribute("data-demo-list-state"),
+        boardHeight: board.getBoundingClientRect().height,
+        allInBounds: notes.every(
+          (r) => r.left >= sRect.left - 2 && r.right <= sRect.right + 2 && r.top >= sRect.top - 2 && r.bottom <= sRect.bottom + 2
+        ),
+      };
+    });
+    assert.equal(resizedListCheck.state, "running");
+    assert.equal(Math.round(resizedListCheck.boardHeight), 388);
+    assert.equal(resizedListCheck.allInBounds, true);
+    await page.setViewportSize({ width: 1280, height: 840 });
+    await scrollDemoIntoView("list-view");
 
     // Demo 3: Autosave — Saving… -> Saved repeating cycle, retry static, hidden-tab visibility pause
     await scrollDemoIntoView("save-feedback");
@@ -1675,7 +2083,7 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
     assert.ok(backupLoop.cycle2HoldOpacities.every((o) => o > 0.99));
     assert.equal(backupLoop.cycle2Advanced, true);
 
-    // Live OS reduced-motion media toggle stops motion immediately (including GSAP canvas teardown) and removes active Pause/Resume control
+    // Live OS reduced-motion media toggle stops motion immediately (including GSAP canvas & list teardown) and removes active Pause/Resume control
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.waitForFunction(() => {
       const toggle = document.querySelector("[data-demo-motion-toggle]");
@@ -1684,6 +2092,9 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
       const canvasBoard = document.querySelector('[data-demo-kind="freeform-canvas"]');
       const canvasWorld = document.querySelector("[data-demo-canvas-world]");
       const canvasCursor = document.querySelector("[data-demo-canvas-cursor]");
+      const listBoard = document.querySelector('[data-demo-kind="list-view"]');
+      const listNotes = [...(listBoard?.querySelectorAll("[data-demo-list-note]") ?? [])];
+      const listCursor = listBoard?.querySelector("[data-demo-list-cursor]");
       return (
         !toggle &&
         stage?.getAttribute("data-demo-playback") === null &&
@@ -1697,23 +2108,33 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
         canvasCursor?.getAttribute("data-demo-cursor-mode") === "hidden" &&
         canvasBoard.querySelector("[data-demo-hud-x]")?.textContent === "2048" &&
         canvasBoard.querySelector("[data-demo-hud-y]")?.textContent === "2048" &&
-        canvasBoard.querySelector("[data-demo-hud-zoom]")?.textContent === "100%"
+        canvasBoard.querySelector("[data-demo-hud-zoom]")?.textContent === "100%" &&
+        listBoard?.getAttribute("data-demo-list-state") === "static" &&
+        listBoard.getAttribute("data-demo-view") === "list" &&
+        listNotes.length === 3 &&
+        listNotes.every((el) => getComputedStyle(el).transform === "none" && getComputedStyle(el).opacity === "1") &&
+        listCursor?.getAttribute("data-demo-cursor-mode") === "hidden" &&
+        listBoard.querySelector("[data-demo-list-body-text]")?.textContent === "Draft agenda" &&
+        listBoard.querySelector("[data-demo-status-badge]")?.getAttribute("data-demo-status-badge") === "todo"
       );
     });
 
-    // Live toggle back to no-preference restores the control and resumes the in-view demo (and Freeform Canvas on scroll)
+    // Live toggle back to no-preference restores the control and resumes the in-view demo (and Freeform Canvas & List View on scroll)
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.locator('[data-demo-stage="backup-restore"][data-demo-playback="running"]').waitFor();
     await motionToggle.waitFor({ state: "visible" });
+    await scrollDemoIntoView("list-view");
+    await page.locator('[data-demo-kind="list-view"][data-demo-list-state="running"]').waitFor();
     await scrollDemoIntoView("freeform-canvas");
     await page.locator('[data-demo-kind="freeform-canvas"][data-demo-canvas-state="running"]').waitFor();
   } finally {
     await desktop.close();
   }
 
-  // 2. Responsive breakpoints (320, 640, 768, 1024, 1440) and both themes: bounds, non-overlap, layout stability
+  // 2. Responsive breakpoints (320, 390, 640, 768, 1024, 1440) and both themes: bounds, non-overlap, layout parity
   for (const [width, colorScheme] of [
     [320, "dark"],
+    [390, "light"],
     [640, "light"],
     [768, "dark"],
     [1024, "light"],
@@ -1722,8 +2143,8 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
     const context = await browser.newContext({
       viewport: { width, height: 840 },
       colorScheme,
-      hasTouch: width === 320,
-      isMobile: width === 320,
+      hasTouch: width <= 390,
+      isMobile: width <= 390,
     });
     try {
       const page = await context.newPage();
@@ -1847,6 +2268,113 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
       assert.equal(boundsCheck.sawDrag, true, `Expected live GSAP drag phase at ${width}px`);
       assert.ok(boundsCheck.sampleCount > 0);
       assert.deepEqual(boundsCheck.failures, [], `Geometry/overlap failure at ${width}px: ${JSON.stringify(boundsCheck.failures)}`);
+
+      // List view demo matches Canvas width/height, reverses to visual-left on md+, stays stacked copy-above-visual on <768px, and keeps notes & popover strictly bounded
+      const listDemo = page.locator('[data-demo-kind="list-view"]');
+      await listDemo.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.locator('[data-demo-stage="list-view"][data-demo-playback="running"]').waitFor();
+      await page.locator('[data-demo-kind="list-view"][data-demo-list-state="running"]').waitFor();
+
+      const listResponsiveCheck = await page.evaluate(async () => {
+        const canvasBoard = document.querySelector('[data-demo-kind="freeform-canvas"]');
+        const item = document.querySelector('[data-feature-item="list-view"]');
+        const copyBox = item.querySelector("[data-feature-copy]").getBoundingClientRect();
+        const visualBox = item.querySelector("[data-feature-visual]").getBoundingClientRect();
+        const board = item.querySelector('[data-demo-kind="list-view"]');
+        const surface = board.querySelector("[data-demo-list-surface]");
+        const notes = ["yellow", "peach", "sage"].map((id) =>
+          board.querySelector(`[data-demo-list-note="${id}"]`)
+        );
+        const overlaps = (a, b) =>
+          !(a.right <= b.left + 0.5 || a.left >= b.right - 0.5 || a.bottom <= b.top + 0.5 || a.top >= b.bottom - 0.5);
+
+        let sawMorph = false;
+        let sawCanvasView = false;
+        let sawListView = false;
+        const failures = [];
+        await new Promise((resolve) => {
+          const deadline = performance.now() + 11500;
+          const tick = () => {
+            const phase = board.getAttribute("data-demo-phase") ?? "";
+            const s = surface.getBoundingClientRect();
+            const rects = notes.map((el) => el.getBoundingClientRect());
+            if (phase === "morph-to-list" || phase === "morph-to-canvas") {
+              sawMorph = true;
+            }
+            if (phase === "canvas-rest" || phase === "approach-list-tab" || phase === "canvas-hold") {
+              sawCanvasView = true;
+            }
+            if (phase === "approach-field" || phase === "focus-field" || phase === "type-edit" || phase === "approach-status") {
+              sawListView = true;
+            }
+            const inSurface = rects.every(
+              (r) => r.left >= s.left - 2 && r.right <= s.right + 2 && r.top >= s.top - 2 && r.bottom <= s.bottom + 2
+            );
+            const hasOverlap =
+              phase !== "morph-to-list" &&
+              phase !== "morph-to-canvas" &&
+              (overlaps(rects[0], rects[1]) || overlaps(rects[0], rects[2]) || overlaps(rects[1], rects[2]));
+            if (!inSurface || hasOverlap) {
+              failures.push({ phase, inSurface, hasOverlap });
+            }
+            if ((sawMorph && sawCanvasView && sawListView) || performance.now() >= deadline) {
+              resolve();
+              return;
+            }
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+
+        const canvasRect = canvasBoard.getBoundingClientRect();
+        const listRect = board.getBoundingClientRect();
+        const totalTracks = copyBox.width + visualBox.width;
+        return {
+          scrollWidth: document.documentElement.scrollWidth,
+          stackedCopyAbove: copyBox.bottom <= visualBox.top + 1,
+          visualLeftOfCopy: visualBox.right <= copyBox.left + 1,
+          visualShare: visualBox.width / totalTracks,
+          listWidth: listRect.width,
+          listHeight: listRect.height,
+          canvasWidth: canvasRect.width,
+          canvasHeight: canvasRect.height,
+          sawMorph,
+          sawCanvasView,
+          sawListView,
+          failures,
+        };
+      });
+
+      assert.equal(listResponsiveCheck.scrollWidth, width, `List horizontal overflow at ${width}px (${colorScheme})`);
+      assert.ok(
+        Math.abs(listResponsiveCheck.listWidth - listResponsiveCheck.canvasWidth) <= 1,
+        `List width (${listResponsiveCheck.listWidth}) must match Canvas width (${listResponsiveCheck.canvasWidth}) at ${width}px`
+      );
+      assert.ok(
+        Math.abs(listResponsiveCheck.listHeight - listResponsiveCheck.canvasHeight) <= 1,
+        `List height (${listResponsiveCheck.listHeight}) must match Canvas height (${listResponsiveCheck.canvasHeight}) at ${width}px`
+      );
+      if (width < 768) {
+        assert.equal(listResponsiveCheck.stackedCopyAbove, true, `Expected copy above List visual at ${width}px`);
+      } else {
+        assert.equal(listResponsiveCheck.visualLeftOfCopy, true, `Expected List visual left of copy at ${width}px`);
+      }
+      if (width === 768) {
+        assert.ok(
+          listResponsiveCheck.visualShare >= 0.64 && listResponsiveCheck.visualShare <= 0.69,
+          `Expected 8/4 tablet visual share at 768px, got ${(listResponsiveCheck.visualShare * 100).toFixed(1)}%`
+        );
+      }
+      if (width >= 1024) {
+        assert.ok(
+          listResponsiveCheck.visualShare >= 0.67 && listResponsiveCheck.visualShare <= 0.73,
+          `Expected ~70% desktop visual share at ${width}px, got ${(listResponsiveCheck.visualShare * 100).toFixed(1)}%`
+        );
+      }
+      assert.equal(listResponsiveCheck.sawMorph, true, `Expected live FLIP morph at ${width}px`);
+      assert.equal(listResponsiveCheck.sawCanvasView, true, `Expected Canvas view state at ${width}px`);
+      assert.equal(listResponsiveCheck.sawListView, true, `Expected List view state at ${width}px`);
+      assert.deepEqual(listResponsiveCheck.failures, [], `List geometry/overlap failure at ${width}px: ${JSON.stringify(listResponsiveCheck.failures)}`);
     } finally {
       await context.close();
     }

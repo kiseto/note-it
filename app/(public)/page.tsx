@@ -74,10 +74,10 @@ const FEATURE_ITEMS: readonly FeatureShowcaseItem[] = [
   },
   {
     id: "list-view",
-    label: "Stacked view",
-    title: "List view",
+    label: "List view",
+    title: "From scattered thoughts to a clear list",
     description:
-      "Switch to a stacked list anytime. It opens by default on phones.",
+      "Switch between a freeform canvas and an organized list without losing your notes or their original positions.",
     swatch: "#FAD8C4",
     visual: <ListViewDemo />,
   },
@@ -188,6 +188,8 @@ export default function LandingPage() {
             {FEATURE_ITEMS.map((item, index) => {
               const isReversed = index % 2 === 1;
               const isCanvasFeature = item.id === "freeform-canvas";
+              const isListFeature = item.id === "list-view";
+              const isProminentFeature = isCanvasFeature || isListFeature;
               return (
                 <AnimatedContent key={item.id}>
                   <article
@@ -196,14 +198,16 @@ export default function LandingPage() {
                       "grid grid-cols-1 items-center",
                       isCanvasFeature
                         ? "gap-6 md:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] md:gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,7fr)] lg:gap-12"
-                        : "gap-7 md:grid-cols-12 md:gap-12 lg:gap-16"
+                        : isListFeature
+                          ? "gap-6 md:grid-cols-[minmax(0,8fr)_minmax(0,4fr)] md:gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)] lg:gap-12"
+                          : "gap-7 md:grid-cols-12 md:gap-12 lg:gap-16"
                     )}
                   >
                     <div
                       data-feature-copy=""
                       className={cn(
                         "space-y-3",
-                        !isCanvasFeature && "md:col-span-5",
+                        !isProminentFeature && "md:col-span-5",
                         isReversed && "md:order-2"
                       )}
                     >
@@ -224,7 +228,7 @@ export default function LandingPage() {
                         data-feature-description=""
                         className={cn(
                           "text-sm leading-relaxed text-[var(--pub-muted)] sm:text-base",
-                          isCanvasFeature ? "max-w-sm" : "max-w-md"
+                          isProminentFeature ? "max-w-sm" : "max-w-md"
                         )}
                       >
                         {item.description}
@@ -235,7 +239,7 @@ export default function LandingPage() {
                       data-feature-visual=""
                       className={cn(
                         "public-feature-visual",
-                        !isCanvasFeature && "md:col-span-7",
+                        !isProminentFeature && "md:col-span-7",
                         isReversed && "md:order-1"
                       )}
                     >
