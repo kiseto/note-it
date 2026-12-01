@@ -1,27 +1,34 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import type { ReactNode } from "react";
 import {
   ArrowRight,
-  ArrowUpRight,
   BookOpen,
-  CheckCircle2,
   DatabaseBackup,
   HardDrive,
-  Keyboard,
-  LayoutGrid,
   Server,
   ShieldAlert,
 } from "lucide-react";
 import { AnimatedContent } from "@/components/public/animated-content";
 import { BlurText } from "@/components/public/blur-text";
 import { DotGrid } from "@/components/public/dot-grid";
-import { NoteStack } from "@/components/public/note-stack";
-import { GITHUB_REPO_URL } from "@/components/public/site-links";
 import {
-  SpotlightCard,
-  type SpotlightTone,
-} from "@/components/public/spotlight-card";
+  FeatureDemoMotionProvider,
+  FeatureDemoMotionToggle,
+  FeatureDemoStage,
+} from "@/components/public/feature-demo-showcase";
+import {
+  BackupRestoreDemo,
+  FreeformCanvasDemo,
+  ListViewDemo,
+  SaveFeedbackDemo,
+} from "@/components/public/feature-demos";
+import { Magnet } from "@/components/public/magnet";
+import { NoteStack } from "@/components/public/note-stack";
+import { ScrollReveal } from "@/components/public/scroll-reveal";
+import { StickerPeel } from "@/components/public/sticker-peel";
 import { WorkspaceShowcase } from "@/components/public/workspace-showcase";
+import { cn } from "@/lib/utils";
 
 const LANDING_TITLE = "Note It! — Local-First Sticky-Note Workspace";
 const LANDING_DESCRIPTION =
@@ -46,68 +53,75 @@ export const metadata: Metadata = {
   },
 };
 
-const FEATURE_HIGHLIGHTS: ReadonlyArray<{
+interface FeatureShowcaseItem {
+  id: string;
+  label: string;
   title: string;
   description: string;
-  tone: SpotlightTone;
   swatch: string;
-  ink: string;
-  Icon: typeof LayoutGrid;
-}> = [
+  visual: ReactNode;
+}
+
+const FEATURE_ITEMS: readonly FeatureShowcaseItem[] = [
   {
-    title: "Freeform canvas & list views",
+    id: "freeform-canvas",
+    label: "Canvas view",
+    title: "Freeform canvas",
     description:
-      "Arrange notes on a canvas you can pan and zoom, or switch to List for a compact view.",
-    tone: "yellow",
+      "Pan and zoom the board. Drag notes by the header or nudge them with arrow keys.",
     swatch: "#FAF0B8",
-    ink: "#231E10",
-    Icon: LayoutGrid,
+    visual: <FreeformCanvasDemo />,
   },
   {
-    title: "Desktop-first, keyboard & touch ready",
+    id: "list-view",
+    label: "Stacked view",
+    title: "List view",
     description:
-      "Drag notes by the header, nudge them with arrow keys, or use the note editor to set a position.",
-    tone: "peach",
+      "Switch to a stacked list anytime. It opens by default on phones.",
     swatch: "#FAD8C4",
-    ink: "#271913",
-    Icon: Keyboard,
+    visual: <ListViewDemo />,
   },
   {
-    title: "Save feedback and delete confirmation",
+    id: "save-feedback",
+    label: "Honest persistence",
+    title: "Autosave & save feedback",
     description:
-      "See when changes are saved, retry failed saves, and confirm before permanently deleting a note.",
-    tone: "sage",
+      "Changes save as you work. See when a save completes and retry if it fails.",
     swatch: "#D5ECD7",
-    ink: "#142417",
-    Icon: CheckCircle2,
+    visual: <SaveFeedbackDemo />,
   },
   {
-    title: "Portable JSON backup & restore",
+    id: "backup-restore",
+    label: "Portable JSON",
+    title: "Backup & restore",
     description:
-      "Download your saved notes as JSON. Preview a backup before restoring it alongside existing notes.",
-    tone: "lavender",
+      "Export saved notes as JSON. Preview what a backup will add before restoring it.",
     swatch: "#E2DAF9",
-    ink: "#1C1729",
-    Icon: DatabaseBackup,
+    visual: <BackupRestoreDemo />,
   },
 ];
 
 export default function LandingPage() {
   return (
-    <main id="main-content" tabIndex={-1} className="flex-1">
-      {/* Hero & Interactive Showcase */}
-      <section className="public-dot-surface relative border-b" style={{ borderColor: "var(--pub-border)" }}>
-        <DotGrid />
+    <main
+      id="main-content"
+      tabIndex={-1}
+      data-landing-page=""
+      className="flex-1"
+    >
+      {/* 1. Hero & Interactive Showcase (continuous dotted backdrop + hero-confined DotGrid) */}
+      <section
+        data-landing-hero=""
+        className="relative overflow-clip"
+      >
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-32"
-          style={{
-            background:
-              "linear-gradient(to bottom, transparent, var(--pub-bg))",
-          }}
+          data-landing-hero-dots=""
+          className="public-landing-hero-dots pointer-events-none absolute inset-0"
         />
+        <DotGrid />
 
-        <div className="relative mx-auto max-w-6xl px-4 pt-14 pb-16 sm:px-6 sm:pt-20 sm:pb-24">
+        <div className="relative mx-auto max-w-6xl px-4 pt-14 pb-20 sm:px-6 sm:pt-20 sm:pb-28">
           <div className="mx-auto max-w-2xl text-center">
             <h1 className="text-balance text-3xl font-semibold tracking-tight text-[var(--pub-fg)] sm:text-5xl sm:leading-[1.1]">
               <span className="sr-only">{HERO_HEADING}</span>
@@ -142,7 +156,6 @@ export default function LandingPage() {
                 <span>Read the docs</span>
               </Link>
             </div>
-
           </div>
 
           <div className="mt-12 sm:mt-16">
@@ -151,245 +164,279 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* Feature Highlights */}
+      {/* 2. Open editorial showcase with four accurate product demonstrations */}
       <section
         aria-labelledby="features-heading"
-        className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-24"
+        className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-28"
       >
-        <AnimatedContent>
-          <h2
-            id="features-heading"
-            className="text-2xl font-semibold tracking-tight text-[var(--pub-fg)] sm:text-3xl"
-          >
-            What you can do
-          </h2>
+        <FeatureDemoMotionProvider>
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <h2
+              id="features-heading"
+              className="text-balance text-2xl font-semibold tracking-tight text-[var(--pub-fg)] sm:text-3xl lg:text-4xl"
+            >
+              What you can do
+            </h2>
+            <FeatureDemoMotionToggle controlsId="feature-showcase-demos" />
+          </div>
 
-          <div className="mt-10 grid grid-cols-1 gap-4 md:grid-cols-2">
-            {FEATURE_HIGHLIGHTS.map(
-              ({ title, description, tone, swatch, ink, Icon }) => (
-                <SpotlightCard key={title} tone={tone} className="h-full">
-                  <div className="flex flex-col gap-4">
+          <div
+            id="feature-showcase-demos"
+            data-feature-showcase=""
+            className="mt-12 space-y-16 sm:mt-16 sm:space-y-24"
+          >
+            {FEATURE_ITEMS.map((item, index) => {
+              const isReversed = index % 2 === 1;
+              return (
+                <AnimatedContent key={item.id}>
+                  <article
+                    data-feature-item={item.id}
+                    className="grid grid-cols-1 items-center gap-7 md:grid-cols-12 md:gap-12 lg:gap-16"
+                  >
                     <div
-                      className="inline-flex size-10 items-center justify-center rounded-xl border border-black/12 shadow-xs"
-                      style={{ backgroundColor: swatch, color: ink }}
-                      aria-hidden="true"
+                      className={cn(
+                        "space-y-3 md:col-span-5",
+                        isReversed && "md:order-2"
+                      )}
                     >
-                      <Icon className="size-5" />
-                    </div>
-                    <div className="space-y-1.5">
-                      <h3 className="text-base font-semibold tracking-tight text-[var(--pub-fg)]">
-                        {title}
+                      <div className="inline-flex items-center gap-2 text-xs font-medium tracking-wide uppercase text-[var(--pub-muted)]">
+                        <span
+                          aria-hidden="true"
+                          className="size-2 shrink-0 rounded-full border border-black/20"
+                          style={{ backgroundColor: item.swatch }}
+                        />
+                        <span>{item.label}</span>
+                      </div>
+
+                      <h3 className="text-balance text-xl font-semibold tracking-tight text-[var(--pub-fg)] sm:text-2xl">
+                        {item.title}
                       </h3>
-                      <p className="text-sm leading-relaxed text-[var(--pub-spotlight-copy)]">
-                        {description}
+
+                      <p
+                        data-feature-description=""
+                        className="max-w-md text-sm leading-relaxed text-[var(--pub-muted)] sm:text-base"
+                      >
+                        {item.description}
                       </p>
                     </div>
-                  </div>
-                </SpotlightCard>
-              )
-            )}
-          </div>
 
-          <div className="mt-10 grid items-center gap-6 rounded-2xl border border-[var(--pub-border)] bg-[var(--pub-surface-subtle)] p-4 sm:grid-cols-2 sm:gap-8 sm:p-8">
-            <div className="max-w-sm space-y-2">
-              <h3 className="text-lg font-semibold tracking-tight text-[var(--pub-fg)]">Make it a note</h3>
-              <p className="text-sm leading-relaxed text-[var(--pub-muted)]">
-                A project checklist, a quick reminder, or an idea to come back to.
-                Flip through a few examples.
-              </p>
-            </div>
-            <NoteStack />
+                    <div
+                      data-feature-visual=""
+                      className={cn(
+                        "public-feature-visual md:col-span-7",
+                        isReversed && "md:order-1"
+                      )}
+                    >
+                      <FeatureDemoStage id={item.id}>
+                        {item.visual}
+                      </FeatureDemoStage>
+                    </div>
+                  </article>
+                </AnimatedContent>
+              );
+            })}
           </div>
-        </AnimatedContent>
+        </FeatureDemoMotionProvider>
       </section>
 
-      {/* Local-first & Ownership */}
-      <section
-        aria-labelledby="ownership-heading"
-        className="border-t"
-        style={{ borderColor: "var(--pub-border)" }}
-      >
-        <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-24">
-          <div className="max-w-2xl">
+      {/* 3. Prominent Editorial Stack Showcase */}
+      <section aria-labelledby="stack-heading">
+        <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-28">
+          <AnimatedContent>
+            <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-16">
+              <div className="space-y-5 lg:col-span-5">
+                <h2
+                  id="stack-heading"
+                  className="text-balance text-3xl font-semibold tracking-tight text-[var(--pub-fg)] sm:text-4xl lg:text-[2.75rem] lg:leading-[1.08]"
+                >
+                  Big ideas.
+                  <br />
+                  Little notes.
+                </h2>
+                <p className="max-w-md text-base leading-relaxed text-[var(--pub-muted)]">
+                  A project checklist, a weekend errand, or an idea to come back
+                  to. Swipe, click, or use arrow keys to flip through the deck.
+                </p>
+              </div>
+
+              <div className="flex justify-center lg:col-span-7 lg:justify-end">
+                <NoteStack />
+              </div>
+            </div>
+          </AnimatedContent>
+        </div>
+      </section>
+
+      {/* 4. Simplified Local-First & Ownership with React Bits ScrollReveal */}
+      <section aria-labelledby="ownership-heading">
+        <div className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-28">
+          <div className="max-w-3xl space-y-4">
             <p className="text-xs font-medium tracking-wide uppercase text-[var(--pub-muted)]">
               Local-first &amp; ownership
             </p>
-            <h2
-              id="ownership-heading"
-              className="mt-2 text-2xl font-semibold tracking-tight text-[var(--pub-fg)] sm:text-3xl"
-            >
-              Keep notes in your browser, or self-host on PostgreSQL.
-            </h2>
-            <p className="mt-3 text-sm leading-relaxed text-[var(--pub-muted)] sm:text-base">
-              Note It! keeps storage explicit and predictable. There are no
-              hidden cloud sync layers, and you can export your saved notes as
-              plain JSON at any time.
-            </p>
+            <ScrollReveal id="ownership-heading">
+              Your notes stay in your browser by default.
+            </ScrollReveal>
           </div>
 
-          <div className="mt-10 grid grid-cols-1 gap-5 lg:grid-cols-2">
-            <div
-              className="flex flex-col justify-between gap-6 rounded-2xl border p-6"
-              style={{
-                backgroundColor: "var(--pub-surface)",
-                borderColor: "var(--pub-border)",
-              }}
-            >
-              <div className="space-y-4">
-                <div className="flex items-center gap-3">
-                  <span
-                    className="inline-flex size-9 items-center justify-center rounded-xl border border-black/12 bg-[#FAF0B8] text-[#231E10]"
-                    aria-hidden="true"
-                  >
-                    <HardDrive className="size-4" />
-                  </span>
-                  <div>
-                    <h3 className="text-base font-semibold text-[var(--pub-fg)]">
-                      Browser storage by default
-                    </h3>
-                    <p className="text-xs text-[var(--pub-muted)]">
-                      IndexedDB · Zero setup
-                    </p>
-                  </div>
-                </div>
-
-                <ul className="space-y-2.5 text-sm leading-relaxed text-[var(--pub-muted)]">
-                  <li>
-                    Saves directly in your current browser profile and website
-                    address (origin)—no account or database required.
-                  </li>
-                  <li>
-                    Open tabs on the same origin reconcile committed saves and
-                    deletes automatically. An open workspace can keep saving
-                    while offline; reloading offline depends on browser and
-                    network.
-                  </li>
-                  <li>
-                    Download a JSON backup before clearing site data or moving
-                    between browsers and devices.
-                  </li>
-                </ul>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-4 pt-2 text-sm font-medium">
-                <Link
-                  href="/docs#storage-and-offline"
-                  className="inline-flex items-center gap-1 text-[var(--pub-fg)] underline underline-offset-4 hover:opacity-80"
-                >
-                  <span>Storage &amp; offline limits</span>
-                  <ArrowRight className="size-3.5" aria-hidden="true" />
-                </Link>
-                <Link
-                  href="/docs#backup-and-restore"
-                  className="inline-flex items-center gap-1 text-[var(--pub-muted)] hover:text-[var(--pub-fg)]"
-                >
-                  <span>Backup &amp; restore</span>
-                </Link>
-              </div>
-            </div>
-
-            <div
-              className="flex flex-col justify-between gap-6 rounded-2xl border p-6"
-              style={{
-                backgroundColor: "var(--pub-surface)",
-                borderColor: "var(--pub-border)",
-              }}
-            >
-              <div className="space-y-4">
-                <div className="flex items-center gap-3">
-                  <span
-                    className="inline-flex size-9 items-center justify-center rounded-xl border border-black/12 bg-[#D5ECD7] text-[#142417]"
-                    aria-hidden="true"
-                  >
-                    <Server className="size-4" />
-                  </span>
-                  <div>
-                    <h3 className="text-base font-semibold text-[var(--pub-fg)]">
-                      Explicit PostgreSQL opt-in
-                    </h3>
-                    <p className="text-xs text-[var(--pub-muted)]">
-                      Self-hosting · Drizzle ORM
-                    </p>
-                  </div>
-                </div>
-
-                <ul className="space-y-2.5 text-sm leading-relaxed text-[var(--pub-muted)]">
-                  <li>
-                    Set{" "}
-                    <code
-                      className="rounded px-1.5 py-0.5 font-mono text-xs text-[var(--pub-fg)]"
-                      style={{ backgroundColor: "var(--pub-code-bg)" }}
-                    >
-                      NOTES_STORAGE=postgres
-                    </code>{" "}
-                    with a server-only{" "}
-                    <code
-                      className="rounded px-1.5 py-0.5 font-mono text-xs text-[var(--pub-fg)]"
-                      style={{ backgroundColor: "var(--pub-code-bg)" }}
-                    >
-                      DATABASE_URL
-                    </code>{" "}
-                    and run migrations with{" "}
-                    <code
-                      className="rounded px-1.5 py-0.5 font-mono text-xs text-[var(--pub-fg)]"
-                      style={{ backgroundColor: "var(--pub-code-bg)" }}
-                    >
-                      DATABASE_URL_UNPOOLED
-                    </code>
-                    .
-                  </li>
-                  <li>
-                    Each storage provider keeps its own dataset without automatic
-                    fallback. Transfer notes between IndexedDB and PostgreSQL
-                    using the shared v1 JSON backup format.
-                  </li>
-                </ul>
-
-                <div
-                  className="flex items-start gap-2.5 rounded-xl border p-3 text-xs leading-relaxed text-[var(--pub-muted)]"
-                  style={{
-                    backgroundColor: "var(--pub-surface-subtle)",
-                    borderColor: "var(--pub-border)",
-                  }}
-                >
-                  <ShieldAlert
-                    className="mt-0.5 size-4 shrink-0 text-[var(--pub-fg)]"
+          <div
+            data-ownership-grid=""
+            className="mt-12 grid grid-cols-1 gap-8 md:mt-14 md:grid-cols-3 md:gap-10"
+          >
+            <div className="flex flex-col justify-between gap-5">
+              <div className="space-y-2.5">
+                <div className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--pub-fg)]">
+                  <HardDrive
+                    className="size-4 text-[var(--pub-muted)]"
                     aria-hidden="true"
                   />
-                  <span>
-                    <strong className="font-medium text-[var(--pub-fg)]">
-                      No built-in access control:
-                    </strong>{" "}
-                    Note It! has no user accounts. A hosted PostgreSQL
-                    installation without your own authentication layer is shared
-                    by anyone who can reach it.
-                  </span>
+                  <h3>Browser storage by default</h3>
                 </div>
+                <p className="text-sm leading-relaxed text-[var(--pub-muted)]">
+                  Saves in IndexedDB inside your current browser profile and
+                  website origin—no account or database setup. An open workspace
+                  keeps saving offline; opening or reloading offline depends on
+                  your browser and network.
+                </p>
               </div>
-
-              <div className="flex flex-wrap items-center gap-4 pt-2 text-sm font-medium">
-                <Link
-                  href="/docs#self-hosting"
-                  className="inline-flex items-center gap-1 text-[var(--pub-fg)] underline underline-offset-4 hover:opacity-80"
-                >
-                  <span>Self-hosting guide</span>
-                  <ArrowRight className="size-3.5" aria-hidden="true" />
-                </Link>
-                <a
-                  href={`${GITHUB_REPO_URL}#optional-postgresql`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[var(--pub-muted)] hover:text-[var(--pub-fg)]"
-                >
-                  <span>README PostgreSQL setup</span>
-                  <ArrowUpRight className="size-3.5" aria-hidden="true" />
-                </a>
-              </div>
+              <Link
+                href="/docs#storage-and-offline"
+                className="inline-flex w-fit items-center gap-1 rounded text-sm font-medium text-[var(--pub-fg)] underline underline-offset-4 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span>Storage &amp; offline limits</span>
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+              </Link>
             </div>
+
+            <div className="flex flex-col justify-between gap-5">
+              <div className="space-y-2.5">
+                <div className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--pub-fg)]">
+                  <DatabaseBackup
+                    className="size-4 text-[var(--pub-muted)]"
+                    aria-hidden="true"
+                  />
+                  <h3>Portable JSON backups</h3>
+                </div>
+                <p className="text-sm leading-relaxed text-[var(--pub-muted)]">
+                  Download committed notes as plain JSON before clearing site
+                  data or switching browsers and devices. Restores preview first
+                  and add records atomically without overwriting existing notes.
+                </p>
+              </div>
+              <Link
+                href="/docs#backup-and-restore"
+                className="inline-flex w-fit items-center gap-1 rounded text-sm font-medium text-[var(--pub-fg)] underline underline-offset-4 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span>Backup &amp; restore</span>
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+
+            <div className="flex flex-col justify-between gap-5">
+              <div className="space-y-2.5">
+                <div className="inline-flex items-center gap-2 text-sm font-semibold text-[var(--pub-fg)]">
+                  <Server
+                    className="size-4 text-[var(--pub-muted)]"
+                    aria-hidden="true"
+                  />
+                  <h3>Optional self-hosting</h3>
+                </div>
+                <p className="text-sm leading-relaxed text-[var(--pub-muted)]">
+                  Opt into PostgreSQL when running your own instance. Each
+                  storage provider keeps its own dataset, and JSON backups
+                  transfer notes between IndexedDB and PostgreSQL.
+                </p>
+              </div>
+              <Link
+                href="/docs#self-hosting"
+                className="inline-flex w-fit items-center gap-1 rounded text-sm font-medium text-[var(--pub-fg)] underline underline-offset-4 transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span>Self-hosting guide</span>
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+
+          <div
+            className="mt-10 flex items-start gap-3 rounded-xl border px-4 py-3.5 text-sm leading-relaxed text-[var(--pub-muted)]"
+            style={{
+              backgroundColor: "var(--pub-surface)",
+              borderColor: "var(--pub-border)",
+            }}
+          >
+            <ShieldAlert
+              className="mt-0.5 size-4 shrink-0 text-[var(--pub-fg)]"
+              aria-hidden="true"
+            />
+            <p>
+              <strong className="font-medium text-[var(--pub-fg)]">
+                No built-in access control:
+              </strong>{" "}
+              A PostgreSQL workspace is shared with anyone who can reach it.
+              Restrict access to the workspace and API before storing real
+              notes.{" "}
+              <Link
+                href="/docs#self-hosting"
+                className="rounded font-medium text-[var(--pub-fg)] underline underline-offset-4 hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Self-hosting details
+              </Link>
+              .
+            </p>
           </div>
         </div>
       </section>
 
+      {/* 5. Closing Section with React Bits StickerPeel & Magnet CTA */}
+      <section aria-labelledby="closing-heading">
+        <div className="mx-auto max-w-4xl px-4 py-20 text-center sm:px-6 sm:py-28">
+          <div
+            data-sticker-stage=""
+            className="relative mx-auto h-48 w-full max-w-md overflow-x-clip sm:h-52"
+          >
+            <StickerPeel
+              imageSrc="/note-it-sticker.svg"
+              width={144}
+              rotate={-5}
+              peelDirection={32}
+              peelBackHoverPct={24}
+              peelBackActivePct={38}
+              curlRadius={11}
+              finish="matte"
+              backColor="#e8deb6"
+              lightingIntensity={0.42}
+              shadowIntensity={0.5}
+              intro={false}
+            />
+          </div>
+
+          <h2
+            id="closing-heading"
+            className="mt-4 text-balance text-3xl font-semibold tracking-tight text-[var(--pub-fg)] sm:text-4xl lg:text-5xl"
+          >
+            Something on your mind?
+          </h2>
+
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
+            <Magnet
+              padding={64}
+              magnetStrength={3.5}
+              maxOffset={10}
+              scale={1.015}
+            >
+              {/* Plain anchor avoids any automatic Next.js prefetch of /workspace */}
+              <a
+                href="/workspace"
+                data-closing-cta=""
+                className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--primary)] px-6 text-sm font-medium text-[var(--primary-foreground)] shadow-sm transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--pub-bg)]"
+              >
+                <span>Open workspace</span>
+                <ArrowRight className="size-4" aria-hidden="true" />
+              </a>
+            </Magnet>
+          </div>
+        </div>
+      </section>
     </main>
   );
 }

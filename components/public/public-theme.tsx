@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { usePathname } from "next/navigation";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -20,6 +21,8 @@ export function PublicThemeProvider({
 }: {
   children: React.ReactNode;
 }) {
+  const pathname = usePathname();
+  const isLanding = pathname === "/";
   // Intentionally transient in-memory state: public pages stay storage-free.
   const [theme, setTheme] = React.useState<PublicThemePreference>("system");
 
@@ -30,6 +33,7 @@ export function PublicThemeProvider({
       <div
         className="public-site flex min-h-dvh flex-col"
         data-public-theme={theme}
+        data-public-route={isLanding ? "landing" : undefined}
       >
         {children}
       </div>

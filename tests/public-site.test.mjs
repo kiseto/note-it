@@ -35,13 +35,31 @@ test("public navigation and preview leave the workspace and notes storage untouc
     });
 
     await page.goto(origin.href);
-    assert.deepEqual(await externalLinks(), [github, github + "#local-setup", github + "#optional-postgresql"]);
+    assert.deepEqual(await externalLinks(), [github, github + "#local-setup"]);
     await page.keyboard.press("Tab");
     assert.equal(await page.locator(":focus").textContent(), "Skip to content");
     await page.keyboard.press("Enter");
     assert.equal(await page.locator(":focus").evaluate((element) => element.tagName), "MAIN");
 
+    // Ownership guide links point to the right /docs anchors without triggering workspace prefetch
+    for (const hash of ["#storage-and-offline", "#backup-and-restore", "#self-hosting"]) {
+      assert.ok(await page.locator(`a[href="/docs${hash}"]`).first().isVisible());
+    }
+    await page.locator("[data-closing-cta]").scrollIntoViewIfNeeded();
+    await page.locator("[data-closing-cta]").hover();
+
     const preview = page.getByRole("region", { name: "Interactive sticky-note workspace preview" });
+    await preview.scrollIntoViewIfNeeded();
+
+    // Preview toolbar omits the redundant "Interactive preview" and "N notes · In-memory only" labels
+    const toolbar = preview.locator("[data-preview-toolbar]");
+    const toolbarText = (await toolbar.textContent()) ?? "";
+    assert.doesNotMatch(toolbarText, /Interactive preview/i);
+    assert.doesNotMatch(toolbarText, /\d+\s+notes?\s*·\s*In-memory only/i);
+    assert.doesNotMatch(toolbarText, /In-memory only/i);
+    assert.equal(await toolbar.locator(".w-px").count(), 0);
+    await preview.getByText(/This preview runs only in page memory\./i).waitFor({ state: "visible" });
+
     await preview.getByRole("button", { name: "List", exact: true }).click();
     await preview.getByRole("textbox", { name: "Preview note title" }).first().fill("Transient synthetic edit");
     await preview.getByRole("button", { name: "Canvas", exact: true }).click();
@@ -113,11 +131,86 @@ for (const width of [320, 800]) {
       assert.equal(await page.locator(".public-site").evaluate((element) => getComputedStyle(element).colorScheme), "light");
       await page.getByRole("button", { name: "Dark theme" }).filter({ visible: true }).click();
       assert.equal(await page.locator(".public-site").evaluate((element) => getComputedStyle(element).colorScheme), "dark");
+
       const headline = page.getByRole("heading", { name: "A calm sticky-note canvas that stays on your device." });
       assert.equal(await headline.locator(".public-blur-word").first().evaluate((word) => getComputedStyle(word).animationName), "none");
-      const sectionReveal = page.locator(".public-animated-content");
-      await page.getByRole("heading", { name: "What you can do" }).scrollIntoViewIfNeeded();
-      await page.locator(".public-animated-content[data-revealed]").waitFor();
+
+      // ClickSpark stays silent on add under reduced motion
+      const sparkRoot = preview.locator("[data-click-spark]");
+      await preview.getByRole("button", { name: "New note", exact: true }).click();
+      assert.equal(await sparkRoot.getAttribute("data-click-spark-count"), "0");
+      await preview.getByRole("button", { name: "Reset preview notes" }).click();
+
+      // Open editorial feature showcase keeps all 4 demonstrations legible with zero motion under reduced motion
+      assert.equal(await page.locator("[data-magic-bento], [data-magic-bento-card]").count(), 0);
+      const showcase = page.locator("[data-feature-showcase]");
+      await showcase.scrollIntoViewIfNeeded();
+      const featureItems = showcase.locator("[data-feature-item]");
+      assert.equal(await featureItems.count(), 4);
+      const reducedFeatureStyles = await showcase.locator(".public-animated-content").evaluateAll((elements) =>
+        elements.map((el) => {
+          const style = getComputedStyle(el);
+          const visual = el.querySelector(".public-feature-visual");
+          const visualStyle = visual ? getComputedStyle(visual) : null;
+          return {
+            animationName: style.animationName,
+            opacity: style.opacity,
+            transform: style.transform,
+            visualAnimationName: visualStyle?.animationName ?? null,
+            visualOpacity: visualStyle?.opacity ?? null,
+          };
+        })
+      );
+      assert.ok(
+        reducedFeatureStyles.every(
+          (entry) =>
+            entry.animationName === "none" &&
+            entry.opacity === "1" &&
+            entry.transform === "none" &&
+            entry.visualAnimationName === "none" &&
+            entry.visualOpacity === "1"
+        )
+      );
+      const reducedDemoParts = await showcase
+        .locator(
+          '[data-demo-canvas-note="peach"], [data-demo-canvas-note="yellow"], [data-demo-list-row="entering"], [data-demo-save-spinner], [data-demo-save-step="saved"], [data-demo-backup-file], [data-demo-backup-stat="to-add"], [data-demo-backup-footer]'
+        )
+        .evaluateAll((elements) =>
+          elements.map((el) => {
+            const style = getComputedStyle(el);
+            return {
+              animationName: style.animationName,
+              opacity: style.opacity,
+              transform: style.transform,
+              activeAnimations: el.getAnimations().filter((a) => !(a instanceof CSSTransition)).length,
+            };
+          })
+        );
+      assert.equal(reducedDemoParts.length, 8);
+      assert.ok(
+        reducedDemoParts.every(
+          (part) =>
+            part.animationName === "none" &&
+            part.opacity === "1" &&
+            part.transform === "none" &&
+            part.activeAnimations === 0
+        )
+      );
+      assert.equal(
+        await showcase.locator('[data-feature-visual] :is(button, a[href], input, textarea, select, [tabindex])').count(),
+        0
+      );
+      assert.equal(await page.locator("[data-demo-motion-toggle]").count(), 0);
+      const reducedStagePlaybacks = await showcase
+        .locator("[data-demo-stage]")
+        .evaluateAll((stages) => stages.map((el) => el.getAttribute("data-demo-playback")));
+      assert.deepEqual(reducedStagePlaybacks, [null, null, null, null]);
+
+      // AnimatedContent & refined Stack respect reduced motion without peeking rear text
+      const stackSection = page.locator('section[aria-labelledby="stack-heading"]');
+      const sectionReveal = stackSection.locator(".public-animated-content");
+      await page.getByRole("heading", { name: /Big ideas\./i }).scrollIntoViewIfNeeded();
+      await stackSection.locator(".public-animated-content[data-revealed]").waitFor();
       assert.equal(await sectionReveal.evaluate((section) => getComputedStyle(section).animationName), "none");
 
       const stack = page.locator(".public-note-stack");
@@ -126,35 +219,51 @@ for (const width of [320, 800]) {
       else await next.press("Enter");
       const activeNote = stack.locator('[data-depth="0"]');
       assert.match(await activeNote.textContent(), /Kitchen shelf project/);
-      assert.equal(await activeNote.evaluate((card) => getComputedStyle(card).transitionProperty), "all");
       await activeNote.getByText("Kitchen shelf project").waitFor({ state: "visible" });
       await stack.getByText("Weekend errands").waitFor({ state: "hidden" });
-      const card = page.locator(".public-spotlight").filter({ has: page.getByRole("heading", { name: "Freeform canvas & list views" }) });
-      const light = card.locator(".public-spotlight-light");
-      await card.evaluate((element) => element.scrollIntoView({ block: "center" }));
+
+      // ScrollReveal headline stays crisp at full opacity with no blur under reduced motion
+      const ownershipHeading = page.locator("#ownership-heading");
+      await ownershipHeading.scrollIntoViewIfNeeded();
+      const firstPieceStyle = await ownershipHeading.locator("[data-piece]").first().evaluate((el) => {
+        const s = getComputedStyle(el);
+        return { opacity: s.opacity, filter: s.filter, transform: s.transform };
+      });
+      assert.equal(firstPieceStyle.opacity, "1");
+      assert.equal(firstPieceStyle.filter, "none");
+      assert.equal(firstPieceStyle.transform, "none");
+
+      // Closing StickerPeel uses static fallback and Magnet stays stationary under reduced motion
+      const closingCta = page.locator("[data-closing-cta]");
+      await closingCta.scrollIntoViewIfNeeded();
+      assert.equal(await page.locator("[data-sticker-peel]").getAttribute("data-sticker-mode"), "static");
+      assert.equal(await page.locator("[data-sticker-fallback]").evaluate((el) => getComputedStyle(el).opacity), "1");
       if (width === 800) {
-        await card.hover({ position: { x: 125, y: 53 } });
-        await card.and(page.locator("[data-spotlight-tracking]")).waitFor();
-        await light.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)));
-        assert.equal(await light.evaluate((element) => getComputedStyle(element).opacity), "1");
-        const stationary = await light.evaluate((element) => getComputedStyle(element).backgroundImage);
-        await card.hover({ position: { x: 200, y: 75 } });
-        assert.equal(await light.evaluate((element) => getComputedStyle(element).backgroundImage), stationary);
-      } else {
-        const cdp = await context.newCDPSession(page);
-        const { x, y, width, height } = await card.boundingBox();
-        const touchPoint = { x: x + width / 2, y: y + height / 2 };
-        const pressed = card.and(page.locator("[data-spotlight-pressed]"));
-        for (const release of ["touchEnd", "touchCancel"]) {
-          await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [touchPoint] });
-          await pressed.waitFor();
-          await light.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)));
-          assert.equal(await light.evaluate((element) => getComputedStyle(element).opacity), "1");
-          await cdp.send("Input.dispatchTouchEvent", { type: release, touchPoints: [] });
-          await pressed.waitFor({ state: "detached" });
-        }
-        await cdp.detach();
+        const ctaBox = await closingCta.boundingBox();
+        await page.mouse.move(ctaBox.x + ctaBox.width / 2 + 12, ctaBox.y + ctaBox.height / 2 + 6);
+        assert.equal(await page.locator("[data-magnet]").getAttribute("data-magnet-active"), null);
+        assert.equal(await page.locator("[data-magnet-inner]").evaluate((el) => getComputedStyle(el).transform), "none");
       }
+
+      // Seamless 24px lattice phase alignment & zero landing dividers hold at narrow and tablet widths
+      const landingLayout = await page.evaluate(() => {
+        const site = document.querySelector(".public-site");
+        const hero = document.querySelector("[data-landing-hero]");
+        const footer = document.querySelector("footer");
+        const siteStyle = getComputedStyle(site);
+        const heroOffset = hero.getBoundingClientRect().top - site.getBoundingClientRect().top;
+        const bgPosY = parseFloat(siteStyle.backgroundPositionY);
+        return {
+          siteBgSize: siteStyle.backgroundSize,
+          phaseDeltaY: ((heroOffset - bgPosY) % 24 + 24) % 24,
+          footerBorderTop: getComputedStyle(footer).borderTopWidth,
+          overflow: document.documentElement.scrollWidth > window.innerWidth,
+        };
+      });
+      assert.equal(landingLayout.siteBgSize, "24px 24px");
+      assert.ok(Math.min(landingLayout.phaseDeltaY, 24 - landingLayout.phaseDeltaY) < 0.5);
+      assert.equal(landingLayout.footerBorderTop, "0px");
+      assert.equal(landingLayout.overflow, false);
 
       await header.getByRole("link", { name: "Docs", exact: true }).click();
       await page.waitForURL(new URL("/docs", origin).href);
@@ -162,6 +271,14 @@ for (const width of [320, 800]) {
       await page.getByRole("link", { name: "Keyboard & mobile controls" }).filter({ visible: true }).click();
       await page.waitForURL(new URL("/docs#controls", origin).href);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+      assert.equal(await page.locator(".public-site").evaluate((el) => getComputedStyle(el).backgroundImage), "none");
+      assert.equal(await page.locator("footer").evaluate((el) => getComputedStyle(el).borderTopWidth), "1px");
+
+      // Navigating back from /docs to / via client link restores the continuous landing backdrop
+      await page.getByRole("link", { name: "Note It! home" }).first().click();
+      await page.waitForURL(origin.href);
+      assert.match(await page.locator(".public-site").evaluate((el) => getComputedStyle(el).backgroundImage), /radial-gradient/);
+      assert.equal(await page.locator("footer").evaluate((el) => getComputedStyle(el).borderTopWidth), "0px");
     } finally {
       await context.close();
     }
@@ -183,6 +300,8 @@ test("landing animations respond to the pointer and scroll, and the note stack s
     assert.ok(words.every((word, index) => word.animation === "public-blur-in" && (index === 0 || word.delay > words[index - 1].delay)));
 
     const grid = page.locator(".public-dot-grid");
+    // DotGrid sets the canvas backing size when its pointer listener is ready.
+    await page.waitForFunction(() => document.querySelector(".public-dot-grid")?.width > 300);
     const hasActiveDots = () => grid.evaluate((canvas) => {
       const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
       return pixels.some((value, index) => index % 4 === 3 && value > 40);
@@ -197,6 +316,25 @@ test("landing animations respond to the pointer and scroll, and the note stack s
     const transform = await grid.evaluate((canvas) => canvas.style.transform);
     await page.mouse.move(180, 240);
     await page.waitForFunction((value) => document.querySelector(".public-dot-grid").style.transform !== value, transform);
+
+    // Moving the pointer below the hero seam fades DotGrid out (pointer effect stays confined to hero)
+    const featuresHeading = page.locator("#features-heading");
+    await featuresHeading.scrollIntoViewIfNeeded();
+    const headingBox = await featuresHeading.boundingBox();
+    await page.mouse.move(headingBox.x + 24, headingBox.y + 12);
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector(".public-dot-grid");
+      const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+      return !pixels.some((value, index) => index % 4 === 3 && value > 10);
+    });
+
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.mouse.move(120, 180);
+    await page.waitForFunction(() => {
+      const canvas = document.querySelector(".public-dot-grid");
+      const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+      return pixels.some((value, index) => index % 4 === 3 && value > 40);
+    });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.waitForFunction(() => {
       const canvas = document.querySelector(".public-dot-grid");
@@ -205,10 +343,33 @@ test("landing animations respond to the pointer and scroll, and the note stack s
     assert.equal(await hasActiveDots(), false);
     await page.emulateMedia({ reducedMotion: "no-preference" });
 
-    const reveal = page.locator(".public-animated-content");
+    // Feature showcase rows reveal with restrained staggered entrance animation on scroll
+    const firstFeatureReveal = page.locator("[data-feature-showcase] .public-animated-content").first();
+    await page.locator('[data-feature-item="freeform-canvas"]').scrollIntoViewIfNeeded();
+    await page.locator("[data-feature-showcase] .public-animated-content[data-revealed]").first().waitFor();
+    const featureMotion = await firstFeatureReveal.evaluate((el) => {
+      const style = getComputedStyle(el);
+      const visual = el.querySelector(".public-feature-visual");
+      const visualStyle = getComputedStyle(visual);
+      return {
+        rowAnim: style.animationName,
+        rowIterations: style.animationIterationCount,
+        visualAnim: visualStyle.animationName,
+        visualDelay: parseFloat(visualStyle.animationDelay),
+        visualIterations: visualStyle.animationIterationCount,
+      };
+    });
+    assert.equal(featureMotion.rowAnim, "public-content-in");
+    assert.equal(featureMotion.rowIterations, "1");
+    assert.equal(featureMotion.visualAnim, "public-feature-visual-in");
+    assert.ok(featureMotion.visualDelay > 0);
+    assert.equal(featureMotion.visualIterations, "1");
+
+    const stackSection = page.locator('section[aria-labelledby="stack-heading"]');
+    const reveal = stackSection.locator(".public-animated-content");
     assert.equal(await reveal.getAttribute("data-revealed"), null);
-    await page.getByRole("heading", { name: "What you can do" }).scrollIntoViewIfNeeded();
-    await page.locator(".public-animated-content[data-revealed]").waitFor();
+    await page.getByRole("heading", { name: /Big ideas\./i }).scrollIntoViewIfNeeded();
+    await stackSection.locator(".public-animated-content[data-revealed]").waitFor();
     assert.equal(await reveal.evaluate((element) => getComputedStyle(element).animationName), "public-content-in");
 
     const stack = page.locator(".public-note-stack");
@@ -227,51 +388,78 @@ test("landing animations respond to the pointer and scroll, and the note stack s
     await page.mouse.move(bounds.x + bounds.width / 2 - 65, y, { steps: 4 });
     await page.mouse.up();
     assert.match(await activeNote.textContent(), /Kitchen shelf project/);
+
+    // Explicit deck controls also cycle cleanly
+    await page.getByRole("button", { name: "Cycle to next example note" }).click();
+    assert.match(await activeNote.textContent(), /Ideas to come back to/);
+    await page.getByRole("button", { name: "Previous example note" }).click();
+    assert.match(await activeNote.textContent(), /Kitchen shelf project/);
   } finally {
     await context.close();
   }
 });
 
-async function cardPixel(card, position) {
-  const screenshot = await card.screenshot();
-  return card.evaluate(async (_, { image, x, y }) => {
-    const bitmap = await createImageBitmap(await (await fetch(image)).blob());
-    const canvas = document.createElement("canvas");
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    const context = canvas.getContext("2d");
-    context.drawImage(bitmap, 0, 0);
-    bitmap.close();
-    return [...context.getImageData(x, y, 1, 1).data.slice(0, 3)];
-  }, { image: `data:image/png;base64,${screenshot.toString("base64")}`, ...position });
-}
-
 for (const colorScheme of ["dark", "light"]) {
-  test(`the feature Spotlight paints a distinct tint and edge in ${colorScheme} theme`, async () => {
+  test(`open editorial features, seamless 24px dotted backdrop, and divider-free landing sections render cleanly in ${colorScheme} theme`, async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 840 }, colorScheme });
     try {
       const page = await context.newPage();
       await page.goto(origin.href);
-      const cards = page.locator(".public-spotlight");
-      const card = cards.filter({ has: page.getByRole("heading", { name: "Freeform canvas & list views" }) });
-      const light = card.locator(".public-spotlight-light");
-      await card.scrollIntoViewIfNeeded();
-      await page.waitForFunction(() => {
-        const content = document.querySelector(".public-animated-content[data-revealed]");
-        return content && content.getAnimations().length === 0;
-      });
+      await page.locator("[data-demo-motion-toggle]").waitFor({ state: "visible" });
 
-      const position = { x: 140, y: 48 };
-      const before = await cardPixel(card, position);
-      const edgeBefore = await cardPixel(card, { ...position, y: 0 });
-      await card.hover({ position });
-      await light.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)));
-      const after = await cardPixel(card, position);
-      const edgeAfter = await cardPixel(card, { ...position, y: 0 });
-      assert.ok(Math.max(...before.map((value, channel) => Math.abs(after[channel] - value))) > 50, `${before} → ${after}`);
-      assert.ok(Math.max(...edgeBefore.map((value, channel) => Math.abs(edgeAfter[channel] - value))) > 30, `${edgeBefore} → ${edgeAfter}`);
+      // Magic Bento has been completely removed
+      assert.equal(await page.locator("[data-magic-bento], [data-magic-bento-card]").count(), 0);
 
-      const contrast = await cards.evaluateAll((elements) => {
+      const showcase = page.locator("[data-feature-showcase]");
+      await showcase.scrollIntoViewIfNeeded();
+      const items = showcase.locator("[data-feature-item]");
+      assert.equal(await items.count(), 4);
+
+      const canvasItem = showcase.locator('[data-feature-item="freeform-canvas"]');
+      const listItem = showcase.locator('[data-feature-item="list-view"]');
+      const saveItem = showcase.locator('[data-feature-item="save-feedback"]');
+      const backupItem = showcase.locator('[data-feature-item="backup-restore"]');
+
+      // Verify open editorial alternating desktop composition without outer card chrome
+      const itemGeometry = await items.evaluateAll((elements) =>
+        elements.map((el) => {
+          const style = getComputedStyle(el);
+          const headingBox = el.querySelector("h3").getBoundingClientRect();
+          const visualBox = el.querySelector("[data-feature-visual]").getBoundingClientRect();
+          return {
+            id: el.getAttribute("data-feature-item"),
+            bg: style.backgroundColor,
+            borderTop: style.borderTopWidth,
+            borderBottom: style.borderBottomWidth,
+            headingX: headingBox.x,
+            visualX: visualBox.x,
+          };
+        })
+      );
+      for (const [index, entry] of itemGeometry.entries()) {
+        assert.equal(entry.bg, "rgba(0, 0, 0, 0)", `${entry.id} should sit openly on the canvas without outer card fill`);
+        assert.equal(entry.borderTop, "0px");
+        assert.equal(entry.borderBottom, "0px");
+        if (index % 2 === 0) {
+          assert.ok(entry.headingX < entry.visualX, `Expected copy left of visual on row ${index}`);
+        } else {
+          assert.ok(entry.visualX < entry.headingX, `Expected visual left of copy on row ${index}`);
+        }
+      }
+
+      // Verify accurate product demonstration content
+      assert.match(await canvasItem.textContent(), /Freeform canvas/);
+      assert.match(await canvasItem.textContent(), /2048/);
+      assert.match(await listItem.textContent(), /List view/);
+      assert.match(await listItem.textContent(), /In progress/);
+      assert.match(await saveItem.textContent(), /Saving…/);
+      assert.match(await saveItem.textContent(), /Saved/);
+      assert.match(await saveItem.textContent(), /Try again/);
+      assert.match(await backupItem.textContent(), /note-it-backup-2026-12-01\.json/);
+      assert.match(await backupItem.textContent(), /Additive/);
+
+      // Verify heading and body contrast >= 4.5:1 directly against the landing canvas background
+      const contrast = await items.evaluateAll((elements) => {
         function channels(rgb) {
           return rgb.match(/[\d.]+/g).map(Number);
         }
@@ -282,30 +470,400 @@ for (const colorScheme of ["dark", "light"]) {
             return result + linear * [0.2126, 0.7152, 0.0722][index];
           }, 0);
         }
-
-        return elements.map((element) => {
-          const surface = channels(getComputedStyle(element).backgroundColor);
-          const gradient = getComputedStyle(element.querySelector(".public-spotlight-light")).backgroundImage;
-          const [red, green, blue, opacity] = channels(gradient.match(/rgba\([^)]*\)/)[0]);
-          const peak = [red, green, blue].map((value, index) => value * opacity + surface[index] * (1 - opacity));
-          const body = channels(getComputedStyle(element.querySelector("p")).color);
-          const [dark, bright] = [luminance(body), luminance(peak)].sort((a, b) => a - b);
+        function ratio(a, b) {
+          const [dark, bright] = [luminance(a), luminance(b)].sort((x, y) => x - y);
           return (bright + 0.05) / (dark + 0.05);
+        }
+        const pageBg = channels(getComputedStyle(document.querySelector(".public-site")).backgroundColor);
+        return elements.map((el) => {
+          const heading = channels(getComputedStyle(el.querySelector("h3")).color);
+          const body = channels(getComputedStyle(el.querySelector("[data-feature-description]")).color);
+          return { heading: ratio(pageBg, heading), body: ratio(pageBg, body) };
         });
       });
-      assert.ok(contrast.every((ratio) => ratio >= 4.5), `Peak text contrast ${contrast.join(", ")}`);
+      assert.ok(
+        contrast.every((entry) => entry.heading >= 4.5 && entry.body >= 4.5),
+        `Insufficient feature contrast in ${colorScheme}: ${JSON.stringify(contrast)}`
+      );
 
-      const centerBefore = await light.evaluate((element) => getComputedStyle(element).backgroundImage);
-      await card.hover({ position: { x: 300, y: 75 } });
-      assert.notEqual(await light.evaluate((element) => getComputedStyle(element).backgroundImage), centerBefore);
-      await page.mouse.move(8, 100);
-      await light.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)));
-      assert.equal(await light.evaluate((element) => getComputedStyle(element).opacity), "0");
+      // Verify no horizontal dividers between landing sections or above footer, while navbar border remains
+      const backdropAndDividers = await page.evaluate(() => {
+        const site = document.querySelector(".public-site");
+        const header = document.querySelector("header");
+        const hero = document.querySelector("[data-landing-hero]");
+        const heroDots = document.querySelector("[data-landing-hero-dots]");
+        const ownershipGrid = document.querySelector("[data-ownership-grid]");
+        const footer = document.querySelector("footer");
+        const sections = [...document.querySelectorAll("main[data-landing-page] > section")];
+
+        const siteStyle = getComputedStyle(site);
+        const heroDotsStyle = getComputedStyle(heroDots);
+        const siteRect = site.getBoundingClientRect();
+        const heroRect = hero.getBoundingClientRect();
+        const bgPosX = parseFloat(siteStyle.backgroundPositionX);
+        const bgPosY = parseFloat(siteStyle.backgroundPositionY);
+
+        return {
+          headerBorderBottom: getComputedStyle(header).borderBottomWidth,
+          footerBorderTop: getComputedStyle(footer).borderTopWidth,
+          footerBg: getComputedStyle(footer).backgroundColor,
+          ownershipGridBorderTop: getComputedStyle(ownershipGrid).borderTopWidth,
+          sectionBorders: sections.map((s) => ({
+            top: getComputedStyle(s).borderTopWidth,
+            bottom: getComputedStyle(s).borderBottomWidth,
+            bg: getComputedStyle(s).backgroundColor,
+          })),
+          siteBgImage: siteStyle.backgroundImage,
+          siteBgSize: siteStyle.backgroundSize,
+          heroDotsBgImage: heroDotsStyle.backgroundImage,
+          heroDotsBgSize: heroDotsStyle.backgroundSize,
+          heroDotsMask: heroDotsStyle.maskImage || heroDotsStyle.webkitMaskImage,
+          phaseDeltaX: (((heroRect.left - siteRect.left) - bgPosX) % 24 + 24) % 24,
+          phaseDeltaY: (((heroRect.top - siteRect.top) - bgPosY) % 24 + 24) % 24,
+          heroBottom: heroRect.bottom - siteRect.top,
+        };
+      });
+
+      assert.equal(backdropAndDividers.headerBorderBottom, "1px");
+      assert.equal(backdropAndDividers.footerBorderTop, "0px");
+      assert.equal(backdropAndDividers.footerBg, "rgba(0, 0, 0, 0)");
+      assert.equal(backdropAndDividers.ownershipGridBorderTop, "0px");
+      assert.equal(backdropAndDividers.sectionBorders.length, 5);
+      for (const section of backdropAndDividers.sectionBorders) {
+        assert.equal(section.top, "0px");
+        assert.equal(section.bottom, "0px");
+        assert.equal(section.bg, "rgba(0, 0, 0, 0)");
+      }
+      assert.match(backdropAndDividers.siteBgImage, /radial-gradient/);
+      assert.equal(backdropAndDividers.siteBgSize, "24px 24px");
+      assert.match(backdropAndDividers.heroDotsBgImage, /radial-gradient/);
+      assert.equal(backdropAndDividers.heroDotsBgSize, "24px 24px");
+      assert.match(backdropAndDividers.heroDotsMask, /linear-gradient/);
+      assert.ok(Math.min(backdropAndDividers.phaseDeltaX, 24 - backdropAndDividers.phaseDeltaX) < 0.5);
+      assert.ok(Math.min(backdropAndDividers.phaseDeltaY, 24 - backdropAndDividers.phaseDeltaY) < 0.5);
+
+      // Verify phase stays locked when scrolling right across the hero-to-features seam
+      for (const offset of [-180, 120]) {
+        await page.evaluate((y) => window.scrollTo(0, Math.max(0, y)), backdropAndDividers.heroBottom + offset);
+        const seamCheck = await page.evaluate(() => {
+          const site = document.querySelector(".public-site");
+          const hero = document.querySelector("[data-landing-hero]");
+          const siteStyle = getComputedStyle(site);
+          const heroOffset = hero.getBoundingClientRect().top - site.getBoundingClientRect().top;
+          const bgPosY = parseFloat(siteStyle.backgroundPositionY);
+          return ((heroOffset - bgPosY) % 24 + 24) % 24;
+        });
+        assert.ok(Math.min(seamCheck, 24 - seamCheck) < 0.5);
+      }
+
+      // Verify /docs visuals remain completely unchanged (no page-wide dot continuation, footer divider intact)
+      await page.goto(new URL("/docs", origin).href);
+      const docsCheck = await page.evaluate(() => ({
+        siteBgImage: getComputedStyle(document.querySelector(".public-site")).backgroundImage,
+        docsHeaderBgImage: getComputedStyle(document.querySelector(".public-dot-surface")).backgroundImage,
+        footerBorderTop: getComputedStyle(document.querySelector("footer")).borderTopWidth,
+      }));
+      assert.equal(docsCheck.siteBgImage, "none");
+      assert.match(docsCheck.docsHeaderBgImage, /radial-gradient/);
+      assert.equal(docsCheck.footerBorderTop, "1px");
     } finally {
       await context.close();
     }
   });
 }
+
+test("landing page feature showcase and continuous backdrop stay immediately legible with JavaScript disabled", async () => {
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 840 },
+    javaScriptEnabled: false,
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto(origin.href);
+    const items = page.locator("[data-feature-showcase] [data-feature-item]");
+    assert.equal(await items.count(), 4);
+    const styles = await page.locator("[data-feature-showcase] .public-animated-content").evaluateAll((elements) =>
+      elements.map((el) => ({
+        opacity: getComputedStyle(el).opacity,
+        transform: getComputedStyle(el).transform,
+      }))
+    );
+    assert.ok(styles.every((entry) => entry.opacity === "1" && entry.transform === "none"));
+    const noJsDemoParts = await page
+      .locator(
+        '[data-feature-showcase] :is([data-demo-canvas-note="peach"], [data-demo-list-row="entering"], [data-demo-save-step="saved"], [data-demo-backup-file], [data-demo-backup-stat="to-add"], [data-demo-backup-footer])'
+      )
+      .evaluateAll((elements) =>
+        elements.map((el) => ({
+          opacity: getComputedStyle(el).opacity,
+          transform: getComputedStyle(el).transform,
+        }))
+      );
+    assert.equal(noJsDemoParts.length, 6);
+    assert.ok(noJsDemoParts.every((entry) => entry.opacity === "1" && entry.transform === "none"));
+    assert.equal(await page.locator("[data-demo-motion-toggle]").count(), 0);
+    const noJsStagePlaybacks = await page
+      .locator("[data-feature-showcase] [data-demo-stage]")
+      .evaluateAll((stages) => stages.map((el) => el.getAttribute("data-demo-playback")));
+    assert.deepEqual(noJsStagePlaybacks, [null, null, null, null]);
+    const showcaseText = (await page.locator("[data-feature-showcase]").textContent()) ?? "";
+    for (const expected of [
+      "Shelf layout",
+      "Morning priorities",
+      "Saving…",
+      "Saved",
+      "Try again",
+      "In backup",
+      "To add",
+      "Already saved",
+      "Conflicts",
+      "Additive restore in one transaction",
+    ]) {
+      assert.ok(showcaseText.includes(expected), `Expected no-JS demo copy to include "${expected}"`);
+    }
+    assert.match(
+      await page.locator(".public-site").evaluate((el) => getComputedStyle(el).backgroundImage),
+      /radial-gradient/
+    );
+    assert.equal(
+      await page.locator("footer").evaluate((el) => getComputedStyle(el).borderTopWidth),
+      "0px"
+    );
+
+    await page.goto(new URL("/docs", origin).href);
+    assert.equal(
+      await page.locator(".public-site").evaluate((el) => getComputedStyle(el).backgroundImage),
+      "none"
+    );
+    assert.equal(
+      await page.locator("footer").evaluate((el) => getComputedStyle(el).borderTopWidth),
+      "1px"
+    );
+  } finally {
+    await context.close();
+  }
+});
+
+test("selective ClickSpark, ScrollReveal, StickerPeel, and Magnet CTA work cleanly across normal and reduced motion", async () => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 840 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(origin.href);
+
+    // 1. Selective ClickSpark: responds ONLY to successful preview add actions
+    const preview = page.getByRole("region", { name: "Interactive sticky-note workspace preview" });
+    const toolbar = preview.locator("[data-preview-toolbar]");
+    const sparkRoot = preview.locator("[data-click-spark]");
+    assert.equal(await sparkRoot.getAttribute("data-click-spark-count"), "0");
+
+    // Non-add controls must NOT fire ClickSpark
+    await preview.getByRole("button", { name: "List", exact: true }).click();
+    await preview.getByRole("button", { name: "Canvas", exact: true }).click();
+    await preview.getByRole("button", { name: "Zoom in preview" }).click();
+    await preview.getByRole("button", { name: "Reset preview notes" }).click();
+    await preview.getByRole("button", { name: /^Status:/ }).first().click();
+    assert.equal(await sparkRoot.getAttribute("data-click-spark-count"), "0");
+
+    // Successful add via New note button fires ClickSpark once
+    const addBtn = preview.getByRole("button", { name: "New note", exact: true });
+    await addBtn.click();
+    assert.equal(await sparkRoot.getAttribute("data-click-spark-count"), "1");
+    assert.equal(await preview.getByRole("article").count(), 4);
+    assert.doesNotMatch((await toolbar.textContent()) ?? "", /Interactive preview|In-memory only|\d+\s+notes?/i);
+
+    // Successful add via quick color dot fires ClickSpark
+    await preview.getByRole("button", { name: "Add yellow demo note" }).click();
+    assert.equal(await sparkRoot.getAttribute("data-click-spark-count"), "2");
+    assert.equal(await preview.getByRole("article").count(), 5);
+
+    // Keyboard Enter on New note creates 6th note and fires ClickSpark
+    await addBtn.focus();
+    await addBtn.press("Enter");
+    assert.equal(await sparkRoot.getAttribute("data-click-spark-count"), "3");
+    assert.equal(await preview.getByRole("article").count(), 6);
+    assert.equal(await addBtn.isDisabled(), true);
+
+    // Deleting a note or clicking Reset does NOT fire ClickSpark
+    await preview.getByRole("button", { name: /^Remove preview note/ }).first().click();
+    assert.equal(await sparkRoot.getAttribute("data-click-spark-count"), "3");
+
+    // Switching to reduced motion suppresses ClickSpark even on successful add
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await addBtn.click();
+    assert.equal(await preview.getByRole("article").count(), 6);
+    assert.equal(await sparkRoot.getAttribute("data-click-spark-count"), "3");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+
+    // 2. ScrollReveal headline progresses to full clarity on scroll + preserves warnings
+    const ownershipHeading = page.locator("#ownership-heading");
+    await ownershipHeading.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await page.waitForFunction(() => {
+      const heading = document.querySelector("#ownership-heading");
+      const progress = parseFloat(heading?.getAttribute("data-reveal-progress") ?? "0");
+      return progress >= 0.999;
+    });
+    const revealedStyles = await ownershipHeading.locator("[data-piece]").evaluateAll((pieces) =>
+      pieces.map((el) => ({
+        opacity: parseFloat(getComputedStyle(el).opacity),
+        filter: getComputedStyle(el).filter,
+      }))
+    );
+    assert.ok(revealedStyles.every((s) => s.opacity >= 0.99 && s.filter === "none"));
+    await page.getByText("No built-in access control:").waitFor({ state: "visible" });
+    await page.getByText(/browser profile and website origin/i).waitFor({ state: "visible" });
+
+    // 3. Closing section: StickerPeel stage does not overlap CTA & responds cleanly
+    const stickerStage = page.locator("[data-sticker-stage]");
+    const stickerPeel = page.locator("[data-sticker-peel]");
+    const closingCta = page.locator("[data-closing-cta]");
+    await closingCta.scrollIntoViewIfNeeded();
+    const [stageBox, ctaBox] = await Promise.all([
+      stickerStage.boundingBox(),
+      closingCta.boundingBox(),
+    ]);
+    assert.ok(stageBox.y + stageBox.height <= ctaBox.y, "Sticker stage must not overlap closing CTA");
+
+    // Wait deterministically for the sticker artwork or WebGL texture to be ready
+    await page.waitForFunction(() => {
+      const peel = document.querySelector("[data-sticker-peel]");
+      const img = document.querySelector("[data-sticker-fallback] img");
+      return peel?.getAttribute("data-sticker-mode") === "webgl" || (img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0);
+    });
+    const stickerMode = await stickerPeel.getAttribute("data-sticker-mode");
+    assert.ok(stickerMode === "webgl" || stickerMode === "static");
+    if (stickerMode === "webgl") {
+      const hitBox = await page.locator("[data-sticker-hit]").boundingBox();
+      await page.mouse.move(hitBox.x + hitBox.width / 2, hitBox.y + hitBox.height / 2);
+      await page.waitForFunction(() => document.querySelector("[data-sticker-peel]")?.hasAttribute("data-sticker-hover"));
+    }
+
+    // 4. Magnet engages around closing Open workspace CTA, stays bounded, and preserves keyboard focus
+    await page.mouse.move(ctaBox.x + ctaBox.width / 2 + 18, ctaBox.y + ctaBox.height / 2 + 6);
+    await page.waitForFunction(() => {
+      const m = document.querySelector("[data-magnet]");
+      const inner = document.querySelector("[data-magnet-inner]");
+      return m?.hasAttribute("data-magnet-active") && inner && getComputedStyle(inner).transform !== "none";
+    });
+
+    // Keyboard focus remains accessible with visible focus ring
+    await page.mouse.move(10, 10);
+    await closingCta.focus();
+    const focusedInfo = await page.locator(":focus").evaluate((el) => {
+      const s = getComputedStyle(el);
+      return {
+        href: el.getAttribute("href"),
+        text: el.textContent?.trim(),
+        boxShadow: s.boxShadow,
+        outlineStyle: s.outlineStyle,
+      };
+    });
+    assert.equal(focusedInfo.href, "/workspace");
+    assert.equal(focusedInfo.text, "Open workspace");
+    assert.ok(focusedInfo.boxShadow !== "none" || focusedInfo.outlineStyle !== "none");
+
+    // Dynamic reduced-motion toggle immediately resets Magnet and switches StickerPeel to static
+    await page.mouse.move(ctaBox.x + ctaBox.width / 2 + 12, ctaBox.y + ctaBox.height / 2 + 4);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.waitForFunction(() => {
+      const m = document.querySelector("[data-magnet]");
+      const inner = document.querySelector("[data-magnet-inner]");
+      const sticker = document.querySelector("[data-sticker-peel]");
+      return (
+        !m?.hasAttribute("data-magnet-active") &&
+        inner &&
+        getComputedStyle(inner).transform === "none" &&
+        sticker?.getAttribute("data-sticker-mode") === "static"
+      );
+    });
+  } finally {
+    await context.close();
+  }
+});
+
+test("StickerPeel defers GPU setup and restores its artwork after context loss", async () => {
+  const context = await browser.newContext({
+    viewport: { width: 320, height: 800 },
+    reducedMotion: "reduce",
+    hasTouch: true,
+    isMobile: true,
+  });
+  await context.addInitScript(() => {
+    window.stickerContextAttempts = 0;
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+      if (type === "webgl2" && this.closest("[data-sticker-peel]")) {
+        window.stickerContextAttempts++;
+      }
+      return getContext.call(this, type, ...args);
+    };
+  });
+
+  try {
+    const page = await context.newPage();
+    await page.goto(origin.href, { waitUntil: "networkidle" });
+    const stage = page.locator("[data-sticker-stage]");
+    const sticker = page.locator("[data-sticker-peel]");
+    await stage.scrollIntoViewIfNeeded();
+    assert.equal(await page.evaluate(() => window.stickerContextAttempts), 0);
+    assert.equal(await sticker.getAttribute("data-sticker-mode"), "static");
+
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.waitForFunction(() => {
+      const stageEl = document.querySelector("[data-sticker-stage]");
+      const word = document.querySelector(".public-blur-word");
+      return (
+        window.matchMedia("(prefers-reduced-motion: no-preference)").matches &&
+        word &&
+        getComputedStyle(word).animationName === "public-blur-in" &&
+        stageEl &&
+        stageEl.getBoundingClientRect().top > window.innerHeight
+      );
+    });
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await page.evaluate(() => window.stickerContextAttempts), 0);
+
+    await stage.scrollIntoViewIfNeeded();
+    await page.waitForFunction(() => window.stickerContextAttempts > 0);
+    const status = await sticker.locator("canvas").evaluate((canvas) => {
+      const gl = canvas.getContext("webgl2");
+      return { available: Boolean(gl), canLoseContext: Boolean(gl?.getExtension("WEBGL_lose_context")) };
+    });
+
+    if (status.available) {
+      await page.waitForFunction(() => document.querySelector("[data-sticker-peel]")?.dataset.stickerMode === "webgl");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+      const hit = await sticker.locator("[data-sticker-hit]").boundingBox();
+      const cdp = await context.newCDPSession(page);
+      const startingScroll = await page.evaluate(() => window.scrollY);
+      const stickerCenter = { x: hit.x + hit.width / 2, y: hit.y + hit.height / 2 };
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [stickerCenter] });
+      for (const offset of [12, 26, 46, 68, 90, 120]) {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: stickerCenter.x, y: stickerCenter.y + offset }],
+        });
+      }
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await page.waitForFunction((start) => window.scrollY < start, startingScroll);
+      await cdp.detach();
+
+      if (status.canLoseContext) {
+        await sticker.locator("canvas").evaluate((canvas) => {
+          canvas.getContext("webgl2").getExtension("WEBGL_lose_context").loseContext();
+        });
+        await page.waitForFunction(() => document.querySelector("[data-sticker-peel]")?.dataset.stickerMode === "static");
+      }
+    }
+    if (!status.available || status.canLoseContext) {
+      const fallback = page.locator("[data-sticker-fallback]");
+      await fallback.locator("img").evaluate((img) => img.decode());
+      await page.waitForFunction(() => getComputedStyle(document.querySelector("[data-sticker-fallback]")).opacity === "1");
+    }
+  } finally {
+    await context.close();
+  }
+});
 
 test("all three sample cards are unobstructed on the default tablet canvas", async () => {
   const context = await browser.newContext({ viewport: { width: 768, height: 900 } });
@@ -328,5 +886,569 @@ test("all three sample cards are unobstructed on the default tablet canvas", asy
     await cards.nth(1).getByRole("radiogroup").waitFor();
   } finally {
     await context.close();
+  }
+});
+
+test("feature demonstrations loop calmly while in view, pause offscreen/hidden/user-paused, respect live reduced motion, and stay bounded across breakpoints", async () => {
+  // 1. Desktop (1280x840): looping cycles, offscreen pause, keyboard control, tab visibility, live reduced motion
+  const desktop = await browser.newContext({ viewport: { width: 1280, height: 840 } });
+  try {
+    const page = await desktop.newPage();
+    await page.goto(origin.href);
+
+    // Off-screen demos start paused at t=0 and do not advance before scrolling into view
+    await page.waitForFunction(() => {
+      const stages = [...document.querySelectorAll("[data-feature-showcase] [data-demo-stage]")];
+      return stages.length === 4 && stages.every((el) => el.getAttribute("data-demo-playback") === "paused");
+    });
+    const initialStates = await page.locator("[data-feature-showcase] [data-demo-stage]").evaluateAll((stages) =>
+      stages.map((el) => {
+        const anim = el.querySelector('[class*="public-demo-"]')?.getAnimations()[0];
+        return {
+          inView: el.getAttribute("data-demo-in-view"),
+          playback: el.getAttribute("data-demo-playback"),
+          playState: anim?.playState ?? null,
+          currentTime: anim?.currentTime ?? null,
+        };
+      })
+    );
+    assert.ok(
+      initialStates.every(
+        (s) => s.inView === "false" && s.playback === "paused" && s.playState === "paused" && s.currentTime === 0
+      ),
+      `Expected all offscreen stages paused at t=0, got ${JSON.stringify(initialStates)}`
+    );
+
+    // Demos never introduce faux interactive/focusable controls inside visual stages
+    assert.equal(
+      await page.locator('[data-feature-visual] :is(button, a[href], input, textarea, select, [tabindex])').count(),
+      0
+    );
+
+    // One accessible Pause/Resume toggle controls the four feature animations
+    const motionToggle = page.getByRole("button", { name: "Pause feature animations" });
+    assert.equal(await page.locator("[data-demo-motion-toggle]").count(), 1);
+    assert.equal(await motionToggle.getAttribute("aria-controls"), "feature-showcase-demos");
+    assert.equal(await motionToggle.getAttribute("data-demo-motion-state"), "playing");
+
+    // Scroll helper positioning a single target demo cleanly in view while keeping later demos below the fold
+    const scrollDemoIntoView = async (kind) => {
+      await page.evaluate((targetKind) => {
+        const el = document.querySelector(`[data-demo-kind="${targetKind}"]`);
+        const rect = el.getBoundingClientRect();
+        const desiredTop = window.innerHeight - rect.height - 80;
+        window.scrollTo(0, Math.max(0, window.scrollY + rect.top - desiredTop));
+      }, kind);
+    };
+
+    // Demo 1: Freeform canvas — runs while in view, repeats past cycle 1, stays bounded and non-overlapping
+    await scrollDemoIntoView("freeform-canvas");
+    await page.locator('[data-demo-stage="freeform-canvas"][data-demo-playback="running"]').waitFor();
+
+    const canvasLoop = await page.evaluate(async () => {
+      const board = document.querySelector('[data-demo-kind="freeform-canvas"]');
+      const peach = board.querySelector('[data-demo-canvas-note="peach"]');
+      const yellow = board.querySelector('[data-demo-canvas-note="yellow"]');
+      const sage = board.querySelector('[data-demo-canvas-note="sage"]');
+      const peachAnim = peach.getAnimations()[0];
+      const yellowAnim = yellow.getAnimations()[0];
+      if (!peachAnim || !yellowAnim) return { ok: false };
+
+      const peachTiming = peachAnim.effect.getComputedTiming();
+      const yellowTiming = yellowAnim.effect.getComputedTiming();
+      const duration = Number(peachTiming.duration);
+
+      // Observe real live running progress on the active CSS timeline
+      const t0 = Number(peachAnim.currentTime);
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      const t1 = Number(peachAnim.currentTime);
+
+      const sampleAt = (timeMs) => {
+        peachAnim.currentTime = timeMs;
+        yellowAnim.currentTime = timeMs;
+        const boardRect = board.getBoundingClientRect();
+        const pRect = peach.getBoundingClientRect();
+        const yRect = yellow.getBoundingClientRect();
+        const sRect = sage.getBoundingClientRect();
+        const matrix = new DOMMatrixReadOnly(getComputedStyle(peach).transform);
+        return {
+          tx: matrix.m41,
+          ty: matrix.m42,
+          inBoard:
+            pRect.left >= boardRect.left - 1 &&
+            pRect.right <= boardRect.right + 1 &&
+            pRect.top >= boardRect.top - 1 &&
+            pRect.bottom <= boardRect.bottom + 1,
+          overlapsYellow: !(
+            pRect.right <= yRect.left ||
+            pRect.left >= yRect.right ||
+            pRect.bottom <= yRect.top ||
+            pRect.top >= yRect.bottom
+          ),
+          overlapsSage: !(
+            pRect.right <= sRect.left ||
+            pRect.left >= sRect.right ||
+            pRect.bottom <= sRect.top ||
+            pRect.top >= sRect.bottom
+          ),
+        };
+      };
+
+      const restA = sampleAt(0);
+      const midGlide = sampleAt(duration * 0.22);
+      const holdB = sampleAt(duration * 0.46);
+      const returnGlide = sampleAt(duration * 0.72);
+      const cycle2HoldB = sampleAt(duration + duration * 0.46);
+
+      // Advance cleanly into cycle 2 and verify live running progress continues past first cycle
+      peachAnim.currentTime = duration + duration * 0.14;
+      yellowAnim.currentTime = duration + duration * 0.14;
+      const cycle2Start = Number(peachAnim.currentTime);
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      const cycle2Later = Number(peachAnim.currentTime);
+      const cycle2PlayState = peachAnim.playState;
+
+      return {
+        ok: true,
+        duration,
+        peachIterations: peachTiming.iterations,
+        yellowIterations: yellowTiming.iterations,
+        liveAdvanced: t1 > t0 + 40,
+        cycle2Advanced: cycle2Later > cycle2Start + 40 && cycle2Later > duration,
+        cycle2PlayState,
+        restA,
+        midGlide,
+        holdB,
+        returnGlide,
+        cycle2HoldB,
+      };
+    });
+    assert.equal(canvasLoop.ok, true);
+    assert.equal(canvasLoop.peachIterations, Infinity);
+    assert.equal(canvasLoop.yellowIterations, Infinity);
+    assert.equal(canvasLoop.liveAdvanced, true, "Expected live CSS timeline progress while canvas demo is in view");
+    assert.equal(canvasLoop.cycle2Advanced, true, "Expected canvas demo to keep progressing beyond first cycle");
+    assert.equal(canvasLoop.cycle2PlayState, "running");
+    assert.ok(Math.abs(canvasLoop.restA.tx) < 1 && Math.abs(canvasLoop.restA.ty) < 1);
+    assert.ok(Math.abs(canvasLoop.holdB.tx) >= 95 && Math.abs(canvasLoop.holdB.ty) >= 45);
+    assert.ok(Math.abs(canvasLoop.cycle2HoldB.tx - canvasLoop.holdB.tx) < 1 && Math.abs(canvasLoop.cycle2HoldB.ty - canvasLoop.holdB.ty) < 1);
+    for (const sample of [canvasLoop.restA, canvasLoop.midGlide, canvasLoop.holdB, canvasLoop.returnGlide, canvasLoop.cycle2HoldB]) {
+      assert.equal(sample.inBoard, true);
+      assert.equal(sample.overlapsYellow, false);
+      assert.equal(sample.overlapsSage, false);
+    }
+
+    // Actual offscreen pause: scrolling back to top pauses Demo 1 and freezes its currentTime
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.locator('[data-demo-stage="freeform-canvas"][data-demo-playback="paused"]').waitFor();
+    const offscreenPause = await page.evaluate(async () => {
+      const peach = document.querySelector('[data-demo-canvas-note="peach"]');
+      const anim = peach.getAnimations()[0];
+      await anim.ready;
+      const before = Number(anim.currentTime);
+      const state = anim.playState;
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      const after = Number(anim.currentTime);
+      return { state, delta: Math.abs(after - before) };
+    });
+    assert.equal(offscreenPause.state, "paused");
+    assert.ok(offscreenPause.delta < 1, `Expected offscreen animation time to freeze, drifted by ${offscreenPause.delta}ms`);
+
+    // Scrolling back into view resumes Demo 1 cleanly
+    await scrollDemoIntoView("freeform-canvas");
+    await page.locator('[data-demo-stage="freeform-canvas"][data-demo-playback="running"]').waitFor();
+
+    // Keyboard control: Enter pauses all feature animations; Space resumes them
+    await motionToggle.scrollIntoViewIfNeeded();
+    await scrollDemoIntoView("freeform-canvas");
+    await motionToggle.focus();
+    const focusStyles = await motionToggle.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { boxShadow: s.boxShadow, outlineStyle: s.outlineStyle };
+    });
+    assert.ok(focusStyles.boxShadow !== "none" || focusStyles.outlineStyle !== "none");
+
+    await motionToggle.press("Enter");
+    const resumeToggle = page.getByRole("button", { name: "Resume feature animations" });
+    await resumeToggle.waitFor({ state: "visible" });
+    assert.equal(await resumeToggle.getAttribute("data-demo-motion-state"), "paused");
+    await page.locator('[data-demo-stage="freeform-canvas"][data-demo-playback="paused"]').waitFor();
+    assert.equal(
+      await page.locator('section[aria-labelledby="features-heading"] [role="status"]').textContent(),
+      "Feature animations paused."
+    );
+    const pausedFreeze = await page.evaluate(async () => {
+      const anim = document.querySelector('[data-demo-canvas-note="peach"]').getAnimations()[0];
+      await anim.ready;
+      const before = Number(anim.currentTime);
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      return { playState: anim.playState, delta: Math.abs(Number(anim.currentTime) - before) };
+    });
+    assert.equal(pausedFreeze.playState, "paused");
+    assert.ok(pausedFreeze.delta < 1);
+
+    // Unstarted demo scrolled into view while user-paused stays coherent static snapshot
+    await scrollDemoIntoView("list-view");
+    const pausedListSnapshot = await page.evaluate(() => {
+      const stage = document.querySelector('[data-demo-stage="list-view"]');
+      const entering = document.querySelector('[data-demo-list-row="entering"]');
+      return {
+        playback: stage.getAttribute("data-demo-playback"),
+        opacity: getComputedStyle(entering).opacity,
+        transform: getComputedStyle(entering).transform,
+      };
+    });
+    assert.equal(pausedListSnapshot.playback, null);
+    assert.equal(pausedListSnapshot.opacity, "1");
+    assert.equal(pausedListSnapshot.transform, "none");
+
+    // Keyboard Space resumes motion and starts currently visible List demo
+    await resumeToggle.focus();
+    await resumeToggle.press("Space");
+    await motionToggle.waitFor({ state: "visible" });
+    assert.equal(await motionToggle.getAttribute("data-demo-motion-state"), "playing");
+    assert.equal(
+      await page.locator('section[aria-labelledby="features-heading"] [role="status"]').textContent(),
+      "Feature animations resumed."
+    );
+
+    // Demo 2: List view — rows make room, To do appends, holds, resets cleanly without drag-reordering, repeats into cycle 2
+    await scrollDemoIntoView("list-view");
+    await page.locator('[data-demo-stage="list-view"][data-demo-playback="running"]').waitFor();
+    const listLoop = await page.evaluate(async () => {
+      const root = document.querySelector('[data-demo-kind="list-view"]');
+      const row1 = root.querySelector('[data-demo-list-row="existing-1"]');
+      const row2 = root.querySelector('[data-demo-list-row="existing-2"]');
+      const entering = root.querySelector('[data-demo-list-row="entering"]');
+      const anims = [row1.getAnimations()[0], row2.getAnimations()[0], entering.getAnimations()[0]];
+      if (anims.some((a) => !a)) return { ok: false };
+
+      const duration = Number(anims[0].effect.getComputedTiming().duration);
+      const sampleAt = (timeMs) => {
+        for (const a of anims) a.currentTime = timeMs;
+        const r1 = row1.getBoundingClientRect();
+        const r2 = row2.getBoundingClientRect();
+        const r3 = entering.getBoundingClientRect();
+        return {
+          row1Y: new DOMMatrixReadOnly(getComputedStyle(row1).transform).m42,
+          enteringOpacity: parseFloat(getComputedStyle(entering).opacity),
+          orderPreserved: r1.top < r2.top && r2.top < r3.top,
+        };
+      };
+
+      const start = sampleAt(0);
+      const hold = sampleAt(duration * 0.5);
+      const resetDissolve = sampleAt(duration * 0.8);
+      const resetRecenter = sampleAt(duration * 0.96);
+      const cycle2Hold = sampleAt(duration + duration * 0.5);
+
+      for (const a of anims) a.currentTime = duration + duration * 0.15;
+      const c2Before = Number(entering.getAnimations()[0].currentTime);
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      const c2After = Number(entering.getAnimations()[0].currentTime);
+
+      return {
+        ok: true,
+        iterations: anims.map((a) => a.effect.getComputedTiming().iterations),
+        start,
+        hold,
+        resetDissolve,
+        resetRecenter,
+        cycle2Hold,
+        cycle2Advanced: c2After > c2Before + 40 && c2After > duration,
+        text: root.textContent,
+      };
+    });
+    assert.equal(listLoop.ok, true);
+    assert.deepEqual(listLoop.iterations, [Infinity, Infinity, Infinity]);
+    assert.ok(listLoop.start.row1Y >= 16);
+    assert.ok(listLoop.start.enteringOpacity < 0.1);
+    assert.ok(Math.abs(listLoop.hold.row1Y) < 1 && listLoop.hold.enteringOpacity > 0.99);
+    assert.ok(listLoop.resetDissolve.enteringOpacity < 0.35 && Math.abs(listLoop.resetDissolve.row1Y) < 1);
+    assert.ok(listLoop.resetRecenter.row1Y >= 16 && listLoop.resetRecenter.enteringOpacity < 0.1);
+    assert.ok(listLoop.cycle2Hold.enteringOpacity > 0.99 && Math.abs(listLoop.cycle2Hold.row1Y) < 1);
+    assert.equal(listLoop.cycle2Advanced, true);
+    for (const phase of [listLoop.start, listLoop.hold, listLoop.resetDissolve, listLoop.resetRecenter, listLoop.cycle2Hold]) {
+      assert.equal(phase.orderPreserved, true, "List reset must never imply drag-reordering");
+    }
+    assert.match(listLoop.text, /In progress/);
+    assert.match(listLoop.text, /Done/);
+    assert.match(listLoop.text, /To do/);
+
+    // Demo 3: Autosave — Saving… -> Saved repeating cycle, retry static, hidden-tab visibility pause
+    await scrollDemoIntoView("save-feedback");
+    await page.locator('[data-demo-stage="save-feedback"][data-demo-playback="running"]').waitFor();
+    const saveLoop = await page.evaluate(async () => {
+      const root = document.querySelector('[data-demo-kind="save-feedback"]');
+      const spinner = root.querySelector("[data-demo-save-spinner]");
+      const bar = root.querySelector("[data-demo-save-bar]");
+      const saved = root.querySelector('[data-demo-save-step="saved"]');
+      const check = root.querySelector("[data-demo-save-check]");
+      const errorRow = root.querySelector('[data-demo-save-step="error"]');
+      const anims = [spinner, bar, saved, check].map((el) => el.getAnimations()[0]);
+      if (anims.some((a) => !a)) return { ok: false };
+
+      const duration = Number(anims[0].effect.getComputedTiming().duration);
+      const setAll = (timeMs) => {
+        for (const a of anims) a.currentTime = timeMs;
+      };
+
+      setAll(duration * 0.14);
+      const savingPhase = {
+        spinnerTransform: getComputedStyle(spinner).transform,
+        barOpacity: parseFloat(getComputedStyle(bar).opacity),
+        savedOpacity: parseFloat(getComputedStyle(saved).opacity),
+      };
+
+      setAll(duration * 0.56);
+      const savedHold = {
+        barOpacity: parseFloat(getComputedStyle(bar).opacity),
+        savedOpacity: parseFloat(getComputedStyle(saved).opacity),
+        checkOpacity: parseFloat(getComputedStyle(check).opacity),
+      };
+
+      setAll(duration + duration * 0.56);
+      const cycle2Hold = {
+        savedOpacity: parseFloat(getComputedStyle(saved).opacity),
+      };
+
+      setAll(duration + duration * 0.12);
+      const c2Before = Number(anims[0].currentTime);
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      const c2After = Number(anims[0].currentTime);
+
+      return {
+        ok: true,
+        iterations: anims.map((a) => a.effect.getComputedTiming().iterations),
+        savingPhase,
+        savedHold,
+        cycle2Hold,
+        cycle2Advanced: c2After > c2Before + 40 && c2After > duration,
+        errorAnimations: errorRow.getAnimations().length,
+      };
+    });
+    assert.equal(saveLoop.ok, true);
+    assert.deepEqual(saveLoop.iterations, [Infinity, Infinity, Infinity, Infinity]);
+    assert.notEqual(saveLoop.savingPhase.spinnerTransform, "none");
+    assert.ok(saveLoop.savingPhase.barOpacity > 0.5);
+    assert.ok(saveLoop.savingPhase.savedOpacity < 0.5);
+    assert.equal(saveLoop.savedHold.barOpacity, 0);
+    assert.ok(saveLoop.savedHold.savedOpacity > 0.99 && saveLoop.savedHold.checkOpacity > 0.99);
+    assert.ok(saveLoop.cycle2Hold.savedOpacity > 0.99);
+    assert.equal(saveLoop.cycle2Advanced, true);
+    assert.equal(saveLoop.errorAnimations, 0);
+
+    // Hidden tab pauses currently visible demo and resumes when tab becomes visible again
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "hidden",
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.locator('[data-demo-stage="save-feedback"][data-demo-playback="paused"]').waitFor();
+    assert.equal(
+      await page.locator("[data-demo-save-spinner]").evaluate((el) => el.getAnimations()[0]?.playState),
+      "paused"
+    );
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "visible",
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await page.locator('[data-demo-stage="save-feedback"][data-demo-playback="running"]').waitFor();
+
+    // Demo 4: Backup & restore — JSON -> Preview -> sequential 4 counts -> footer -> calm repeat past cycle 1
+    await scrollDemoIntoView("backup-restore");
+    await page.locator('[data-demo-stage="backup-restore"][data-demo-playback="running"]').waitFor();
+    const backupLoop = await page.evaluate(async () => {
+      const root = document.querySelector('[data-demo-kind="backup-restore"]');
+      const file = root.querySelector("[data-demo-backup-file]");
+      const badge = root.querySelector("[data-demo-backup-badge]");
+      const inBackup = root.querySelector('[data-demo-backup-stat="in-backup"]');
+      const toAdd = root.querySelector('[data-demo-backup-stat="to-add"]');
+      const alreadySaved = root.querySelector('[data-demo-backup-stat="already-saved"]');
+      const conflicts = root.querySelector('[data-demo-backup-stat="conflicts"]');
+      const footer = root.querySelector("[data-demo-backup-footer]");
+      const nodes = [file, badge, inBackup, toAdd, alreadySaved, conflicts, footer];
+      const anims = nodes.map((n) => n.getAnimations()[0]);
+      if (anims.some((a) => !a)) return { ok: false };
+
+      const duration = Number(anims[0].effect.getComputedTiming().duration);
+      const setAll = (timeMs) => {
+        for (const a of anims) a.currentTime = timeMs;
+      };
+
+      setAll(duration * 0.15);
+      const earlySequence = {
+        fileOpacity: parseFloat(getComputedStyle(file).opacity),
+        toAddOpacity: parseFloat(getComputedStyle(toAdd).opacity),
+        footerOpacity: parseFloat(getComputedStyle(footer).opacity),
+      };
+
+      setAll(duration * 0.27);
+      const midSequence = {
+        inBackupOpacity: parseFloat(getComputedStyle(inBackup).opacity),
+        toAddOpacity: parseFloat(getComputedStyle(toAdd).opacity),
+        conflictsOpacity: parseFloat(getComputedStyle(conflicts).opacity),
+      };
+
+      setAll(duration * 0.6);
+      const holdOpacities = nodes.map((n) => parseFloat(getComputedStyle(n).opacity));
+
+      setAll(duration + duration * 0.6);
+      const cycle2HoldOpacities = nodes.map((n) => parseFloat(getComputedStyle(n).opacity));
+
+      setAll(duration + duration * 0.15);
+      const c2Before = Number(anims[0].currentTime);
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      const c2After = Number(anims[0].currentTime);
+
+      return {
+        ok: true,
+        iterations: anims.map((a) => a.effect.getComputedTiming().iterations),
+        earlySequence,
+        midSequence,
+        holdOpacities,
+        cycle2HoldOpacities,
+        cycle2Advanced: c2After > c2Before + 40 && c2After > duration,
+      };
+    });
+    assert.equal(backupLoop.ok, true);
+    assert.ok(backupLoop.iterations.every((count) => count === Infinity));
+    assert.ok(backupLoop.earlySequence.fileOpacity > 0.9 && backupLoop.earlySequence.toAddOpacity < 0.4 && backupLoop.earlySequence.footerOpacity < 0.45);
+    assert.ok(backupLoop.midSequence.inBackupOpacity > 0.9 && backupLoop.midSequence.toAddOpacity > 0.9 && backupLoop.midSequence.conflictsOpacity < 0.4);
+    assert.ok(backupLoop.holdOpacities.every((o) => o > 0.99));
+    assert.ok(backupLoop.cycle2HoldOpacities.every((o) => o > 0.99));
+    assert.equal(backupLoop.cycle2Advanced, true);
+
+    // Live OS reduced-motion media toggle stops motion immediately and removes active Pause/Resume control
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.waitForFunction(() => {
+      const toggle = document.querySelector("[data-demo-motion-toggle]");
+      const stage = document.querySelector('[data-demo-stage="backup-restore"]');
+      const footer = document.querySelector("[data-demo-backup-footer]");
+      return (
+        !toggle &&
+        stage?.getAttribute("data-demo-playback") === null &&
+        footer &&
+        getComputedStyle(footer).animationName === "none" &&
+        getComputedStyle(footer).opacity === "1" &&
+        getComputedStyle(footer).transform === "none"
+      );
+    });
+
+    // Live toggle back to no-preference restores the control and resumes the in-view demo
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.locator('[data-demo-stage="backup-restore"][data-demo-playback="running"]').waitFor();
+    await motionToggle.waitFor({ state: "visible" });
+  } finally {
+    await desktop.close();
+  }
+
+  // 2. Responsive breakpoints (320, 640, 768, 1024, 1440) and both themes: bounds, non-overlap, layout stability
+  for (const [width, colorScheme] of [
+    [320, "dark"],
+    [640, "light"],
+    [768, "dark"],
+    [1024, "light"],
+    [1440, "dark"],
+  ]) {
+    const context = await browser.newContext({
+      viewport: { width, height: 840 },
+      colorScheme,
+      hasTouch: width === 320,
+      isMobile: width === 320,
+    });
+    try {
+      const page = await context.newPage();
+      await page.goto(origin.href);
+      await page.locator("[data-demo-motion-toggle]").waitFor({ state: "visible" });
+
+      if (width === 320) {
+        // Mobile heading enters view while its visual remains below fold -> demo stays paused
+        await page.evaluate(() => {
+          const heading = document.querySelector('[data-feature-item="freeform-canvas"] h3');
+          const rect = heading.getBoundingClientRect();
+          window.scrollTo(0, window.scrollY + rect.top - window.innerHeight + 60);
+        });
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const mobileBeforeVisual = await page.evaluate(() => {
+          const stage = document.querySelector('[data-demo-stage="freeform-canvas"]');
+          const rect = stage.getBoundingClientRect();
+          return {
+            visualBelowFold: rect.top >= window.innerHeight - 20,
+            playback: stage.getAttribute("data-demo-playback"),
+            inView: stage.getAttribute("data-demo-in-view"),
+          };
+        });
+        assert.equal(mobileBeforeVisual.visualBelowFold, true);
+        assert.equal(mobileBeforeVisual.playback, "paused");
+        assert.equal(mobileBeforeVisual.inView, "false");
+      }
+
+      // Header + Pause/Resume button stay aligned with zero horizontal overflow and stable height across toggle
+      const headingRow = page.locator("#features-heading").locator("..");
+      await headingRow.scrollIntoViewIfNeeded();
+      const rowHeightPlaying = (await headingRow.boundingBox()).height;
+      const toggle = page.locator("[data-demo-motion-toggle]");
+      await toggle.click();
+      const rowHeightPaused = (await headingRow.boundingBox()).height;
+      assert.ok(Math.abs(rowHeightPaused - rowHeightPlaying) <= 1, `Heading row shifted height at ${width}px`);
+      await toggle.click();
+
+      // Canvas demo stays within board bounds with zero overlap across the entire drag path
+      const canvasDemo = page.locator('[data-demo-kind="freeform-canvas"]');
+      await canvasDemo.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.locator('[data-demo-stage="freeform-canvas"][data-demo-playback="running"]').waitFor();
+      const boundsCheck = await page.evaluate(() => {
+        const board = document.querySelector('[data-demo-kind="freeform-canvas"]');
+        const peach = board.querySelector('[data-demo-canvas-note="peach"]');
+        const yellow = board.querySelector('[data-demo-canvas-note="yellow"]');
+        const sage = board.querySelector('[data-demo-canvas-note="sage"]');
+        const peachAnim = peach.getAnimations()[0];
+        const yellowAnim = yellow.getAnimations()[0];
+        if (!peachAnim || !yellowAnim) return { ok: false };
+
+        const duration = Number(peachAnim.effect.getComputedTiming().duration);
+        const samples = [0, 0.11, 0.22, 0.46, 0.61, 0.72].map((fraction) => {
+          peachAnim.currentTime = duration * fraction;
+          yellowAnim.currentTime = duration * fraction;
+          const b = board.getBoundingClientRect();
+          const p = peach.getBoundingClientRect();
+          const y = yellow.getBoundingClientRect();
+          const s = sage.getBoundingClientRect();
+          const sageVisible = s.width > 0 && s.height > 0;
+          return {
+            fraction,
+            inBoard: p.left >= b.left - 1 && p.right <= b.right + 1 && p.top >= b.top - 1 && p.bottom <= b.bottom + 1,
+            overlapsYellow: !(p.right <= y.left || p.left >= y.right || p.bottom <= y.top || p.top >= y.bottom),
+            overlapsSage: sageVisible
+              ? !(p.right <= s.left || p.left >= s.right || p.bottom <= s.top || p.top >= s.bottom)
+              : false,
+            yellowOverlapsSage: sageVisible
+              ? !(y.right <= s.left || y.left >= s.right || y.bottom <= s.top || y.top >= s.bottom)
+              : false,
+          };
+        });
+        return {
+          ok: true,
+          scrollWidth: document.documentElement.scrollWidth,
+          samples,
+        };
+      });
+      assert.equal(boundsCheck.ok, true);
+      assert.equal(boundsCheck.scrollWidth, width, `Horizontal overflow at ${width}px (${colorScheme})`);
+      for (const sample of boundsCheck.samples) {
+        assert.equal(sample.inBoard, true, `Peach note escaped board at ${width}px (${sample.fraction})`);
+        assert.equal(sample.overlapsYellow, false, `Peach overlapped Yellow at ${width}px (${sample.fraction})`);
+        assert.equal(sample.overlapsSage, false, `Peach overlapped Sage at ${width}px (${sample.fraction})`);
+        assert.equal(sample.yellowOverlapsSage, false, `Yellow overlapped Sage at ${width}px (${sample.fraction})`);
+      }
+    } finally {
+      await context.close();
+    }
   }
 });

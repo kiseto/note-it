@@ -22,6 +22,7 @@ import {
   NOTE_STATUS_META,
   nextNoteStatus,
 } from "@/components/notes/note-theme";
+import { ClickSpark, type ClickSparkHandle } from "@/components/public/click-spark";
 import { cn } from "@/lib/utils";
 
 interface DemoNote {
@@ -99,6 +100,7 @@ function clamp(value: number, min: number, max: number): number {
 
 export function WorkspaceShowcase() {
   const stageRef = React.useRef<HTMLDivElement | null>(null);
+  const clickSparkRef = React.useRef<ClickSparkHandle | null>(null);
   const [stageWidth, setStageWidth] = React.useState(920);
   const [notes, setNotes] = React.useState<DemoNote[]>(INITIAL_DEMO_NOTES);
   const [activeId, setActiveId] = React.useState<string | null>("demo-2");
@@ -192,18 +194,22 @@ export function WorkspaceShowcase() {
   );
 
   const handleAddNote = React.useCallback(
-    (explicitColor?: NoteColor) => {
+    (
+      explicitColor?: NoteColor,
+      originEvent?: React.MouseEvent<HTMLButtonElement>
+    ) => {
+      if (notes.length >= MAX_DEMO_NOTES) return;
+      const count = nextCounterRef.current++;
+      const color =
+        explicitColor ?? NOTE_COLORS[(count - 1) % NOTE_COLORS.length];
+      const newId = `demo-${count}`;
+
       setNotes((prev) => {
         if (prev.length >= MAX_DEMO_NOTES) return prev;
-        const count = nextCounterRef.current++;
-        const color =
-          explicitColor ?? NOTE_COLORS[(count - 1) % NOTE_COLORS.length];
         const currentMax = prev.reduce((max, item) => Math.max(max, item.zIndex), 0);
         const offset = (prev.length % 4) * 32;
         const x = clamp(120 + offset * 2, 12, maxXForStage);
         const y = clamp(68 + offset, 16, maxYForStage);
-        const newId = `demo-${count}`;
-        setActiveId(newId);
         return [
           ...prev,
           {
@@ -218,8 +224,26 @@ export function WorkspaceShowcase() {
           },
         ];
       });
+      setActiveId(newId);
+
+      if (originEvent && clickSparkRef.current) {
+        const sparkColors = [NOTE_COLOR_THEMES[color].swatch, "#FAF0B8", "#ffffff"];
+        if (originEvent.detail === 0) {
+          const rect = originEvent.currentTarget.getBoundingClientRect();
+          clickSparkRef.current.spark(
+            rect.left + rect.width / 2,
+            rect.top + rect.height / 2,
+            { colors: sparkColors, clientCoords: true }
+          );
+        } else {
+          clickSparkRef.current.spark(originEvent.clientX, originEvent.clientY, {
+            colors: sparkColors,
+            clientCoords: true,
+          });
+        }
+      }
     },
-    [maxXForStage, maxYForStage]
+    [maxXForStage, maxYForStage, notes.length]
   );
 
   const handleDeleteNote = React.useCallback((id: string) => {
@@ -372,36 +396,38 @@ export function WorkspaceShowcase() {
       aria-label="Interactive sticky-note workspace preview"
       className="mx-auto w-full max-w-5xl"
     >
-      <div
-        className="overflow-hidden rounded-2xl border shadow-2xl"
-        style={{
-          backgroundColor: "var(--pub-stage-bg)",
-          borderColor: "var(--pub-stage-border)",
-          color: "#f4f4f6",
-        }}
+      <ClickSpark
+        ref={clickSparkRef}
+        trigger="manual"
+        sparkSize={10}
+        sparkRadius={24}
+        sparkCount={8}
+        sparkWidth={2}
+        duration={380}
+        easing="ease-out"
+        sparkColor={["#FAF0B8", "#FAD8C4", "#D5ECD7", "#E2DAF9"]}
       >
+        <div
+          className="overflow-hidden rounded-2xl border shadow-2xl"
+          style={{
+            backgroundColor: "var(--pub-stage-bg)",
+            borderColor: "var(--pub-stage-border)",
+            color: "#f4f4f6",
+          }}
+        >
         {/* Mock workspace chrome mirroring real NoteCanvas header */}
         <div
+          data-preview-toolbar=""
           className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2.5 sm:px-4"
           style={{
             backgroundColor: "var(--pub-stage-chrome)",
             borderColor: "rgba(255, 255, 255, 0.09)",
           }}
         >
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex items-center gap-1.5" aria-hidden="true">
-              <span className="size-2.5 rounded-full bg-white/15" />
-              <span className="size-2.5 rounded-full bg-white/15" />
-              <span className="size-2.5 rounded-full bg-white/15" />
-            </div>
-            <span className="h-3.5 w-px bg-white/12" aria-hidden="true" />
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#FAF0B8]/25 bg-[#FAF0B8]/10 px-2 py-0.5 text-[11px] font-medium text-[#FAF0B8]">
-              Interactive preview
-            </span>
-            <span className="hidden text-xs text-white/55 sm:inline">
-              {notes.length} {notes.length === 1 ? "note" : "notes"} · In-memory
-              only
-            </span>
+          <div className="flex items-center gap-1.5" aria-hidden="true">
+            <span className="size-2.5 rounded-full bg-white/15" />
+            <span className="size-2.5 rounded-full bg-white/15" />
+            <span className="size-2.5 rounded-full bg-white/15" />
           </div>
 
           <div className="flex flex-wrap items-center gap-1 sm:flex-nowrap sm:gap-2">
@@ -417,7 +443,7 @@ export function WorkspaceShowcase() {
                     key={color}
                     type="button"
                     disabled={!canAddMore}
-                    onClick={() => handleAddNote(color)}
+                    onClick={(event) => handleAddNote(color, event)}
                     title={
                       canAddMore
                         ? `Add ${theme.label.toLowerCase()} demo note`
@@ -481,7 +507,7 @@ export function WorkspaceShowcase() {
             <button
               type="button"
               disabled={!canAddMore}
-              onClick={() => handleAddNote()}
+              onClick={(event) => handleAddNote(undefined, event)}
               className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-[#F5E9B8] px-2 text-xs whitespace-nowrap sm:px-2.5 font-medium text-[#1c1a12] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF0B8] disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Plus className="size-3.5" aria-hidden="true" />
@@ -526,7 +552,7 @@ export function WorkspaceShowcase() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleAddNote()}
+                  onClick={(event) => handleAddNote(undefined, event)}
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[#F5E9B8] px-3 text-xs font-medium text-[#1c1a12] hover:opacity-90"
                 >
                   <Plus className="size-3.5" aria-hidden="true" />
@@ -1001,6 +1027,7 @@ export function WorkspaceShowcase() {
           )}
         </div>
       </div>
+      </ClickSpark>
 
       <p className="mt-3 text-center text-xs text-[var(--pub-muted)]">
         This preview runs only in page memory.{" "}

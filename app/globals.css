@@ -185,6 +185,8 @@
   --pub-border: rgba(255, 255, 255, 0.11);
   --pub-border-strong: rgba(255, 255, 255, 0.18);
   --pub-dot: rgba(255, 255, 255, 0.09);
+  --pub-dot-subtle: rgba(255, 255, 255, 0.04);
+  --pub-dot-hero-boost: rgba(255, 255, 255, 0.052);
   --pub-dot-active: #e5cb90;
   --pub-logo-filter: invert(1);
   --pub-code-bg: rgba(255, 255, 255, 0.06);
@@ -197,6 +199,8 @@
   --pub-stage-bg: #151619;
   --pub-stage-chrome: rgba(28, 30, 35, 0.9);
   --pub-stage-border: rgba(255, 255, 255, 0.12);
+  --pub-positive: #6ee7b7;
+  --pub-positive-border: rgba(110, 231, 183, 0.34);
 
   color-scheme: dark;
   background-color: var(--pub-bg);
@@ -215,6 +219,8 @@
   --pub-border: rgba(24, 24, 27, 0.11);
   --pub-border-strong: rgba(24, 24, 27, 0.2);
   --pub-dot: rgba(24, 24, 27, 0.095);
+  --pub-dot-subtle: rgba(24, 24, 27, 0.045);
+  --pub-dot-hero-boost: rgba(24, 24, 27, 0.052);
   --pub-dot-active: #796343;
   --pub-logo-filter: none;
   --pub-code-bg: rgba(24, 24, 27, 0.06);
@@ -227,6 +233,8 @@
   --pub-stage-bg: #17181c;
   --pub-stage-chrome: rgba(28, 30, 35, 0.92);
   --pub-stage-border: rgba(24, 24, 27, 0.16);
+  --pub-positive: #166534;
+  --pub-positive-border: rgba(22, 101, 52, 0.3);
 
   /* Override shadcn semantic tokens inside light public surfaces */
   --background: #faf8f4;
@@ -262,6 +270,8 @@
     --pub-border: rgba(24, 24, 27, 0.11);
     --pub-border-strong: rgba(24, 24, 27, 0.2);
     --pub-dot: rgba(24, 24, 27, 0.095);
+    --pub-dot-subtle: rgba(24, 24, 27, 0.045);
+    --pub-dot-hero-boost: rgba(24, 24, 27, 0.052);
     --pub-dot-active: #796343;
     --pub-logo-filter: none;
     --pub-code-bg: rgba(24, 24, 27, 0.06);
@@ -274,6 +284,8 @@
     --pub-stage-bg: #17181c;
     --pub-stage-chrome: rgba(28, 30, 35, 0.92);
     --pub-stage-border: rgba(24, 24, 27, 0.16);
+    --pub-positive: #166534;
+    --pub-positive-border: rgba(22, 101, 52, 0.3);
 
     --background: #faf8f4;
     --foreground: #18181b;
@@ -321,6 +333,25 @@ html:has(.public-site[data-public-theme="light"]) {
   overflow: clip;
 }
 
+.public-site[data-public-route="landing"] {
+  background-image: radial-gradient(circle, var(--pub-dot-subtle) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: 0 calc(3.75rem + 1px);
+}
+
+.public-site[data-public-route="landing"] .public-footer {
+  border-top-width: 0;
+  border-top-style: none;
+}
+
+.public-landing-hero-dots {
+  background-image: radial-gradient(circle, var(--pub-dot-hero-boost) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: 0 0;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 72%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 72%, transparent 100%);
+}
+
 .public-spotlight {
   background-color: var(--pub-surface);
   border-color: var(--pub-border);
@@ -346,24 +377,32 @@ html:has(.public-site[data-public-theme="light"]) {
 }
 
 .public-note-stack-card {
-  z-index: -1;
-  transform: translate(var(--stack-x, 0), var(--stack-y, 0)) rotate(var(--stack-rotate, 0deg)) scale(var(--stack-scale, 1));
+  z-index: 4;
+  transform: translate3d(var(--stack-x, 0), var(--stack-y, 0), 0) rotate(var(--stack-rotate, 0deg)) scale(var(--stack-scale, 1));
 }
 
 .public-note-stack-card[data-depth="1"] {
-  z-index: -2;
-  --stack-x: 4px;
-  --stack-y: 13px;
-  --stack-rotate: 3deg;
-  --stack-scale: 0.97;
+  z-index: 3;
+  --stack-x: 10px;
+  --stack-y: 12px;
+  --stack-rotate: 2.8deg;
+  --stack-scale: 0.965;
 }
 
 .public-note-stack-card[data-depth="2"] {
-  z-index: -3;
-  --stack-x: -4px;
-  --stack-y: 23px;
-  --stack-rotate: -4deg;
+  z-index: 2;
+  --stack-x: -10px;
+  --stack-y: 22px;
+  --stack-rotate: -3.2deg;
   --stack-scale: 0.93;
+}
+
+.public-note-stack-card[data-depth="3"] {
+  z-index: 1;
+  --stack-x: 4px;
+  --stack-y: 30px;
+  --stack-rotate: 1.5deg;
+  --stack-scale: 0.895;
 }
 
 .public-note-stack-card[aria-hidden="true"] .public-note-stack-copy {
@@ -380,19 +419,143 @@ html:has(.public-site[data-public-theme="light"]) {
   }
 
   .public-note-stack-card {
-    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 260ms ease-out;
   }
 
   .public-note-stack-card[data-depth="0"] {
     --stack-x: var(--stack-drag, 0px);
+    --stack-rotate: var(--stack-tilt, 0deg);
   }
 
-  .public-note-stack:has(button:active) .public-note-stack-card[data-depth="0"] {
-    transition-duration: 80ms;
+  .public-note-stack[data-stack-dragging] .public-note-stack-card[data-depth="0"] {
+    transition-duration: 50ms;
+    --stack-scale: 1.015;
+  }
+
+  .public-note-stack[data-stack-dragging] .public-note-stack-card[data-depth="1"] {
+    --stack-y: calc(12px - var(--stack-lift, 0) * 6px);
+    --stack-scale: calc(0.965 + var(--stack-lift, 0) * 0.02);
   }
 
   .public-animated-content[data-revealed] {
-    animation: public-content-in 580ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: public-content-in 540ms cubic-bezier(0.22, 1, 0.36, 1) var(--reveal-delay, 0ms) both;
+  }
+
+  .public-animated-content[data-revealed] .public-feature-visual {
+    animation: public-feature-visual-in 520ms cubic-bezier(0.22, 1, 0.36, 1) 90ms both;
+  }
+
+  /* ========================================================================
+     "What you can do" miniature product demonstrations: calm, phase-locked
+     repeating CSS timelines gated on each visual's viewport visibility,
+     tab visibility, user Pause/Resume state, and prefers-reduced-motion.
+     ======================================================================== */
+
+  .public-demo-canvas-peach {
+    --canvas-drag-x: -10px;
+    --canvas-drag-y: -52px;
+  }
+
+  @media (min-width: 640px) {
+    .public-demo-canvas-peach {
+      --canvas-drag-x: -18px;
+      --canvas-drag-y: 56px;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .public-demo-canvas-peach {
+      --canvas-drag-x: -108px;
+      --canvas-drag-y: 54px;
+    }
+  }
+
+  .public-demo-stage[data-demo-playback="running"] {
+    --demo-play-state: running;
+  }
+
+  .public-demo-stage[data-demo-playback="paused"] {
+    --demo-play-state: paused;
+  }
+
+  /* 1. Freeform canvas (7.2s): lift & glide peach note A -> B -> A with yellow companion nudge */
+  .public-demo-stage[data-demo-playback] .public-demo-canvas-yellow {
+    animation: public-demo-canvas-yellow 7200ms ease-in-out 0ms infinite;
+  }
+
+  .public-demo-stage[data-demo-playback] .public-demo-canvas-peach {
+    animation: public-demo-canvas-peach 7200ms ease-in-out 0ms infinite;
+  }
+
+  .public-demo-stage[data-demo-playback] .public-demo-canvas-grip {
+    animation: public-demo-canvas-grip 7200ms ease-out 0ms infinite;
+  }
+
+  /* 2. List view (6.6s): prior rows make room, new To do appends, holds, then dissolves cleanly */
+  .public-demo-stage[data-demo-playback] .public-demo-list-row-existing-1 {
+    animation: public-demo-list-shift-1 6600ms ease-in-out 0ms infinite;
+  }
+
+  .public-demo-stage[data-demo-playback] .public-demo-list-row-existing-2 {
+    animation: public-demo-list-shift-2 6600ms ease-in-out 0ms infinite;
+  }
+
+  .public-demo-stage[data-demo-playback] .public-demo-list-row-entering {
+    animation: public-demo-list-enter 6600ms ease-in-out 0ms infinite;
+  }
+
+  /* 3. Autosave (6.4s): Saving… -> confirmed Saved -> calm hold -> next write (retry stays static) */
+  .public-demo-stage[data-demo-playback] .public-demo-save-saving {
+    animation: public-demo-save-pending 6400ms ease-out 0ms infinite;
+  }
+
+  .public-demo-stage[data-demo-playback] .public-demo-save-spinner {
+    animation: public-demo-save-spin 6400ms linear 0ms infinite;
+  }
+
+  .public-demo-stage[data-demo-playback] .public-demo-save-bar {
+    animation: public-demo-save-bar 6400ms ease-in-out 0ms infinite;
+  }
+
+  .public-demo-stage[data-demo-playback] .public-demo-save-saved {
+    animation: public-demo-save-confirm 6400ms ease-in-out 0ms infinite;
+  }
+
+  .public-demo-stage[data-demo-playback] .public-demo-save-check {
+    animation: public-demo-save-check 6400ms ease-in-out 0ms infinite;
+  }
+
+  /* 4. Backup & restore (6.8s): JSON preview -> sequential 4 counts -> additive restore -> dissolve */
+  .public-demo-stage[data-demo-playback] .public-demo-backup-file {
+    animation: public-demo-backup-file 6800ms ease-in-out 0ms infinite;
+  }
+
+  .public-demo-stage[data-demo-playback] .public-demo-backup-badge {
+    animation: public-demo-backup-badge 6800ms ease-in-out 0ms infinite;
+  }
+
+  .public-demo-stage[data-demo-playback] [data-demo-backup-stat="in-backup"] {
+    animation: public-demo-backup-stat-0 6800ms ease-in-out 0ms infinite;
+  }
+
+  .public-demo-stage[data-demo-playback] [data-demo-backup-stat="to-add"] {
+    animation: public-demo-backup-stat-add 6800ms ease-in-out 0ms infinite;
+  }
+
+  .public-demo-stage[data-demo-playback] [data-demo-backup-stat="already-saved"] {
+    animation: public-demo-backup-stat-2 6800ms ease-in-out 0ms infinite;
+  }
+
+  .public-demo-stage[data-demo-playback] [data-demo-backup-stat="conflicts"] {
+    animation: public-demo-backup-stat-3 6800ms ease-in-out 0ms infinite;
+  }
+
+  .public-demo-stage[data-demo-playback] .public-demo-backup-footer {
+    animation: public-demo-backup-footer 6800ms ease-in-out 0ms infinite;
+  }
+
+  .public-demo-stage[data-demo-playback] [class*="public-demo-"] {
+    animation-play-state: var(--demo-play-state, paused);
   }
 }
 
@@ -402,8 +565,206 @@ html:has(.public-site[data-public-theme="light"]) {
 }
 
 @keyframes public-content-in {
-  from { opacity: 0.36; transform: translateY(24px); }
+  from { opacity: 0.36; transform: translateY(20px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes public-feature-visual-in {
+  from { opacity: 0.55; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes public-demo-canvas-yellow {
+  0%, 10% { transform: translate3d(0, 0, 0) scale(1); }
+  16% { transform: translate3d(0, 2px, 0) scale(1.015); }
+  34%, 60% { transform: translate3d(0, 14px, 0) scale(1); }
+  66% { transform: translate3d(0, 12px, 0) scale(1.015); }
+  84%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes public-demo-canvas-peach {
+  0%, 6% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), var(--note-shadow);
+  }
+  11% {
+    transform: translate3d(0, -3px, 0) scale(1.035) rotate(-1.1deg);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.48), var(--note-shadow-dragging);
+  }
+  32% {
+    transform: translate3d(var(--canvas-drag-x), calc(var(--canvas-drag-y) - 2px), 0) scale(1.03) rotate(0.4deg);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45), var(--note-shadow-dragging);
+  }
+  38%, 56% {
+    transform: translate3d(var(--canvas-drag-x), var(--canvas-drag-y), 0) scale(1) rotate(0deg);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), var(--note-shadow);
+  }
+  61% {
+    transform: translate3d(var(--canvas-drag-x), calc(var(--canvas-drag-y) - 3px), 0) scale(1.035) rotate(1deg);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.48), var(--note-shadow-dragging);
+  }
+  82% {
+    transform: translate3d(0, -2px, 0) scale(1.03) rotate(-0.4deg);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45), var(--note-shadow-dragging);
+  }
+  88%, 100% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), var(--note-shadow);
+  }
+}
+
+@keyframes public-demo-canvas-grip {
+  0%, 7%, 38%, 57%, 88%, 100% { opacity: 0.55; }
+  11%, 32%, 61%, 82% { opacity: 0.95; }
+}
+
+@keyframes public-demo-list-shift-1 {
+  0%, 5% { transform: translate3d(0, 20px, 0); }
+  21%, 83% { transform: translate3d(0, 0, 0); }
+  95%, 100% { transform: translate3d(0, 20px, 0); }
+}
+
+@keyframes public-demo-list-shift-2 {
+  0%, 6.5% { transform: translate3d(0, 20px, 0); }
+  22.5%, 82% { transform: translate3d(0, 0, 0); }
+  94%, 100% { transform: translate3d(0, 20px, 0); }
+}
+
+@keyframes public-demo-list-enter {
+  0%, 13% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.96);
+    box-shadow: 0 0 0 0 rgba(250, 240, 184, 0);
+  }
+  25% {
+    opacity: 1;
+    transform: translate3d(0, -1px, 0) scale(1.01);
+    box-shadow: 0 0 0 2px rgba(250, 240, 184, 0.36);
+  }
+  31%, 73% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    box-shadow: 0 0 0 0 rgba(250, 240, 184, 0);
+  }
+  82% {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.985);
+    box-shadow: 0 0 0 0 rgba(250, 240, 184, 0);
+  }
+  94%, 100% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.96);
+    box-shadow: 0 0 0 0 rgba(250, 240, 184, 0);
+  }
+}
+
+@keyframes public-demo-save-pending {
+  0%, 28% { border-color: var(--pub-border-strong); }
+  36%, 90% { border-color: var(--pub-border); }
+  100% { border-color: var(--pub-border-strong); }
+}
+
+@keyframes public-demo-save-spin {
+  0%, 4% { transform: rotate(0deg); }
+  30%, 100% { transform: rotate(720deg); }
+}
+
+@keyframes public-demo-save-bar {
+  0%, 3% { opacity: 0.85; transform: scaleX(0.06); }
+  26% { opacity: 0.85; transform: scaleX(1); }
+  32%, 91% { opacity: 0; transform: scaleX(1); }
+  92% { opacity: 0; transform: scaleX(0.06); }
+  100% { opacity: 0.85; transform: scaleX(0.06); }
+}
+
+@keyframes public-demo-save-confirm {
+  0%, 26% {
+    opacity: 0.36;
+    transform: translate3d(0, 5px, 0) scale(0.985);
+    box-shadow: 0 0 0 0 rgba(151, 196, 157, 0);
+  }
+  36% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1.012);
+    box-shadow: 0 0 0 2px rgba(151, 196, 157, 0.42);
+  }
+  44%, 82% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    box-shadow: 0 0 0 0 rgba(151, 196, 157, 0);
+  }
+  94%, 100% {
+    opacity: 0.36;
+    transform: translate3d(0, 5px, 0) scale(0.985);
+    box-shadow: 0 0 0 0 rgba(151, 196, 157, 0);
+  }
+}
+
+@keyframes public-demo-save-check {
+  0%, 29% { opacity: 0.3; transform: scale(0.68); }
+  38% { opacity: 1; transform: scale(1.16); }
+  45%, 82% { opacity: 1; transform: scale(1); }
+  94%, 100% { opacity: 0.3; transform: scale(0.68); }
+}
+
+@keyframes public-demo-backup-file {
+  0%, 4% { opacity: 0.34; transform: translate3d(0, -8px, 0) scale(0.985); }
+  14%, 82% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  95%, 100% { opacity: 0.34; transform: translate3d(0, -8px, 0) scale(0.985); }
+}
+
+@keyframes public-demo-backup-badge {
+  0%, 10% { opacity: 0.35; transform: scale(0.92); border-color: var(--pub-border); }
+  16% { opacity: 1; transform: scale(1.04); border-color: var(--pub-border-strong); }
+  21%, 82% { opacity: 1; transform: scale(1); border-color: var(--pub-border); }
+  95%, 100% { opacity: 0.35; transform: scale(0.92); border-color: var(--pub-border); }
+}
+
+@keyframes public-demo-backup-stat-0 {
+  0%, 15% { opacity: 0.28; transform: translate3d(0, 7px, 0) scale(0.97); }
+  23%, 82% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  95%, 100% { opacity: 0.28; transform: translate3d(0, 7px, 0) scale(0.97); }
+}
+
+@keyframes public-demo-backup-stat-add {
+  0%, 19% {
+    opacity: 0.28;
+    transform: translate3d(0, 7px, 0) scale(0.97);
+    box-shadow: 0 0 0 0 rgba(110, 231, 183, 0);
+  }
+  27% {
+    opacity: 1;
+    transform: translate3d(0, -1px, 0) scale(1.03);
+    box-shadow: 0 0 0 2px var(--pub-positive-border);
+  }
+  33%, 82% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    box-shadow: 0 0 0 0 rgba(110, 231, 183, 0);
+  }
+  95%, 100% {
+    opacity: 0.28;
+    transform: translate3d(0, 7px, 0) scale(0.97);
+    box-shadow: 0 0 0 0 rgba(110, 231, 183, 0);
+  }
+}
+
+@keyframes public-demo-backup-stat-2 {
+  0%, 23% { opacity: 0.28; transform: translate3d(0, 7px, 0) scale(0.97); }
+  31%, 82% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  95%, 100% { opacity: 0.28; transform: translate3d(0, 7px, 0) scale(0.97); }
+}
+
+@keyframes public-demo-backup-stat-3 {
+  0%, 27% { opacity: 0.28; transform: translate3d(0, 7px, 0) scale(0.97); }
+  35%, 82% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  95%, 100% { opacity: 0.28; transform: translate3d(0, 7px, 0) scale(0.97); }
+}
+
+@keyframes public-demo-backup-footer {
+  0%, 33% { opacity: 0.34; transform: translate3d(0, 5px, 0); }
+  42%, 82% { opacity: 1; transform: translate3d(0, 0, 0); }
+  95%, 100% { opacity: 0.34; transform: translate3d(0, 5px, 0); }
 }
 
 .public-logo {
