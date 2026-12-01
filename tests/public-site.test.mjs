@@ -47,6 +47,8 @@ test("public navigation and preview leave the workspace and notes storage untouc
     }
     await page.locator('[data-demo-kind="list-view"]').scrollIntoViewIfNeeded();
     await page.locator('[data-demo-kind="list-view"][data-demo-list-state="running"]').waitFor();
+    await page.locator('[data-demo-kind="autosave-backup"]').scrollIntoViewIfNeeded();
+    await page.locator('[data-demo-kind="autosave-backup"][data-demo-autosave-state="running"]').waitFor();
     await page.locator("[data-closing-cta]").scrollIntoViewIfNeeded();
     await page.locator("[data-closing-cta]").hover();
 
@@ -143,12 +145,12 @@ for (const width of [320, 800]) {
       assert.equal(await sparkRoot.getAttribute("data-click-spark-count"), "0");
       await preview.getByRole("button", { name: "Reset preview notes" }).click();
 
-      // Open editorial feature showcase keeps all 4 demonstrations legible with zero motion under reduced motion
+      // Open editorial feature showcase keeps all 3 demonstrations legible with zero motion under reduced motion
       assert.equal(await page.locator("[data-magic-bento], [data-magic-bento-card]").count(), 0);
       const showcase = page.locator("[data-feature-showcase]");
       await showcase.scrollIntoViewIfNeeded();
       const featureItems = showcase.locator("[data-feature-item]");
-      assert.equal(await featureItems.count(), 4);
+      assert.equal(await featureItems.count(), 3);
       const reducedFeatureStyles = await showcase.locator(".public-animated-content").evaluateAll((elements) =>
         elements.map((el) => {
           const style = getComputedStyle(el);
@@ -175,7 +177,7 @@ for (const width of [320, 800]) {
       );
       const reducedDemoParts = await showcase
         .locator(
-          '[data-demo-canvas-world], [data-demo-canvas-note="peach"], [data-demo-canvas-note="yellow"], [data-demo-list-note="yellow"], [data-demo-list-note="peach"], [data-demo-list-note="sage"], [data-demo-save-spinner], [data-demo-save-step="saved"], [data-demo-backup-file], [data-demo-backup-stat="to-add"], [data-demo-backup-footer]'
+          '[data-demo-canvas-world], [data-demo-canvas-note="peach"], [data-demo-canvas-note="yellow"], [data-demo-list-note="yellow"], [data-demo-list-note="peach"], [data-demo-list-note="sage"], [data-demo-autosave-note="yellow"], [data-demo-autosave-note="peach"], [data-demo-autosave-note="sage"], [data-demo-static-backup-pill]'
         )
         .evaluateAll((elements) =>
           elements.map((el) => {
@@ -188,7 +190,7 @@ for (const width of [320, 800]) {
             };
           })
         );
-      assert.equal(reducedDemoParts.length, 11);
+      assert.equal(reducedDemoParts.length, 10);
       assert.ok(
         reducedDemoParts.every(
           (part) =>
@@ -198,6 +200,29 @@ for (const width of [320, 800]) {
             part.activeAnimations === 0
         )
       );
+      const reducedAutosave = await showcase.locator('[data-demo-kind="autosave-backup"]').evaluate((board) => {
+        const cursor = board.querySelector("[data-demo-autosave-cursor]");
+        return {
+          state: board.getAttribute("data-demo-autosave-state"),
+          phase: board.getAttribute("data-demo-phase"),
+          saveStatus: board.getAttribute("data-demo-save-status"),
+          noteCount: board.getAttribute("data-demo-note-count"),
+          dialogView: board.getAttribute("data-demo-dialog-view"),
+          cursorMode: cursor?.getAttribute("data-demo-cursor-mode"),
+          cursorOpacity: cursor ? getComputedStyle(cursor).opacity : null,
+          yellowBody: board.querySelector("[data-demo-autosave-body-text]")?.textContent,
+          boardCursor: getComputedStyle(board).cursor,
+        };
+      });
+      assert.equal(reducedAutosave.state, "static");
+      assert.equal(reducedAutosave.phase, "static");
+      assert.equal(reducedAutosave.saveStatus, "saved");
+      assert.equal(reducedAutosave.noteCount, "3");
+      assert.equal(reducedAutosave.dialogView, "closed");
+      assert.equal(reducedAutosave.cursorMode, "hidden");
+      assert.equal(reducedAutosave.cursorOpacity, "0");
+      assert.equal(reducedAutosave.yellowBody, "Pack notes");
+      assert.notEqual(reducedAutosave.boardCursor, "none");
       const reducedList = await showcase.locator('[data-demo-kind="list-view"]').evaluate((board) => {
         const cursor = board.querySelector("[data-demo-list-cursor]");
         return {
@@ -248,7 +273,7 @@ for (const width of [320, 800]) {
       const reducedStagePlaybacks = await showcase
         .locator("[data-demo-stage]")
         .evaluateAll((stages) => stages.map((el) => el.getAttribute("data-demo-playback")));
-      assert.deepEqual(reducedStagePlaybacks, [null, null, null, null]);
+      assert.deepEqual(reducedStagePlaybacks, [null, null, null]);
 
       // AnimatedContent & refined Stack respect reduced motion without peeking rear text
       const stackSection = page.locator('section[aria-labelledby="stack-heading"]');
@@ -457,12 +482,12 @@ for (const colorScheme of ["dark", "light"]) {
       const showcase = page.locator("[data-feature-showcase]");
       await showcase.scrollIntoViewIfNeeded();
       const items = showcase.locator("[data-feature-item]");
-      assert.equal(await items.count(), 4);
+      assert.equal(await items.count(), 3);
 
       const canvasItem = showcase.locator('[data-feature-item="freeform-canvas"]');
       const listItem = showcase.locator('[data-feature-item="list-view"]');
-      const saveItem = showcase.locator('[data-feature-item="save-feedback"]');
-      const backupItem = showcase.locator('[data-feature-item="backup-restore"]');
+      const autosaveItem = showcase.locator('[data-feature-item="autosave-backup"]');
+      assert.equal(await showcase.locator('[data-feature-item="save-feedback"], [data-feature-item="backup-restore"]').count(), 0);
 
       // Verify open editorial alternating desktop composition without outer card chrome
       const itemGeometry = await items.evaluateAll((elements) =>
@@ -491,7 +516,7 @@ for (const colorScheme of ["dark", "light"]) {
         }
       }
 
-      // Verify Freeform Canvas & List View both use matching ~30/70 (and 70/30) desktop tracks with identical stage geometry
+      // Verify Freeform Canvas, List View, and Autosave & Backup all share exact ~30/70 desktop tracks and identical stage chrome/geometry
       const prominentRowMetrics = await showcase.evaluate((root) => {
         const measureRow = (id, demoKind) => {
           const item = root.querySelector(`[data-feature-item="${id}"]`);
@@ -512,16 +537,16 @@ for (const colorScheme of ["dark", "light"]) {
             boardCursor: boardStyle.cursor,
           };
         };
-        const saveBoardBox = root.querySelector('[data-demo-kind="save-feedback"]').getBoundingClientRect();
         return {
           canvas: measureRow("freeform-canvas", "freeform-canvas"),
           list: measureRow("list-view", "list-view"),
-          saveBoardHeight: saveBoardBox.height,
+          autosave: measureRow("autosave-backup", "autosave-backup"),
         };
       });
       for (const [label, metrics] of [
         ["freeform-canvas", prominentRowMetrics.canvas],
         ["list-view", prominentRowMetrics.list],
+        ["autosave-backup", prominentRowMetrics.autosave],
       ]) {
         assert.ok(
           metrics.copyShare >= 0.27 && metrics.copyShare <= 0.33,
@@ -535,18 +560,30 @@ for (const colorScheme of ["dark", "light"]) {
         assert.ok(metrics.boardHeight >= 400, `${label}: Expected prominent height >= 400px, got ${metrics.boardHeight}`);
         assert.notEqual(metrics.boardCursor, "none");
       }
-      assert.ok(
-        Math.abs(prominentRowMetrics.list.boardWidth - prominentRowMetrics.canvas.boardWidth) <= 1,
-        `List width (${prominentRowMetrics.list.boardWidth}) must match Canvas width (${prominentRowMetrics.canvas.boardWidth})`
-      );
-      assert.ok(
-        Math.abs(prominentRowMetrics.list.boardHeight - prominentRowMetrics.canvas.boardHeight) <= 1,
-        `List height (${prominentRowMetrics.list.boardHeight}) must match Canvas height (${prominentRowMetrics.canvas.boardHeight})`
-      );
-      assert.equal(prominentRowMetrics.list.borderRadius, prominentRowMetrics.canvas.borderRadius);
-      assert.equal(prominentRowMetrics.list.borderWidth, prominentRowMetrics.canvas.borderWidth);
-      assert.equal(prominentRowMetrics.list.boxShadow, prominentRowMetrics.canvas.boxShadow);
-      assert.ok(prominentRowMetrics.saveBoardHeight <= 260, "Save feedback demo height should remain unchanged");
+      for (const [label, metrics] of [
+        ["list-view", prominentRowMetrics.list],
+        ["autosave-backup", prominentRowMetrics.autosave],
+      ]) {
+        assert.ok(
+          Math.abs(metrics.boardWidth - prominentRowMetrics.canvas.boardWidth) <= 1,
+          `${label} width (${metrics.boardWidth}) must match Canvas width (${prominentRowMetrics.canvas.boardWidth})`
+        );
+        assert.ok(
+          Math.abs(metrics.boardHeight - prominentRowMetrics.canvas.boardHeight) <= 1,
+          `${label} height (${metrics.boardHeight}) must match Canvas height (${prominentRowMetrics.canvas.boardHeight})`
+        );
+        assert.equal(metrics.borderRadius, prominentRowMetrics.canvas.borderRadius);
+        assert.equal(metrics.borderWidth, prominentRowMetrics.canvas.borderWidth);
+        assert.equal(metrics.boxShadow, prominentRowMetrics.canvas.boxShadow);
+      }
+
+      await page.evaluate(() => document.fonts.ready);
+      const clippedRestoreLabels = await autosaveItem.locator("[data-demo-preview-stat] p:first-child")
+        .evaluateAll((labels) => labels
+          .filter((label) => label.scrollWidth > label.clientWidth)
+          .map((label) => label.textContent.trim())
+        );
+      assert.deepEqual(clippedRestoreLabels, [], "Restore preview stat labels must fit without truncation");
 
       // Verify accurate product demonstration content
       assert.match(await canvasItem.textContent(), /Freeform canvas/);
@@ -555,11 +592,15 @@ for (const colorScheme of ["dark", "light"]) {
       assert.match(await listItem.textContent(), /From scattered thoughts to a clear list/);
       assert.match(await listItem.textContent(), /Switch between a freeform canvas and an organized list without losing your notes or their original positions\./);
       assert.match(await listItem.textContent(), /In progress/);
-      assert.match(await saveItem.textContent(), /Saving…/);
-      assert.match(await saveItem.textContent(), /Saved/);
-      assert.match(await saveItem.textContent(), /Try again/);
-      assert.match(await backupItem.textContent(), /note-it-backup-2026-12-01\.json/);
-      assert.match(await backupItem.textContent(), /Additive/);
+      const autosaveCopyText = (await autosaveItem.locator("[data-feature-copy]").textContent()) ?? "";
+      assert.match(autosaveCopyText, /Your thoughts\. Your data\./);
+      assert.match(
+        autosaveCopyText,
+        /Your notes save automatically as you work\. Create a portable backup whenever you need one, and take your ideas with you\./
+      );
+      assert.doesNotMatch(autosaveCopyText, /sync|cloud|automatic backup/i);
+      assert.match(await autosaveItem.textContent(), /note-it-backup-2026-12-02\.json/);
+      assert.match(await autosaveItem.textContent(), /Backup & restore/);
 
       // Verify heading and body contrast >= 4.5:1 directly against the landing canvas background
       const contrast = await items.evaluateAll((elements) => {
@@ -684,7 +725,7 @@ test("landing page feature showcase and continuous backdrop stay immediately leg
     const page = await context.newPage();
     await page.goto(origin.href);
     const items = page.locator("[data-feature-showcase] [data-feature-item]");
-    assert.equal(await items.count(), 4);
+    assert.equal(await items.count(), 3);
     const styles = await page.locator("[data-feature-showcase] .public-animated-content").evaluateAll((elements) =>
       elements.map((el) => ({
         opacity: getComputedStyle(el).opacity,
@@ -694,7 +735,7 @@ test("landing page feature showcase and continuous backdrop stay immediately leg
     assert.ok(styles.every((entry) => entry.opacity === "1" && entry.transform === "none"));
     const noJsDemoParts = await page
       .locator(
-        '[data-feature-showcase] :is([data-demo-canvas-world], [data-demo-canvas-note="yellow"], [data-demo-canvas-note="peach"], [data-demo-canvas-note="sage"], [data-demo-list-note="yellow"], [data-demo-list-note="peach"], [data-demo-list-note="sage"], [data-demo-save-step="saved"], [data-demo-backup-file], [data-demo-backup-stat="to-add"], [data-demo-backup-footer])'
+        '[data-feature-showcase] :is([data-demo-canvas-world], [data-demo-canvas-note="yellow"], [data-demo-canvas-note="peach"], [data-demo-canvas-note="sage"], [data-demo-list-note="yellow"], [data-demo-list-note="peach"], [data-demo-list-note="sage"], [data-demo-autosave-note="yellow"], [data-demo-autosave-note="peach"], [data-demo-autosave-note="sage"], [data-demo-static-backup-pill])'
       )
       .evaluateAll((elements) =>
         elements.map((el) => ({
@@ -704,6 +745,18 @@ test("landing page feature showcase and continuous backdrop stay immediately leg
       );
     assert.equal(noJsDemoParts.length, 11);
     assert.ok(noJsDemoParts.every((entry) => entry.opacity === "1" && entry.transform === "none"));
+    const noJsAutosaveStage = await page.locator('[data-demo-kind="autosave-backup"]').evaluate((board) => ({
+      cursorOpacity: getComputedStyle(board.querySelector("[data-demo-autosave-cursor]")).opacity,
+      saveStatus: board.getAttribute("data-demo-save-status"),
+      noteCount: board.getAttribute("data-demo-note-count"),
+      dialogView: board.getAttribute("data-demo-dialog-view"),
+      yellowBody: board.querySelector("[data-demo-autosave-body-text]")?.textContent,
+    }));
+    assert.equal(noJsAutosaveStage.cursorOpacity, "0");
+    assert.equal(noJsAutosaveStage.saveStatus, "saved");
+    assert.equal(noJsAutosaveStage.noteCount, "3");
+    assert.equal(noJsAutosaveStage.dialogView, "closed");
+    assert.equal(noJsAutosaveStage.yellowBody, "Pack notes");
     const noJsListStage = await page.locator('[data-demo-kind="list-view"]').evaluate((board) => ({
       cursorOpacity: getComputedStyle(board.querySelector("[data-demo-list-cursor]")).opacity,
       yellowStatus: board.querySelector("[data-demo-status-badge]")?.textContent?.trim(),
@@ -728,19 +781,20 @@ test("landing page feature showcase and continuous backdrop stay immediately leg
     const noJsStagePlaybacks = await page
       .locator("[data-feature-showcase] [data-demo-stage]")
       .evaluateAll((stages) => stages.map((el) => el.getAttribute("data-demo-playback")));
-    assert.deepEqual(noJsStagePlaybacks, [null, null, null, null]);
+    assert.deepEqual(noJsStagePlaybacks, [null, null, null]);
     const showcaseText = (await page.locator("[data-feature-showcase]").textContent()) ?? "";
     for (const expected of [
       "Shelf layout",
       "Morning priorities",
-      "Saving…",
+      "Sprint checklist",
       "Saved",
-      "Try again",
+      "Backup",
+      "note-it-backup-2026-12-02.json",
       "In backup",
       "To add",
       "Already saved",
       "Conflicts",
-      "Additive restore in one transaction",
+      "Confirm restore",
     ]) {
       assert.ok(showcaseText.includes(expected), `Expected no-JS demo copy to include "${expected}"`);
     }
@@ -1022,7 +1076,7 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
     // Off-screen demos start paused at t=0 and do not advance before scrolling into view
     await page.waitForFunction(() => {
       const stages = [...document.querySelectorAll("[data-feature-showcase] [data-demo-stage]")];
-      return stages.length === 4 && stages.every((el) => el.getAttribute("data-demo-playback") === "paused");
+      return stages.length === 3 && stages.every((el) => el.getAttribute("data-demo-playback") === "paused");
     });
     const initialStates = await page.locator("[data-feature-showcase] [data-demo-stage]").evaluateAll((stages) =>
       stages.map((el) => {
@@ -1054,14 +1108,15 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
             worldTransform: null,
           };
         }
-        const anim = el.querySelector('[class*="public-demo-"]')?.getAnimations()[0];
+        const board = el.querySelector('[data-demo-kind="autosave-backup"]');
+        const cursor = el.querySelector("[data-demo-autosave-cursor]");
         return {
           id,
           inView: el.getAttribute("data-demo-in-view"),
           playback: el.getAttribute("data-demo-playback"),
-          playState: anim?.playState ?? null,
-          currentTime: anim?.currentTime ?? null,
-          cursorMode: null,
+          playState: board?.getAttribute("data-demo-autosave-state") ?? null,
+          currentTime: parseFloat(board?.getAttribute("data-demo-time") ?? "-1"),
+          cursorMode: cursor?.getAttribute("data-demo-cursor-mode") ?? null,
           worldTransform: null,
         };
       })
@@ -1077,6 +1132,8 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
     assert.equal(initialCanvas?.worldTransform, "none");
     const initialList = initialStates.find((s) => s.id === "list-view");
     assert.equal(initialList?.cursorMode, "hidden");
+    const initialAutosave = initialStates.find((s) => s.id === "autosave-backup");
+    assert.equal(initialAutosave?.cursorMode, "hidden");
 
     // Demos never introduce faux interactive/focusable controls inside visual stages
     assert.equal(
@@ -1934,70 +1991,523 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
     await page.setViewportSize({ width: 1280, height: 840 });
     await scrollDemoIntoView("list-view");
 
-    // Demo 3: Autosave — Saving… -> Saved repeating cycle, retry static, hidden-tab visibility pause
-    await scrollDemoIntoView("save-feedback");
-    await page.locator('[data-demo-stage="save-feedback"][data-demo-playback="running"]').waitFor();
-    const saveLoop = await page.evaluate(async () => {
-      const root = document.querySelector('[data-demo-kind="save-feedback"]');
-      const spinner = root.querySelector("[data-demo-save-spinner]");
-      const bar = root.querySelector("[data-demo-save-bar]");
-      const saved = root.querySelector('[data-demo-save-step="saved"]');
-      const check = root.querySelector("[data-demo-save-check]");
-      const errorRow = root.querySelector('[data-demo-save-step="error"]');
-      const anims = [spinner, bar, saved, check].map((el) => el.getAnimations()[0]);
-      if (anims.some((a) => !a)) return { ok: false };
-
-      const duration = Number(anims[0].effect.getComputedTiming().duration);
-      const setAll = (timeMs) => {
-        for (const a of anims) a.currentTime = timeMs;
+    // Demo 3: Combined Autosave & Backup — 14.4s GSAP choreography with typing, Saving…/Saved, simulated browser reload, export (Download started), separate fresh workspace, restore preview (3/3/0/0), Confirm restore to original positions, zero side effects & seamless wrap
+    const isolationEvents = { downloads: 0, fileChoosers: 0, navigations: 0 };
+    page.on("download", () => { isolationEvents.downloads += 1; });
+    page.on("filechooser", () => { isolationEvents.fileChoosers += 1; });
+    page.on("framenavigated", () => { isolationEvents.navigations += 1; });
+    await page.evaluate(() => {
+      window.__autosaveIsolation = {
+        idbOpens: 0,
+        objectUrls: 0,
+        anchorDownloads: 0,
+        filePickers: 0,
+        historyPushes: 0,
       };
-
-      setAll(duration * 0.14);
-      const savingPhase = {
-        spinnerTransform: getComputedStyle(spinner).transform,
-        barOpacity: parseFloat(getComputedStyle(bar).opacity),
-        savedOpacity: parseFloat(getComputedStyle(saved).opacity),
+      const origOpen = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function (...args) {
+        window.__autosaveIsolation.idbOpens += 1;
+        return origOpen.apply(this, args);
       };
-
-      setAll(duration * 0.56);
-      const savedHold = {
-        barOpacity: parseFloat(getComputedStyle(bar).opacity),
-        savedOpacity: parseFloat(getComputedStyle(saved).opacity),
-        checkOpacity: parseFloat(getComputedStyle(check).opacity),
+      const origCreateObjectURL = URL.createObjectURL;
+      URL.createObjectURL = function (...args) {
+        window.__autosaveIsolation.objectUrls += 1;
+        return origCreateObjectURL.apply(this, args);
       };
-
-      setAll(duration + duration * 0.56);
-      const cycle2Hold = {
-        savedOpacity: parseFloat(getComputedStyle(saved).opacity),
+      const origAnchorClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function (...args) {
+        if (this.hasAttribute("download")) window.__autosaveIsolation.anchorDownloads += 1;
+        return origAnchorClick.apply(this, args);
       };
-
-      setAll(duration + duration * 0.12);
-      const c2Before = Number(anims[0].currentTime);
-      await new Promise((resolve) => setTimeout(resolve, 180));
-      const c2After = Number(anims[0].currentTime);
-
-      return {
-        ok: true,
-        iterations: anims.map((a) => a.effect.getComputedTiming().iterations),
-        savingPhase,
-        savedHold,
-        cycle2Hold,
-        cycle2Advanced: c2After > c2Before + 40 && c2After > duration,
-        errorAnimations: errorRow.getAnimations().length,
+      if (typeof window.showOpenFilePicker === "function") {
+        const origPicker = window.showOpenFilePicker;
+        window.showOpenFilePicker = function (...args) {
+          window.__autosaveIsolation.filePickers += 1;
+          return origPicker.apply(this, args);
+        };
+      }
+      const origPushState = history.pushState;
+      history.pushState = function (...args) {
+        window.__autosaveIsolation.historyPushes += 1;
+        return origPushState.apply(this, args);
       };
     });
-    assert.equal(saveLoop.ok, true);
-    assert.deepEqual(saveLoop.iterations, [Infinity, Infinity, Infinity, Infinity]);
-    assert.notEqual(saveLoop.savingPhase.spinnerTransform, "none");
-    assert.ok(saveLoop.savingPhase.barOpacity > 0.5);
-    assert.ok(saveLoop.savingPhase.savedOpacity < 0.5);
-    assert.equal(saveLoop.savedHold.barOpacity, 0);
-    assert.ok(saveLoop.savedHold.savedOpacity > 0.99 && saveLoop.savedHold.checkOpacity > 0.99);
-    assert.ok(saveLoop.cycle2Hold.savedOpacity > 0.99);
-    assert.equal(saveLoop.cycle2Advanced, true);
-    assert.equal(saveLoop.errorAnimations, 0);
 
-    // Hidden tab pauses currently visible demo and resumes when tab becomes visible again
+    await scrollDemoIntoView("autosave-backup");
+    await page.locator('[data-demo-stage="autosave-backup"][data-demo-playback="running"]').waitFor();
+    await page.locator('[data-demo-kind="autosave-backup"][data-demo-autosave-state="running"]').waitFor();
+
+    const autosaveChoreography = await page.evaluate(async () => {
+      const board = document.querySelector('[data-demo-kind="autosave-backup"]');
+      const surface = board.querySelector("[data-demo-autosave-surface]");
+      const browserBar = board.querySelector("[data-demo-browser-bar]");
+      const workspaceHeader = board.querySelector("[data-demo-workspace-header]");
+      const reloadBtn = board.querySelector("[data-demo-browser-reload]");
+      const reloadProgress = board.querySelector("[data-demo-reload-progress]");
+      const backupBtn = board.querySelector("[data-demo-backup-btn]");
+      const saveStatusPill = board.querySelector("[data-demo-save-status-pill]");
+      const saveSpinner = board.querySelector("[data-demo-save-spinner]");
+      const yellow = board.querySelector('[data-demo-autosave-note="yellow"]');
+      const peach = board.querySelector('[data-demo-autosave-note="peach"]');
+      const sage = board.querySelector('[data-demo-autosave-note="sage"]');
+      const editable = board.querySelector("[data-demo-autosave-editable]");
+      const bodyTextEl = board.querySelector("[data-demo-autosave-body-text]");
+      const caretEl = board.querySelector("[data-demo-autosave-caret]");
+      const emptyWorkspace = board.querySelector("[data-demo-empty-workspace]");
+      const dialog = board.querySelector("[data-demo-backup-dialog]");
+      const downloadBtn = board.querySelector("[data-demo-download-btn]");
+      const downloadStartedRow = board.querySelector("[data-demo-download-started]");
+      const downloadChip = board.querySelector("[data-demo-download-file]");
+      const chooseFileBtn = board.querySelector("[data-demo-choose-file-btn]");
+      const filePicker = board.querySelector("[data-demo-file-picker]");
+      const filePickerRow = board.querySelector("[data-demo-file-picker-row]");
+      const previewFilename = board.querySelector("[data-demo-preview-filename]");
+      const confirmRestoreBtn = board.querySelector("[data-demo-confirm-restore-btn]");
+      const cursor = board.querySelector("[data-demo-autosave-cursor]");
+      const pressRing = board.querySelector("[data-demo-autosave-press-ring]");
+
+      const noteRefs = { yellow, peach, sage };
+      const phasesSeen = new Set();
+      const cursorModesSeen = new Set();
+      const typedLengthsSeen = new Set();
+      let sameDomNodesAlways = true;
+      let startRects = null;
+      let postReloadRects = null;
+      let postRestoreRects = null;
+      let maxRingOpacity = 0;
+      let sawFieldFocusRing = false;
+      let sawVisibleCaret = false;
+      let sawSavingWithSpinner = false;
+      let sawSavedWithCheck = false;
+      let sawReloadSweep = false;
+      let reloadButtonDistinctFromHeader =
+        browserBar.contains(reloadBtn) && !workspaceHeader.contains(reloadBtn);
+      let sawReloadPreservedData = false;
+      let sawBackupDialogExport = false;
+      let sawDownloadStartedNotComplete = false;
+      let exportedFilename = null;
+      let sawEmergingDownloadChip = false;
+      let sawFreshEmptyWorkspace = false;
+      let sawNoNewBoardOrDeleteText = true;
+      let pickerFilename = null;
+      let previewFilenameText = null;
+      let previewCounts = null;
+      let sawRestoredDialogFeedback = false;
+      let sawRestoredNotesWithReminder = false;
+      let sawRestoredHeaderFeedback = false;
+      let sawResetText = false;
+      let maxResetGeometryShift = 0;
+      let sawCycle2Wrap = false;
+      let containmentFailure = null;
+      const hotspotHits = {
+        field: false,
+        reload: false,
+        backupExport: false,
+        download: false,
+        backupRestore: false,
+        chooseFile: false,
+        filePickerRow: false,
+        confirmRestore: false,
+      };
+      const boardCursorValue = getComputedStyle(board).cursor;
+
+      const relRect = (el, base) => {
+        const r = el.getBoundingClientRect();
+        return {
+          left: r.left - base.left,
+          top: r.top - base.top,
+          width: r.width,
+          height: r.height,
+          right: r.right - base.left,
+          bottom: r.bottom - base.top,
+        };
+      };
+      const cursorInside = (cx, cy, box, pad = 4) =>
+        cx >= box.left - pad && cx <= box.right + pad && cy >= box.top - pad && cy <= box.bottom + pad;
+
+      await new Promise((resolve) => {
+        const deadline = performance.now() + 20000;
+        const step = () => {
+          const phase = board.getAttribute("data-demo-phase") ?? "";
+          const time = parseFloat(board.getAttribute("data-demo-time") ?? "0");
+          const cycle = parseInt(board.getAttribute("data-demo-cycle") ?? "0", 10);
+          const saveStatus = board.getAttribute("data-demo-save-status") ?? "";
+          const dialogView = board.getAttribute("data-demo-dialog-view") ?? "";
+          const workspaceContext = board.getAttribute("data-demo-workspace-context") ?? "";
+          const noteCount = board.getAttribute("data-demo-note-count") ?? "";
+          const cursorMode = cursor.getAttribute("data-demo-cursor-mode") ?? "";
+          const cursorX = parseFloat(cursor.getAttribute("data-demo-cursor-x") ?? "0");
+          const cursorY = parseFloat(cursor.getAttribute("data-demo-cursor-y") ?? "0");
+
+          if (phase) phasesSeen.add(phase);
+          if (cursorMode) cursorModesSeen.add(cursorMode);
+
+          if (
+            board.querySelector('[data-demo-autosave-note="yellow"]') !== noteRefs.yellow ||
+            board.querySelector('[data-demo-autosave-note="peach"]') !== noteRefs.peach ||
+            board.querySelector('[data-demo-autosave-note="sage"]') !== noteRefs.sage
+          ) {
+            sameDomNodesAlways = false;
+          }
+
+          const bRect = board.getBoundingClientRect();
+          const sRect = surface.getBoundingClientRect();
+          const yRect = relRect(yellow, sRect);
+          const pRect = relRect(peach, sRect);
+          const gRect = relRect(sage, sRect);
+          const ringOp = parseFloat(getComputedStyle(pressRing).opacity);
+          maxRingOpacity = Math.max(maxRingOpacity, ringOp);
+
+          // Cursor must always remain inside stage bounds
+          if (cursorMode !== "hidden" && (cursorX < 0 || cursorX > bRect.width || cursorY < 0 || cursorY > bRect.height)) {
+            containmentFailure = { reason: "cursor-out-of-bounds", phase, cursorX, cursorY };
+          }
+
+          if (!startRects && phase === "canvas-rest" && cycle === 0) {
+            startRects = { yellow: yRect, peach: pRect, sage: gRect };
+          }
+
+          if (phase === "focus-note") {
+            if (cursorInside(cursorX, cursorY, relRect(editable, bRect), 6)) {
+              hotspotHits.field = true;
+            }
+          }
+
+          if (phase === "focus-note" || phase === "type-reminder") {
+            if (getComputedStyle(editable).boxShadow !== "none") sawFieldFocusRing = true;
+            if (parseFloat(getComputedStyle(caretEl).opacity) > 0.5) sawVisibleCaret = true;
+            typedLengthsSeen.add((bodyTextEl.textContent ?? "").length);
+            if (
+              saveStatus === "saving" &&
+              saveStatusPill.textContent?.includes("Saving…") &&
+              getComputedStyle(saveSpinner).display !== "none"
+            ) {
+              sawSavingWithSpinner = true;
+            }
+          }
+
+          if (phase === "autosave-confirm") {
+            if (saveStatus === "saved" && saveStatusPill.textContent?.includes("Saved")) {
+              sawSavedWithCheck = true;
+            }
+          }
+
+          if (phase === "click-reload") {
+            if (cursorInside(cursorX, cursorY, relRect(reloadBtn, bRect), 5)) {
+              hotspotHits.reload = true;
+            }
+          }
+
+          if (phase === "browser-reload") {
+            if (parseFloat(getComputedStyle(reloadProgress).opacity) > 0.2) {
+              sawReloadSweep = true;
+            }
+            if (time >= 4.74) {
+              postReloadRects = { yellow: yRect, peach: pRect, sage: gRect };
+              if (
+                bodyTextEl.textContent === "Pack notes + call Alex" &&
+                yellow.getAttribute("data-note-color") === "yellow" &&
+                yellow.getAttribute("data-note-status") === "todo" &&
+                peach.getAttribute("data-note-color") === "peach" &&
+                peach.getAttribute("data-note-status") === "in_progress" &&
+                sage.getAttribute("data-note-color") === "sage" &&
+                sage.getAttribute("data-note-status") === "done"
+              ) {
+                sawReloadPreservedData = true;
+              }
+            }
+          }
+
+          if (phase === "click-backup-export") {
+            if (cursorInside(cursorX, cursorY, relRect(backupBtn, bRect), 5)) {
+              hotspotHits.backupExport = true;
+            }
+          }
+
+          if (dialogView === "export" || dialogView === "export-started") {
+            const dRect = dialog.getBoundingClientRect();
+            if (dRect.left < bRect.left - 1 || dRect.right > bRect.right + 1 || dRect.top < bRect.top - 1 || dRect.bottom > bRect.bottom + 1) {
+              containmentFailure = { reason: "dialog-out-of-bounds", phase, dialogView };
+            }
+            if (parseFloat(getComputedStyle(dialog).opacity) > 0.7) {
+              sawBackupDialogExport = true;
+            }
+          }
+
+          if (phase === "click-download") {
+            if (cursorInside(cursorX, cursorY, relRect(downloadBtn, bRect), 5)) {
+              hotspotHits.download = true;
+            }
+            if (
+              dialogView === "export-started" &&
+              parseFloat(getComputedStyle(downloadStartedRow).opacity) > 0.7
+            ) {
+              const txt = downloadStartedRow.textContent ?? "";
+              if (/Download started/i.test(txt) && !/Download complete|Downloaded/i.test(txt)) {
+                sawDownloadStartedNotComplete = true;
+              }
+            }
+            if (parseFloat(getComputedStyle(downloadChip).opacity) > 0.7) {
+              exportedFilename = downloadChip.getAttribute("data-backup-filename");
+              const cRect = downloadChip.getBoundingClientRect();
+              if (cRect.left >= bRect.left - 1 && cRect.right <= bRect.right + 1 && cRect.top >= bRect.top - 1 && cRect.bottom <= bRect.bottom + 1) {
+                sawEmergingDownloadChip = true;
+              }
+            }
+          }
+
+          if (phase === "switch-fresh-workspace" || phase === "approach-backup-restore") {
+            if (
+              workspaceContext === "fresh" &&
+              noteCount === "0" &&
+              parseFloat(getComputedStyle(emptyWorkspace).opacity) > 0.8 &&
+              emptyWorkspace.textContent?.includes("Your workspace is clear")
+            ) {
+              sawFreshEmptyWorkspace = true;
+            }
+            const headerTxt = workspaceHeader.textContent ?? "";
+            if (/New board|Delete/i.test(headerTxt)) {
+              sawNoNewBoardOrDeleteText = false;
+            }
+          }
+
+          if (phase === "click-backup-restore") {
+            if (cursorInside(cursorX, cursorY, relRect(backupBtn, bRect), 5)) {
+              hotspotHits.backupRestore = true;
+            }
+          }
+
+          if (phase === "select-backup-file") {
+            if (cursorInside(cursorX, cursorY, relRect(chooseFileBtn, bRect), 5)) {
+              hotspotHits.chooseFile = true;
+            }
+            if (parseFloat(getComputedStyle(filePicker).opacity) > 0.7) {
+              pickerFilename = filePickerRow.getAttribute("data-backup-filename");
+              if (cursorInside(cursorX, cursorY, relRect(filePickerRow, bRect), 5)) {
+                hotspotHits.filePickerRow = true;
+              }
+            }
+          }
+
+          if (phase === "approach-confirm-restore" && dialogView === "restore-preview") {
+            previewFilenameText = previewFilename.textContent?.trim() ?? null;
+            previewCounts = {
+              inBackup: board.querySelector('[data-demo-preview-stat="in-backup"]')?.textContent?.trim(),
+              toAdd: board.querySelector('[data-demo-preview-stat="to-add"]')?.textContent?.trim(),
+              alreadySaved: board.querySelector('[data-demo-preview-stat="already-saved"]')?.textContent?.trim(),
+              conflicts: board.querySelector('[data-demo-preview-stat="conflicts"]')?.textContent?.trim(),
+            };
+          }
+
+          if (phase === "confirm-restore") {
+            if (cursorInside(cursorX, cursorY, relRect(confirmRestoreBtn, bRect), 5)) {
+              hotspotHits.confirmRestore = true;
+            }
+            if (dialogView === "restore-done") {
+              sawRestoredDialogFeedback = true;
+            }
+          }
+
+          if (phase === "restored-hold") {
+            if (!postRestoreRects) {
+              postRestoreRects = { yellow: yRect, peach: pRect, sage: gRect };
+            }
+            if (
+              noteCount === "3" &&
+              bodyTextEl.textContent === "Pack notes + call Alex" &&
+              yellow.getAttribute("data-note-color") === "yellow" &&
+              peach.getAttribute("data-note-color") === "peach" &&
+              sage.getAttribute("data-note-color") === "sage" &&
+              yellow.getAttribute("data-note-status") === "todo" &&
+              peach.getAttribute("data-note-status") === "in_progress" &&
+              sage.getAttribute("data-note-status") === "done"
+            ) {
+              sawRestoredNotesWithReminder = true;
+            }
+            if (saveStatus === "restored" && saveStatusPill.textContent?.includes("Restored 3 notes")) {
+              sawRestoredHeaderFeedback = true;
+            }
+          }
+
+          if (phase === "reset-loop" && startRects) {
+            for (const [k, r] of [["yellow", yRect], ["peach", pRect], ["sage", gRect]]) {
+              const s = startRects[k];
+              maxResetGeometryShift = Math.max(
+                maxResetGeometryShift,
+                Math.abs(r.left - s.left),
+                Math.abs(r.top - s.top),
+                Math.abs(r.width - s.width),
+                Math.abs(r.height - s.height)
+              );
+            }
+            if (bodyTextEl.textContent === "Pack notes") {
+              sawResetText = true;
+            }
+          }
+
+          if (cycle >= 1 && time >= 0.12) {
+            sawCycle2Wrap = true;
+            resolve();
+            return;
+          }
+
+          if (performance.now() >= deadline) {
+            resolve();
+            return;
+          }
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      });
+
+      const maxRectDrift = (a, b) =>
+        a && b
+          ? Math.max(
+              ...["yellow", "peach", "sage"].flatMap((k) => [
+                Math.abs(a[k].left - b[k].left),
+                Math.abs(a[k].top - b[k].top),
+                Math.abs(a[k].width - b[k].width),
+                Math.abs(a[k].height - b[k].height),
+              ])
+            )
+          : 999;
+
+      return {
+        phasesSeen: [...phasesSeen],
+        cursorModesSeen: [...cursorModesSeen],
+        typedLengthsSeen: [...typedLengthsSeen].sort((a, b) => a - b),
+        sameDomNodesAlways,
+        maxRingOpacity,
+        sawFieldFocusRing,
+        sawVisibleCaret,
+        sawSavingWithSpinner,
+        sawSavedWithCheck,
+        sawReloadSweep,
+        reloadButtonDistinctFromHeader,
+        sawReloadPreservedData,
+        reloadDrift: maxRectDrift(startRects, postReloadRects),
+        sawBackupDialogExport,
+        sawDownloadStartedNotComplete,
+        exportedFilename,
+        sawEmergingDownloadChip,
+        sawFreshEmptyWorkspace,
+        sawNoNewBoardOrDeleteText,
+        pickerFilename,
+        previewFilenameText,
+        previewCounts,
+        sawRestoredDialogFeedback,
+        sawRestoredNotesWithReminder,
+        sawRestoredHeaderFeedback,
+        restoreDrift: maxRectDrift(startRects, postRestoreRects),
+        maxResetGeometryShift,
+        sawResetText,
+        sawCycle2Wrap,
+        containmentFailure,
+        hotspotHits,
+        boardCursorValue,
+        isolation: window.__autosaveIsolation,
+      };
+    });
+
+    for (const requiredPhase of [
+      "approach-note",
+      "focus-note",
+      "type-reminder",
+      "autosave-confirm",
+      "approach-reload",
+      "click-reload",
+      "browser-reload",
+      "approach-backup-export",
+      "click-backup-export",
+      "approach-download",
+      "click-download",
+      "switch-fresh-workspace",
+      "approach-backup-restore",
+      "click-backup-restore",
+      "approach-choose-file",
+      "select-backup-file",
+      "approach-confirm-restore",
+      "confirm-restore",
+      "restored-hold",
+      "reset-loop",
+    ]) {
+      assert.ok(
+        autosaveChoreography.phasesSeen.includes(requiredPhase),
+        `Expected Autosave & Backup choreography to traverse "${requiredPhase}", saw ${JSON.stringify(autosaveChoreography.phasesSeen)}`
+      );
+    }
+    assert.equal(autosaveChoreography.sameDomNodesAlways, true);
+    assert.ok(autosaveChoreography.cursorModesSeen.includes("pointer") && autosaveChoreography.cursorModesSeen.includes("text"));
+    assert.ok(autosaveChoreography.maxRingOpacity > 0.15, "Expected visible tactile press ripple");
+    assert.deepEqual(autosaveChoreography.hotspotHits, {
+      field: true,
+      reload: true,
+      backupExport: true,
+      download: true,
+      backupRestore: true,
+      chooseFile: true,
+      filePickerRow: true,
+      confirmRestore: true,
+    });
+    assert.equal(autosaveChoreography.sawFieldFocusRing, true);
+    assert.equal(autosaveChoreography.sawVisibleCaret, true);
+    assert.ok(
+      autosaveChoreography.typedLengthsSeen.some((len) => len > 10 && len < 22) &&
+        autosaveChoreography.typedLengthsSeen.includes(22),
+      `Expected progressive typing from 10 to 22 chars, saw ${JSON.stringify(autosaveChoreography.typedLengthsSeen)}`
+    );
+    assert.equal(autosaveChoreography.sawSavingWithSpinner, true, "Expected Saving… spinner during edit");
+    assert.equal(autosaveChoreography.sawSavedWithCheck, true, "Expected confirmed Saved state without manual save");
+    assert.equal(autosaveChoreography.reloadButtonDistinctFromHeader, true);
+    assert.equal(autosaveChoreography.sawReloadSweep, true, "Expected simulated browser reload sweep");
+    assert.equal(autosaveChoreography.sawReloadPreservedData, true, "Expected exact note data/colors/statuses preserved across reload");
+    assert.ok(autosaveChoreography.reloadDrift < 1.5, `Expected exact note geometry preserved across reload, drifted ${autosaveChoreography.reloadDrift}px`);
+    assert.equal(autosaveChoreography.sawBackupDialogExport, true);
+    assert.equal(autosaveChoreography.sawDownloadStartedNotComplete, true, "Export must report Download started, never completion");
+    assert.equal(autosaveChoreography.exportedFilename, "note-it-backup-2026-12-02.json");
+    assert.equal(autosaveChoreography.sawEmergingDownloadChip, true);
+    assert.equal(autosaveChoreography.sawFreshEmptyWorkspace, true, "Expected clearly labeled separate fresh workspace with 0 notes");
+    assert.equal(autosaveChoreography.sawNoNewBoardOrDeleteText, true);
+    assert.equal(autosaveChoreography.pickerFilename, autosaveChoreography.exportedFilename, "File picker must select exact same exported JSON file");
+    assert.equal(autosaveChoreography.previewFilenameText, autosaveChoreography.exportedFilename, "Restore preview must reference exact same JSON file");
+    assert.deepEqual(autosaveChoreography.previewCounts, {
+      inBackup: "In backup3",
+      toAdd: "To add3",
+      alreadySaved: "Already saved0",
+      conflicts: "Conflicts0",
+    });
+    assert.equal(autosaveChoreography.sawRestoredDialogFeedback, true);
+    assert.equal(autosaveChoreography.sawRestoredNotesWithReminder, true, "Expected 3 notes restored with edited reminder, colors, and statuses intact");
+    assert.equal(autosaveChoreography.sawRestoredHeaderFeedback, true);
+    assert.ok(autosaveChoreography.restoreDrift < 1.5, `Expected 3 notes restored to exact original coordinates, drifted ${autosaveChoreography.restoreDrift}px`);
+    assert.ok(autosaveChoreography.maxResetGeometryShift < 0.75, `Expected zero-jump synthetic reset, shifted ${autosaveChoreography.maxResetGeometryShift}px`);
+    assert.equal(autosaveChoreography.sawResetText, true);
+    assert.equal(autosaveChoreography.sawCycle2Wrap, true);
+    assert.equal(autosaveChoreography.containmentFailure, null);
+    assert.notEqual(autosaveChoreography.boardCursorValue, "none");
+    assert.deepEqual(isolationEvents, { downloads: 0, fileChoosers: 0, navigations: 0 });
+    assert.deepEqual(autosaveChoreography.isolation, {
+      idbOpens: 0,
+      objectUrls: 0,
+      anchorDownloads: 0,
+      filePickers: 0,
+      historyPushes: 0,
+    });
+
+    // Offscreen pause, hidden-tab pause, and live responsive resize for Autosave & Backup
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.locator('[data-demo-stage="autosave-backup"][data-demo-playback="paused"]').waitFor();
+    await page.locator('[data-demo-kind="autosave-backup"][data-demo-autosave-state="paused"]').waitFor();
+    const autosaveOffscreenFreeze = await page.evaluate(async () => {
+      const board = document.querySelector('[data-demo-kind="autosave-backup"]');
+      const before = parseFloat(board.getAttribute("data-demo-time") ?? "0");
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return Math.abs(parseFloat(board.getAttribute("data-demo-time") ?? "0") - before);
+    });
+    assert.ok(autosaveOffscreenFreeze < 0.001, `Expected offscreen Autosave demo to freeze, drifted ${autosaveOffscreenFreeze}s`);
+
+    await scrollDemoIntoView("autosave-backup");
+    await page.locator('[data-demo-kind="autosave-backup"][data-demo-autosave-state="running"]').waitFor();
     await page.evaluate(() => {
       Object.defineProperty(document, "visibilityState", {
         configurable: true,
@@ -2005,11 +2515,15 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
       });
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await page.locator('[data-demo-stage="save-feedback"][data-demo-playback="paused"]').waitFor();
-    assert.equal(
-      await page.locator("[data-demo-save-spinner]").evaluate((el) => el.getAnimations()[0]?.playState),
-      "paused"
-    );
+    await page.locator('[data-demo-stage="autosave-backup"][data-demo-playback="paused"]').waitFor();
+    await page.locator('[data-demo-kind="autosave-backup"][data-demo-autosave-state="paused"]').waitFor();
+    const autosaveTabFreeze = await page.evaluate(async () => {
+      const board = document.querySelector('[data-demo-kind="autosave-backup"]');
+      const before = parseFloat(board.getAttribute("data-demo-time") ?? "0");
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return Math.abs(parseFloat(board.getAttribute("data-demo-time") ?? "0") - before);
+    });
+    assert.ok(autosaveTabFreeze < 0.001, `Expected hidden tab to freeze Autosave demo, drifted ${autosaveTabFreeze}s`);
     await page.evaluate(() => {
       Object.defineProperty(document, "visibilityState", {
         configurable: true,
@@ -2017,78 +2531,32 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
       });
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await page.locator('[data-demo-stage="save-feedback"][data-demo-playback="running"]').waitFor();
+    await page.locator('[data-demo-stage="autosave-backup"][data-demo-playback="running"]').waitFor();
 
-    // Demo 4: Backup & restore — JSON -> Preview -> sequential 4 counts -> footer -> calm repeat past cycle 1
-    await scrollDemoIntoView("backup-restore");
-    await page.locator('[data-demo-stage="backup-restore"][data-demo-playback="running"]').waitFor();
-    const backupLoop = await page.evaluate(async () => {
-      const root = document.querySelector('[data-demo-kind="backup-restore"]');
-      const file = root.querySelector("[data-demo-backup-file]");
-      const badge = root.querySelector("[data-demo-backup-badge]");
-      const inBackup = root.querySelector('[data-demo-backup-stat="in-backup"]');
-      const toAdd = root.querySelector('[data-demo-backup-stat="to-add"]');
-      const alreadySaved = root.querySelector('[data-demo-backup-stat="already-saved"]');
-      const conflicts = root.querySelector('[data-demo-backup-stat="conflicts"]');
-      const footer = root.querySelector("[data-demo-backup-footer]");
-      const nodes = [file, badge, inBackup, toAdd, alreadySaved, conflicts, footer];
-      const anims = nodes.map((n) => n.getAnimations()[0]);
-      if (anims.some((a) => !a)) return { ok: false };
-
-      const duration = Number(anims[0].effect.getComputedTiming().duration);
-      const setAll = (timeMs) => {
-        for (const a of anims) a.currentTime = timeMs;
-      };
-
-      setAll(duration * 0.15);
-      const earlySequence = {
-        fileOpacity: parseFloat(getComputedStyle(file).opacity),
-        toAddOpacity: parseFloat(getComputedStyle(toAdd).opacity),
-        footerOpacity: parseFloat(getComputedStyle(footer).opacity),
-      };
-
-      setAll(duration * 0.27);
-      const midSequence = {
-        inBackupOpacity: parseFloat(getComputedStyle(inBackup).opacity),
-        toAddOpacity: parseFloat(getComputedStyle(toAdd).opacity),
-        conflictsOpacity: parseFloat(getComputedStyle(conflicts).opacity),
-      };
-
-      setAll(duration * 0.6);
-      const holdOpacities = nodes.map((n) => parseFloat(getComputedStyle(n).opacity));
-
-      setAll(duration + duration * 0.6);
-      const cycle2HoldOpacities = nodes.map((n) => parseFloat(getComputedStyle(n).opacity));
-
-      setAll(duration + duration * 0.15);
-      const c2Before = Number(anims[0].currentTime);
-      await new Promise((resolve) => setTimeout(resolve, 180));
-      const c2After = Number(anims[0].currentTime);
-
+    // Live responsive resize mid-playback preserves running state and exact tablet height
+    await page.setViewportSize({ width: 768, height: 840 });
+    await scrollDemoIntoView("autosave-backup");
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const resizedAutosaveCheck = await page.evaluate(() => {
+      const board = document.querySelector('[data-demo-kind="autosave-backup"]');
       return {
-        ok: true,
-        iterations: anims.map((a) => a.effect.getComputedTiming().iterations),
-        earlySequence,
-        midSequence,
-        holdOpacities,
-        cycle2HoldOpacities,
-        cycle2Advanced: c2After > c2Before + 40 && c2After > duration,
+        state: board.getAttribute("data-demo-autosave-state"),
+        boardHeight: board.getBoundingClientRect().height,
       };
     });
-    assert.equal(backupLoop.ok, true);
-    assert.ok(backupLoop.iterations.every((count) => count === Infinity));
-    assert.ok(backupLoop.earlySequence.fileOpacity > 0.9 && backupLoop.earlySequence.toAddOpacity < 0.4 && backupLoop.earlySequence.footerOpacity < 0.45);
-    assert.ok(backupLoop.midSequence.inBackupOpacity > 0.9 && backupLoop.midSequence.toAddOpacity > 0.9 && backupLoop.midSequence.conflictsOpacity < 0.4);
-    assert.ok(backupLoop.holdOpacities.every((o) => o > 0.99));
-    assert.ok(backupLoop.cycle2HoldOpacities.every((o) => o > 0.99));
-    assert.equal(backupLoop.cycle2Advanced, true);
+    assert.equal(resizedAutosaveCheck.state, "running");
+    assert.equal(Math.round(resizedAutosaveCheck.boardHeight), 388);
+    await page.setViewportSize({ width: 1280, height: 840 });
+    await scrollDemoIntoView("autosave-backup");
 
-    // Live OS reduced-motion media toggle stops motion immediately (including GSAP canvas & list teardown) and removes active Pause/Resume control
+    // Live OS reduced-motion media toggle stops motion immediately (including GSAP canvas, list, and autosave teardown) and removes active Pause/Resume control
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.waitForFunction(() => {
       const toggle = document.querySelector("[data-demo-motion-toggle]");
-      const stage = document.querySelector('[data-demo-stage="backup-restore"]');
-      const footer = document.querySelector("[data-demo-backup-footer]");
+      const stage = document.querySelector('[data-demo-stage="autosave-backup"]');
+      const autosaveBoard = document.querySelector('[data-demo-kind="autosave-backup"]');
+      const autosaveNotes = [...(autosaveBoard?.querySelectorAll("[data-demo-autosave-note]") ?? [])];
+      const autosaveCursor = autosaveBoard?.querySelector("[data-demo-autosave-cursor]");
       const canvasBoard = document.querySelector('[data-demo-kind="freeform-canvas"]');
       const canvasWorld = document.querySelector("[data-demo-canvas-world]");
       const canvasCursor = document.querySelector("[data-demo-canvas-cursor]");
@@ -2098,10 +2566,13 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
       return (
         !toggle &&
         stage?.getAttribute("data-demo-playback") === null &&
-        footer &&
-        getComputedStyle(footer).animationName === "none" &&
-        getComputedStyle(footer).opacity === "1" &&
-        getComputedStyle(footer).transform === "none" &&
+        autosaveBoard?.getAttribute("data-demo-autosave-state") === "static" &&
+        autosaveBoard.getAttribute("data-demo-save-status") === "saved" &&
+        autosaveBoard.getAttribute("data-demo-dialog-view") === "closed" &&
+        autosaveNotes.length === 3 &&
+        autosaveNotes.every((el) => getComputedStyle(el).transform === "none" && getComputedStyle(el).opacity === "1") &&
+        autosaveCursor?.getAttribute("data-demo-cursor-mode") === "hidden" &&
+        autosaveBoard.querySelector("[data-demo-autosave-body-text]")?.textContent === "Pack notes" &&
         canvasBoard?.getAttribute("data-demo-canvas-state") === "static" &&
         canvasWorld &&
         getComputedStyle(canvasWorld).transform === "none" &&
@@ -2119,9 +2590,10 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
       );
     });
 
-    // Live toggle back to no-preference restores the control and resumes the in-view demo (and Freeform Canvas & List View on scroll)
+    // Live toggle back to no-preference restores the control and resumes the in-view demo (and List View & Freeform Canvas on scroll)
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await page.locator('[data-demo-stage="backup-restore"][data-demo-playback="running"]').waitFor();
+    await page.locator('[data-demo-stage="autosave-backup"][data-demo-playback="running"]').waitFor();
+    await page.locator('[data-demo-kind="autosave-backup"][data-demo-autosave-state="running"]').waitFor();
     await motionToggle.waitFor({ state: "visible" });
     await scrollDemoIntoView("list-view");
     await page.locator('[data-demo-kind="list-view"][data-demo-list-state="running"]').waitFor();
@@ -2375,6 +2847,157 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
       assert.equal(listResponsiveCheck.sawCanvasView, true, `Expected Canvas view state at ${width}px`);
       assert.equal(listResponsiveCheck.sawListView, true, `Expected List view state at ${width}px`);
       assert.deepEqual(listResponsiveCheck.failures, [], `List geometry/overlap failure at ${width}px: ${JSON.stringify(listResponsiveCheck.failures)}`);
+
+      // Autosave & Backup demo matches Canvas width/height, places visual right of copy on md+ (4/8 tablet, 3/7 desktop), stacks copy-first on <768px, and contains notes, dialog, file picker, download chip & cursor at every breakpoint
+      const autosaveDemo = page.locator('[data-demo-kind="autosave-backup"]');
+      await autosaveDemo.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.locator('[data-demo-stage="autosave-backup"][data-demo-playback="running"]').waitFor();
+      await page.locator('[data-demo-kind="autosave-backup"][data-demo-autosave-state="running"]').waitFor();
+
+      const autosaveResponsiveCheck = await page.evaluate(async () => {
+        const canvasBoard = document.querySelector('[data-demo-kind="freeform-canvas"]');
+        const item = document.querySelector('[data-feature-item="autosave-backup"]');
+        const copyBox = item.querySelector("[data-feature-copy]").getBoundingClientRect();
+        const visualBox = item.querySelector("[data-feature-visual]").getBoundingClientRect();
+        const board = item.querySelector('[data-demo-kind="autosave-backup"]');
+        const surface = board.querySelector("[data-demo-autosave-surface]");
+        const dialog = board.querySelector("[data-demo-backup-dialog]");
+        const filePicker = board.querySelector("[data-demo-file-picker]");
+        const downloadChip = board.querySelector("[data-demo-download-file]");
+        const cursor = board.querySelector("[data-demo-autosave-cursor]");
+        const notes = ["yellow", "peach", "sage"].map((id) =>
+          board.querySelector(`[data-demo-autosave-note="${id}"]`)
+        );
+        const overlaps = (a, b) =>
+          !(a.right <= b.left + 0.5 || a.left >= b.right - 0.5 || a.bottom <= b.top + 0.5 || a.top >= b.bottom - 0.5);
+
+        let sawTypingOrSave = false;
+        let sawDialogOpen = false;
+        let sawPreviewReadable = false;
+        const failures = [];
+
+        await new Promise((resolve) => {
+          const deadline = performance.now() + 16000;
+          const tick = () => {
+            const phase = board.getAttribute("data-demo-phase") ?? "";
+            const dialogView = board.getAttribute("data-demo-dialog-view") ?? "";
+            const b = board.getBoundingClientRect();
+            const s = surface.getBoundingClientRect();
+
+            if (phase === "type-reminder" || phase === "autosave-confirm") {
+              sawTypingOrSave = true;
+            }
+            if (dialogView === "export" || dialogView === "export-started" || dialogView === "restore-preview") {
+              sawDialogOpen = true;
+              const d = dialog.getBoundingClientRect();
+              if (d.left < b.left - 2 || d.right > b.right + 2 || d.top < b.top - 2 || d.bottom > b.bottom + 2) {
+                failures.push({ phase, reason: "dialog-overflow", d, b });
+              }
+              if (dialogView === "restore-preview") {
+                const statBoxes = [
+                  "in-backup",
+                  "to-add",
+                  "already-saved",
+                  "conflicts",
+                ].map((k) => board.querySelector(`[data-demo-preview-stat="${k}"]`).getBoundingClientRect());
+                const confirmBox = board.querySelector("[data-demo-confirm-restore-btn]").getBoundingClientRect();
+                const allInsideDialog = [...statBoxes, confirmBox].every(
+                  (r) => r.width > 0 && r.height > 0 && r.left >= d.left - 1 && r.right <= d.right + 1 && r.top >= d.top - 1 && r.bottom <= d.bottom + 1
+                );
+                if (!allInsideDialog) {
+                  failures.push({ phase, reason: "preview-controls-clipped" });
+                } else {
+                  sawPreviewReadable = true;
+                }
+              }
+            }
+            if (parseFloat(getComputedStyle(filePicker).opacity) > 0.5) {
+              const fp = filePicker.getBoundingClientRect();
+              if (fp.left < b.left - 2 || fp.right > b.right + 2 || fp.top < b.top - 2 || fp.bottom > b.bottom + 2) {
+                failures.push({ phase, reason: "picker-overflow" });
+              }
+            }
+            if (parseFloat(getComputedStyle(downloadChip).opacity) > 0.5) {
+              const dc = downloadChip.getBoundingClientRect();
+              if (dc.left < b.left - 2 || dc.right > b.right + 2 || dc.top < b.top - 2 || dc.bottom > b.bottom + 2) {
+                failures.push({ phase, reason: "chip-overflow" });
+              }
+            }
+            const cx = parseFloat(cursor.getAttribute("data-demo-cursor-x") ?? "0");
+            const cy = parseFloat(cursor.getAttribute("data-demo-cursor-y") ?? "0");
+            if (cursor.getAttribute("data-demo-cursor-mode") !== "hidden" && (cx < 0 || cx > b.width || cy < 0 || cy > b.height)) {
+              failures.push({ phase, reason: "cursor-overflow", cx, cy });
+            }
+            if (phase === "canvas-rest" || phase === "autosave-confirm" || phase === "restored-hold") {
+              const rects = notes.map((el) => el.getBoundingClientRect());
+              const inSurface = rects.every(
+                (r) => r.left >= s.left - 2 && r.right <= s.right + 2 && r.top >= s.top - 2 && r.bottom <= s.bottom + 2
+              );
+              const hasOverlap =
+                overlaps(rects[0], rects[1]) || overlaps(rects[0], rects[2]) || overlaps(rects[1], rects[2]);
+              if (!inSurface || hasOverlap) {
+                failures.push({ phase, inSurface, hasOverlap });
+              }
+            }
+
+            if ((sawTypingOrSave && sawDialogOpen && sawPreviewReadable) || performance.now() >= deadline) {
+              resolve();
+              return;
+            }
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
+
+        const canvasRect = canvasBoard.getBoundingClientRect();
+        const autosaveRect = board.getBoundingClientRect();
+        const totalTracks = copyBox.width + visualBox.width;
+        return {
+          scrollWidth: document.documentElement.scrollWidth,
+          stackedCopyAbove: copyBox.bottom <= visualBox.top + 1,
+          copyLeftOfVisual: copyBox.right <= visualBox.left + 1,
+          visualShare: visualBox.width / totalTracks,
+          autosaveWidth: autosaveRect.width,
+          autosaveHeight: autosaveRect.height,
+          canvasWidth: canvasRect.width,
+          canvasHeight: canvasRect.height,
+          sawTypingOrSave,
+          sawDialogOpen,
+          sawPreviewReadable,
+          failures,
+        };
+      });
+
+      assert.equal(autosaveResponsiveCheck.scrollWidth, width, `Autosave horizontal overflow at ${width}px (${colorScheme})`);
+      assert.ok(
+        Math.abs(autosaveResponsiveCheck.autosaveWidth - autosaveResponsiveCheck.canvasWidth) <= 1,
+        `Autosave width (${autosaveResponsiveCheck.autosaveWidth}) must match Canvas width (${autosaveResponsiveCheck.canvasWidth}) at ${width}px`
+      );
+      assert.ok(
+        Math.abs(autosaveResponsiveCheck.autosaveHeight - autosaveResponsiveCheck.canvasHeight) <= 1,
+        `Autosave height (${autosaveResponsiveCheck.autosaveHeight}) must match Canvas height (${autosaveResponsiveCheck.canvasHeight}) at ${width}px`
+      );
+      if (width < 768) {
+        assert.equal(autosaveResponsiveCheck.stackedCopyAbove, true, `Expected copy above Autosave visual at ${width}px`);
+      } else {
+        assert.equal(autosaveResponsiveCheck.copyLeftOfVisual, true, `Expected Autosave visual right of copy at ${width}px`);
+      }
+      if (width === 768) {
+        assert.ok(
+          autosaveResponsiveCheck.visualShare >= 0.64 && autosaveResponsiveCheck.visualShare <= 0.69,
+          `Expected 4/8 tablet visual share at 768px, got ${(autosaveResponsiveCheck.visualShare * 100).toFixed(1)}%`
+        );
+      }
+      if (width >= 1024) {
+        assert.ok(
+          autosaveResponsiveCheck.visualShare >= 0.67 && autosaveResponsiveCheck.visualShare <= 0.73,
+          `Expected ~70% desktop visual share at ${width}px, got ${(autosaveResponsiveCheck.visualShare * 100).toFixed(1)}%`
+        );
+      }
+      assert.deepEqual(autosaveResponsiveCheck.failures, [], `Autosave containment/overlap failure at ${width}px: ${JSON.stringify(autosaveResponsiveCheck.failures)}`);
+      assert.equal(autosaveResponsiveCheck.sawTypingOrSave, true, `Expected live typing/autosave at ${width}px`);
+      assert.equal(autosaveResponsiveCheck.sawDialogOpen, true, `Expected contained Backup & restore dialog at ${width}px`);
+      assert.equal(autosaveResponsiveCheck.sawPreviewReadable, true, `Expected readable preview stats and Confirm restore button inside dialog at ${width}px`);
     } finally {
       await context.close();
     }

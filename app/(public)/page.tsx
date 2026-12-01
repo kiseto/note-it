@@ -18,10 +18,9 @@ import {
   FeatureDemoStage,
 } from "@/components/public/feature-demo-showcase";
 import {
-  BackupRestoreDemo,
+  AutosaveBackupDemo,
   FreeformCanvasDemo,
   ListViewDemo,
-  SaveFeedbackDemo,
 } from "@/components/public/feature-demos";
 import { Magnet } from "@/components/public/magnet";
 import { NoteStack } from "@/components/public/note-stack";
@@ -82,22 +81,13 @@ const FEATURE_ITEMS: readonly FeatureShowcaseItem[] = [
     visual: <ListViewDemo />,
   },
   {
-    id: "save-feedback",
-    label: "Honest persistence",
-    title: "Autosave & save feedback",
+    id: "autosave-backup",
+    label: "Autosave & backups",
+    title: "Your thoughts. Your data.",
     description:
-      "Changes save as you work. See when a save completes and retry if it fails.",
+      "Your notes save automatically as you work. Create a portable backup whenever you need one, and take your ideas with you.",
     swatch: "#D5ECD7",
-    visual: <SaveFeedbackDemo />,
-  },
-  {
-    id: "backup-restore",
-    label: "Portable JSON",
-    title: "Backup & restore",
-    description:
-      "Export saved notes as JSON. Preview what a backup will add before restoring it.",
-    swatch: "#E2DAF9",
-    visual: <BackupRestoreDemo />,
+    visual: <AutosaveBackupDemo />,
   },
 ];
 
@@ -164,7 +154,7 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* 2. Open editorial showcase with four accurate product demonstrations */}
+      {/* 2. Open editorial showcase with three accurate product demonstrations */}
       <section
         aria-labelledby="features-heading"
         className="mx-auto max-w-6xl px-4 py-16 sm:px-6 sm:py-28"
@@ -187,27 +177,21 @@ export default function LandingPage() {
           >
             {FEATURE_ITEMS.map((item, index) => {
               const isReversed = index % 2 === 1;
-              const isCanvasFeature = item.id === "freeform-canvas";
-              const isListFeature = item.id === "list-view";
-              const isProminentFeature = isCanvasFeature || isListFeature;
               return (
                 <AnimatedContent key={item.id}>
                   <article
                     data-feature-item={item.id}
                     className={cn(
-                      "grid grid-cols-1 items-center",
-                      isCanvasFeature
-                        ? "gap-6 md:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] md:gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(0,7fr)] lg:gap-12"
-                        : isListFeature
-                          ? "gap-6 md:grid-cols-[minmax(0,8fr)_minmax(0,4fr)] md:gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)] lg:gap-12"
-                          : "gap-7 md:grid-cols-12 md:gap-12 lg:gap-16"
+                      "grid grid-cols-1 items-center gap-6 md:gap-8 lg:gap-12",
+                      isReversed
+                        ? "md:grid-cols-[minmax(0,8fr)_minmax(0,4fr)] lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]"
+                        : "md:grid-cols-[minmax(0,4fr)_minmax(0,8fr)] lg:grid-cols-[minmax(0,3fr)_minmax(0,7fr)]"
                     )}
                   >
                     <div
                       data-feature-copy=""
                       className={cn(
                         "space-y-3",
-                        !isProminentFeature && "md:col-span-5",
                         isReversed && "md:order-2"
                       )}
                     >
@@ -226,10 +210,7 @@ export default function LandingPage() {
 
                       <p
                         data-feature-description=""
-                        className={cn(
-                          "text-sm leading-relaxed text-[var(--pub-muted)] sm:text-base",
-                          isProminentFeature ? "max-w-sm" : "max-w-md"
-                        )}
+                        className="max-w-sm text-sm leading-relaxed text-[var(--pub-muted)] sm:text-base"
                       >
                         {item.description}
                       </p>
@@ -239,7 +220,6 @@ export default function LandingPage() {
                       data-feature-visual=""
                       className={cn(
                         "public-feature-visual",
-                        !isProminentFeature && "md:col-span-7",
                         isReversed && "md:order-1"
                       )}
                     >
