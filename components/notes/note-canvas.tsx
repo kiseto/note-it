@@ -81,6 +81,7 @@ import { SaveStatus } from "@/components/shared/save-status";
 import { StickyNote } from "./sticky-note";
 import { NoteDeleteDialog } from "./note-delete-dialog";
 import { NoteEditorDialog } from "./note-editor-dialog";
+import { TextEditContextMenu } from "./text-edit-context-menu";
 import {
   NotesBackupDialog,
   type BackupRestoreRefreshResult,
@@ -228,6 +229,7 @@ export function NoteCanvas({
   const draftFlushMapRef = React.useRef<Map<string, () => void>>(new Map());
 
   const [contextMenu, setContextMenu] = React.useState<WorkspaceContextMenuState | null>(null);
+  const closeTextEditMenuRef = React.useRef<(() => void) | null>(null);
   const contextMenuReturnFocusRef = React.useRef<HTMLElement | null>(null);
   const suppressContextMenuReturnFocusRef = React.useRef(false);
   const [deleteConfirmNoteId, setDeleteConfirmNoteId] = React.useState<string | null>(null);
@@ -676,6 +678,7 @@ export function NoteCanvas({
         : null;
     if (noteEl?.dataset.noteId) {
       e.preventDefault();
+      closeTextEditMenuRef.current?.();
       const noteId = noteEl.dataset.noteId;
       onFocusNote(noteId);
       contextMenuReturnFocusRef.current =
@@ -697,6 +700,7 @@ export function NoteCanvas({
     if (e.target instanceof Element && e.target.closest("button, a")) return;
 
     e.preventDefault();
+    closeTextEditMenuRef.current?.();
     const localPt = toViewportLocal(e.clientX, e.clientY);
     const currentCam = cameraRef.current;
     const worldPoint = clampWorldPoint(screenToWorldPoint(localPt, currentCam));
@@ -735,6 +739,7 @@ export function NoteCanvas({
       if (noteEl?.dataset.noteId) {
         e.preventDefault();
         e.stopPropagation();
+        closeTextEditMenuRef.current?.();
         const focusEl = e.target instanceof HTMLElement ? e.target : noteEl;
         const rect = focusEl.getBoundingClientRect();
         const noteId = noteEl.dataset.noteId;
@@ -752,6 +757,7 @@ export function NoteCanvas({
 
       if (viewMode === "canvas" && e.target === e.currentTarget) {
         e.preventDefault();
+        closeTextEditMenuRef.current?.();
         const rect = e.currentTarget.getBoundingClientRect();
         const centerLocal = { x: rect.width / 2, y: rect.height / 2 };
         const currentCam = cameraRef.current;
@@ -1722,6 +1728,14 @@ export function NoteCanvas({
           )}
         </ContextMenuContent>
       </ContextMenu>
+
+      {/* Dedicated desktop text editing context menu for inline note fields */}
+      <TextEditContextMenu
+        containerRef={viewportRef}
+        closeRef={closeTextEditMenuRef}
+        onBeforeOpen={() => setContextMenu(null)}
+        noticePlacement="workspace"
+      />
 
       {/* Permanent deletion confirmation dialog */}
       <NoteDeleteDialog

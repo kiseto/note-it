@@ -184,7 +184,7 @@ test("desktop: supplied logo proportions, SVG favicon, X/Y indicator accuracy ac
   }
 });
 
-test("desktop: canvas & note context menus, contextual creation across zoom/pan/edges, native editable preservation, collision, keyboard & focus return", async () => {
+test("desktop: canvas & note context menus, contextual creation across zoom/pan/edges, editable menu isolation, collision, keyboard & focus return", async () => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   try {
     const page = await openFixture(context);
@@ -267,7 +267,7 @@ test("desktop: canvas & note context menus, contextual creation across zoom/pan/
       () => document.activeElement?.getAttribute("data-testid") === "note-canvas-viewport"
     );
 
-    // 5. Native context menu is preserved inside note <input> and <textarea>
+    // 5. Desktop editable fields open the dedicated text editing context menu instead of the note menu
     await page.evaluate((notes) => {
       window.fixtureBackupControl.seedNotes(notes);
     }, [NOTE_1, NOTE_2]);
@@ -277,6 +277,7 @@ test("desktop: canvas & note context menus, contextual creation across zoom/pan/
     await alphaCard.waitFor();
     const titleInput = alphaCard.getByRole("textbox", { name: "Note title" });
     const contentArea = alphaCard.getByRole("textbox", { name: "Note content" });
+    const textEditMenu = page.getByTestId("text-edit-context-menu");
 
     for (const field of [titleInput, contentArea]) {
       const prevented = await field.evaluate((el) => {
@@ -289,8 +290,11 @@ test("desktop: canvas & note context menus, contextual creation across zoom/pan/
         el.dispatchEvent(evt);
         return evt.defaultPrevented;
       });
-      assert.equal(prevented, false, "Native editable context menu must not be prevented");
+      assert.equal(prevented, true, "Desktop editable fields should open the dedicated text menu");
+      await textEditMenu.waitFor();
       assert.equal(await page.getByTestId("note-context-menu").count(), 0);
+      await page.keyboard.press("Escape");
+      await textEditMenu.waitFor({ state: "hidden" });
     }
 
     // 6. Note context menu: right-click on header opens note menu & exercises Status, Color, Bring to front, Move to center, Edit note

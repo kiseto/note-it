@@ -37,6 +37,7 @@ import { SaveStatus } from "@/components/shared/save-status";
 import { NoteColorPicker } from "./note-color-picker";
 import { resolveNoteEditorDraft, type NoteEditorDraft } from "./note-editor-draft";
 import { NOTE_COLOR_THEMES, NOTE_STATUS_META } from "./note-theme";
+import { TextEditContextMenu } from "./text-edit-context-menu";
 import { cn } from "@/lib/utils";
 
 export interface NoteEditorDialogProps {
@@ -90,6 +91,7 @@ function NoteEditorDialogBody({
   onBringToFront,
 }: NoteEditorDialogBodyProps) {
   const [draft, setDraft] = React.useState<NoteEditorDraft>({});
+  const formRef = React.useRef<HTMLFormElement | null>(null);
 
   const { note, syncStatus, error } = record;
   const { title, content, xInput, yInput, positionValid, patch } = resolveNoteEditorDraft(note, draft);
@@ -145,7 +147,7 @@ function NoteEditorDialogBody({
           aria-hidden="true"
         />
 
-        <form onSubmit={handleSaveText} className="grid min-w-0">
+        <form ref={formRef} onSubmit={handleSaveText} className="grid min-w-0">
           <div className="grid min-w-0 gap-4 p-4 sm:p-5">
             <DialogHeader>
               <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
@@ -389,6 +391,11 @@ function NoteEditorDialogBody({
               )}
             </div>
           </div>
+
+          <TextEditContextMenu
+            containerRef={formRef}
+            noticePlacement="dialog"
+          />
 
           <DialogFooter className="mx-0 mb-0 px-4 sm:px-5">
             <Button
