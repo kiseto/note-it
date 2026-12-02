@@ -69,6 +69,11 @@ async function openBackupFixture(context, query = "") {
   return page;
 }
 
+async function openSettingsItem(page, name) {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+}
+
 test("desktop: explains scope, downloads compact JSON with clean URL cleanup, previews exact bytes, restores and preserves dirty retry state", async () => {
   const context = await browser.newContext({
     viewport: { width: 1280, height: 800 },
@@ -79,7 +84,7 @@ test("desktop: explains scope, downloads compact JSON with clean URL cleanup, pr
     await page.evaluate((note) => {
       window.fixtureBackupControl.seedNotes([note]);
     }, NOTE_A);
-    await page.getByRole("button", { name: "Refresh notes" }).click();
+    await openSettingsItem(page, "Refresh notes");
 
     const alphaCard = page.locator(`article[data-note-id="${NOTE_A.id}"]`);
     await alphaCard.waitFor();
@@ -93,8 +98,8 @@ test("desktop: explains scope, downloads compact JSON with clean URL cleanup, pr
     await titleInput.blur();
     await alphaCard.getByText("Not saved", { exact: true }).waitFor();
 
-    // Open Backup & restore dialog
-    await page.getByRole("button", { name: "Backup & restore" }).click();
+    // Open Backup & restore dialog from Settings dropdown
+    await openSettingsItem(page, "Backup & restore");
     const dialog = page.getByRole("dialog", { name: "Backup & restore" });
     await dialog.waitFor();
 
@@ -185,8 +190,12 @@ test("desktop: handles cancel, reselect same file, stale async previews, and key
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   try {
     const page = await openBackupFixture(context);
-    const trigger = page.getByRole("button", { name: "Backup & restore" });
+    const trigger = page.getByRole("button", { name: "Settings", exact: true });
     await trigger.focus();
+    await page.keyboard.press("Enter");
+    const settingsMenu = page.getByTestId("workspace-settings-menu");
+    await settingsMenu.waitFor();
+    await settingsMenu.getByRole("menuitem", { name: "Backup & restore", exact: true }).focus();
     await page.keyboard.press("Enter");
 
     const dialog = page.getByRole("dialog", { name: "Backup & restore" });
@@ -252,12 +261,12 @@ test("desktop: handles cancel, reselect same file, stale async previews, and key
     assert.equal(await dialog.getByTestId("backup-preview-panel").count(), 0);
     await chooseBtn.waitFor();
 
-    // 3. Escape closes dialog and restores focus to trigger button
+    // 3. Escape closes dialog and restores focus to Settings trigger button
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     await page.waitForFunction(
       () =>
-        document.activeElement?.getAttribute("aria-label") === "Backup & restore"
+        document.activeElement?.getAttribute("aria-label") === "Settings"
     );
   } finally {
     await context.close();
@@ -283,10 +292,10 @@ test("desktop: refuses conflicts on preview and rechecked conflicts on restore, 
     await page.evaluate((notes) => {
       window.fixtureBackupControl.seedNotes(notes);
     }, [NOTE_A, existingDelta]);
-    await page.getByRole("button", { name: "Refresh notes" }).click();
+    await openSettingsItem(page, "Refresh notes");
     await page.locator(`article[data-note-id="${NOTE_A.id}"]`).waitFor();
 
-    await page.getByRole("button", { name: "Backup & restore" }).click();
+    await openSettingsItem(page, "Backup & restore");
     const dialog = page.getByRole("dialog", { name: "Backup & restore" });
     await dialog.waitFor();
 
@@ -382,9 +391,9 @@ test("mobile: responsive backup dialog supports conflict refusal, cancel, resele
     await page.evaluate((note) => {
       window.fixtureBackupControl.seedNotes([note]);
     }, NOTE_A);
-    await page.getByRole("button", { name: "Refresh notes" }).click();
+    await openSettingsItem(page, "Refresh notes");
 
-    // Confirm mobile stack mode renders cleanly and Backup trigger is visible without horizontal overflow
+    // Confirm mobile stack mode renders cleanly and Settings trigger is visible without horizontal overflow
     const viewport = page.getByTestId("note-canvas-viewport");
     assert.equal(await viewport.getAttribute("data-view-mode"), "stack");
     await page.locator(`article[data-note-id="${NOTE_A.id}"]`).waitFor();
@@ -394,7 +403,7 @@ test("mobile: responsive backup dialog supports conflict refusal, cancel, resele
     );
     assert.equal(pageOverflow, true);
 
-    await page.getByRole("button", { name: "Backup & restore" }).click();
+    await openSettingsItem(page, "Backup & restore");
     const dialog = page.getByRole("dialog", { name: "Backup & restore" });
     await dialog.waitFor();
 

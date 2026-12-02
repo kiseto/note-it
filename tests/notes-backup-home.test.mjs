@@ -38,6 +38,11 @@ async function selectFile(dialog, value) {
   });
 }
 
+async function openBackupDialog(page) {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Backup & restore", exact: true }).click();
+}
+
 for (const { provider, origin } of providerOrigins) {
   for (const { name, viewport, isMobile } of viewports) {
     test(`${provider} ${name}: real workspace restore, export, conflict and reload`, { skip: !origin }, async () => {
@@ -50,8 +55,7 @@ for (const { provider, origin } of providerOrigins) {
           if (new URL(request.url()).pathname === "/api/notes/backup") requests.push(request);
         });
         await page.goto(new URL("/workspace", origin).href);
-        const opener = page.getByRole("button", { name: "Backup & restore", exact: true });
-        await opener.click();
+        await page.getByRole("button", { name: "Restore backup", exact: true }).click();
         const dialog = page.getByRole("dialog", { name: "Backup & restore" });
         await dialog.waitFor();
         assert.ok(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth));
@@ -81,10 +85,12 @@ for (const { provider, origin } of providerOrigins) {
         await dialog.getByText(/Restored 1 note to your workspace/).waitFor();
         await dialog.getByRole("button", { name: "Done", exact: true }).click();
         await dialog.waitFor({ state: "hidden" });
+        const settings = page.getByRole("button", { name: "Settings", exact: true });
+        await page.waitForFunction((button) => document.activeElement === button, await settings.elementHandle());
         const card = page.locator(`article[data-note-id="${note.id}"]`);
         await card.waitFor();
 
-        await opener.click();
+        await openBackupDialog(page);
         const downloading = page.waitForEvent("download");
         await dialog.getByRole("button", { name: "Download backup", exact: true }).click();
         const download = await downloading;
@@ -115,7 +121,7 @@ test("a browser-blocked download is never reported as a completed save", async (
     const page = await context.newPage();
     page.setDefaultTimeout(8_000);
     await page.goto(new URL("/workspace", indexeddb).href);
-    await page.getByRole("button", { name: "Backup & restore", exact: true }).click();
+    await openBackupDialog(page);
     const dialog = page.getByRole("dialog", { name: "Backup & restore" });
     const downloading = page.waitForEvent("download");
     await dialog.getByRole("button", { name: "Download backup", exact: true }).click();
