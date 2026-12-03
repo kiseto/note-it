@@ -120,8 +120,8 @@ export function NoteStack() {
                     color: palette.inkVar,
                     "--stack-header": palette.headerVar,
                     boxShadow: isFront
-                      ? "var(--note-shadow-active)"
-                      : "var(--note-shadow)",
+                      ? "var(--pub-stack-shadow-active)"
+                      : "var(--pub-stack-shadow)",
                   } as CSSProperties
                 }
               >

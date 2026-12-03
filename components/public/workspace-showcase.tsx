@@ -408,10 +408,11 @@ export function WorkspaceShowcase() {
         sparkColor={["#FAF0B8", "#FAD8C4", "#D5ECD7", "#E2DAF9"]}
       >
         <div
-          className="overflow-hidden rounded-2xl border shadow-2xl"
+          className="overflow-hidden rounded-2xl border"
           style={{
             backgroundColor: "var(--pub-stage-bg)",
             borderColor: "var(--pub-stage-border)",
+            boxShadow: "var(--pub-stage-shadow)",
             color: "#f4f4f6",
           }}
         >

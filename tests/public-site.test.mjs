@@ -307,31 +307,94 @@ for (const width of [320, 800]) {
       await closingCta.scrollIntoViewIfNeeded();
       assert.equal(await page.locator("[data-sticker-peel]").getAttribute("data-sticker-mode"), "static");
       assert.equal(await page.locator("[data-sticker-fallback]").evaluate((el) => getComputedStyle(el).opacity), "1");
+      const [stageBox, stickerBox, headingBox, ctaBox] = await Promise.all([
+        page.locator("[data-sticker-stage]").boundingBox(),
+        page.locator("[data-sticker-fallback] img").boundingBox(),
+        page.locator("#closing-heading").boundingBox(),
+        closingCta.boundingBox(),
+      ]);
+      assert.equal(await page.locator("[data-sticker-fallback]").evaluate((el) => el.offsetWidth), 192);
+      assert.ok(stickerBox.x >= stageBox.x && stickerBox.x + stickerBox.width <= stageBox.x + stageBox.width);
+      assert.ok(stickerBox.y >= stageBox.y && stickerBox.y + stickerBox.height <= stageBox.y + stageBox.height);
+      assert.ok(Math.abs(stickerBox.x + stickerBox.width / 2 - (ctaBox.x + ctaBox.width / 2)) < 1);
+      assert.ok(stickerBox.y + stickerBox.height < headingBox.y && headingBox.y + headingBox.height < ctaBox.y);
       if (width === 800) {
-        const ctaBox = await closingCta.boundingBox();
         await page.mouse.move(ctaBox.x + ctaBox.width / 2 + 12, ctaBox.y + ctaBox.height / 2 + 6);
         assert.equal(await page.locator("[data-magnet]").getAttribute("data-magnet-active"), null);
         assert.equal(await page.locator("[data-magnet-inner]").evaluate((el) => getComputedStyle(el).transform), "none");
       }
 
-      // Seamless 24px lattice phase alignment & zero landing dividers hold at narrow and tablet widths
+      // Seamless 24px lattice phase alignment & footer divider parity hold at narrow and tablet widths
+      // Hand-drawn yellow loop around "can do" fits within narrow/tablet viewports without enclosing "What you"
+      const narrowLoopCheck = await page.locator("#features-heading").evaluate((h2, vw) => {
+        const spans = [...h2.querySelectorAll(":scope > span")];
+        const [whatYouSpan, canDoSpan] = spans;
+        const loop = canDoSpan?.querySelector("[data-ink-loop]");
+        const whatYouTextNode = whatYouSpan?.firstChild;
+        let whatYouInkRight = -Infinity;
+        if (whatYouTextNode && whatYouTextNode.nodeType === Node.TEXT_NODE) {
+          const trimmed = (whatYouTextNode.textContent ?? "").trimEnd();
+          const range = document.createRange();
+          range.setStart(whatYouTextNode, 0);
+          range.setEnd(whatYouTextNode, trimmed.length);
+          whatYouInkRight = range.getBoundingClientRect().right;
+        }
+        const canDoRect = canDoSpan?.getBoundingClientRect();
+        const loopRect = loop?.getBoundingClientRect();
+        return {
+          text: h2.textContent?.replace(/\s+/g, " ").trim(),
+          whatYouHasSvg: Boolean(whatYouSpan?.querySelector("svg")),
+          loopPresent: Boolean(loop),
+          ariaHidden: loop?.getAttribute("aria-hidden"),
+          pointerEvents: loop ? getComputedStyle(loop).pointerEvents : "",
+          color: loop ? getComputedStyle(loop).color : "",
+          encirclesCanDo: Boolean(
+            loopRect &&
+              canDoRect &&
+              loopRect.left < canDoRect.left &&
+              loopRect.right > canDoRect.right &&
+              loopRect.top < canDoRect.top &&
+              loopRect.bottom > canDoRect.bottom
+          ),
+          clearOfWhatYou: Boolean(loopRect && loopRect.left >= whatYouInkRight - 0.5),
+          fitsViewport: Boolean(loopRect && loopRect.left >= 0 && loopRect.right <= vw),
+        };
+      }, width);
+      assert.equal(narrowLoopCheck.text, "What you can do");
+      assert.equal(narrowLoopCheck.whatYouHasSvg, false);
+      assert.equal(narrowLoopCheck.loopPresent, true);
+      assert.equal(narrowLoopCheck.ariaHidden, "true");
+      assert.equal(narrowLoopCheck.pointerEvents, "none");
+      assert.equal(narrowLoopCheck.encirclesCanDo, true);
+      assert.equal(narrowLoopCheck.clearOfWhatYou, true, `Loop must not enclose 'What you' at ${width}px: ${JSON.stringify(narrowLoopCheck)}`);
+      assert.equal(narrowLoopCheck.fitsViewport, true, `Loop must stay inside ${width}px viewport: ${JSON.stringify(narrowLoopCheck)}`);
+
       const landingLayout = await page.evaluate(() => {
         const site = document.querySelector(".public-site");
+        const headerEl = document.querySelector("header");
+        const brandFrame = headerEl?.querySelector('[data-slot="brand-logo"]');
         const hero = document.querySelector("[data-landing-hero]");
         const footer = document.querySelector("footer");
         const siteStyle = getComputedStyle(site);
         const heroOffset = hero.getBoundingClientRect().top - site.getBoundingClientRect().top;
         const bgPosY = parseFloat(siteStyle.backgroundPositionY);
         return {
+          headerHeight: headerEl.getBoundingClientRect().height,
+          brandFit: brandFrame?.getAttribute("data-brand-logo-fit"),
+          brandFrameHeight: brandFrame?.getBoundingClientRect().height ?? 0,
           siteBgSize: siteStyle.backgroundSize,
           phaseDeltaY: ((heroOffset - bgPosY) % 24 + 24) % 24,
           footerBorderTop: getComputedStyle(footer).borderTopWidth,
+          footerBorderColor: getComputedStyle(footer).borderTopColor,
           overflow: document.documentElement.scrollWidth > window.innerWidth,
         };
       });
+      assert.equal(landingLayout.headerHeight, 61);
+      assert.equal(landingLayout.brandFit, "tight");
+      assert.ok(landingLayout.brandFrameHeight >= (width === 320 ? 24 : 32));
       assert.equal(landingLayout.siteBgSize, "24px 24px");
       assert.ok(Math.min(landingLayout.phaseDeltaY, 24 - landingLayout.phaseDeltaY) < 0.5);
-      assert.equal(landingLayout.footerBorderTop, "0px");
+      assert.equal(landingLayout.footerBorderTop, "1px");
       assert.equal(landingLayout.overflow, false);
 
       await header.getByRole("link", { name: "Docs", exact: true }).click();
@@ -342,12 +405,24 @@ for (const width of [320, 800]) {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
       assert.equal(await page.locator(".public-site").evaluate((el) => getComputedStyle(el).backgroundImage), "none");
       assert.equal(await page.locator("footer").evaluate((el) => getComputedStyle(el).borderTopWidth), "1px");
+      assert.equal(
+        await page.locator("footer").evaluate((el) => getComputedStyle(el).borderTopColor),
+        landingLayout.footerBorderColor
+      );
+      assert.equal(
+        await page.locator('header [data-slot="brand-logo"]').getAttribute("data-brand-logo-fit"),
+        "default"
+      );
 
-      // Navigating back from /docs to / via client link restores the continuous landing backdrop
+      // Navigating back from /docs to / via client link restores the continuous landing backdrop & tight logo while preserving footer divider
       await page.getByRole("link", { name: "Note It! home" }).first().click();
       await page.waitForURL(origin.href);
       assert.match(await page.locator(".public-site").evaluate((el) => getComputedStyle(el).backgroundImage), /radial-gradient/);
-      assert.equal(await page.locator("footer").evaluate((el) => getComputedStyle(el).borderTopWidth), "0px");
+      assert.equal(await page.locator("footer").evaluate((el) => getComputedStyle(el).borderTopWidth), "1px");
+      assert.equal(
+        await page.locator('header [data-slot="brand-logo"]').getAttribute("data-brand-logo-fit"),
+        "tight"
+      );
     } finally {
       await context.close();
     }
@@ -585,18 +660,327 @@ for (const colorScheme of ["dark", "light"]) {
         );
       assert.deepEqual(clippedRestoreLabels, [], "Restore preview stat labels must fit without truncation");
 
-      // Verify accurate product demonstration content
+      // Verify accurate product demonstration content, removed colored-dot eyebrows, semantic plain headings, sparse ink underlines, and discreet control placement
+      assert.equal(
+        await page.locator('section[aria-labelledby="features-heading"] [data-demo-motion-toggle]').count(),
+        0,
+        "Pause/Resume control must be removed from the 'What you can do' section"
+      );
+      assert.equal(
+        await page.locator('[data-feature-motion-controls] [data-demo-motion-toggle]').count(),
+        1,
+        "Discreet Pause/Resume control must render below the landing page's closing section"
+      );
+      const togglePlacement = await page.evaluate(() => {
+        const closing = document.querySelector('section[aria-labelledby="closing-heading"]');
+        const toggle = document.querySelector("[data-demo-motion-toggle]");
+        const closingBox = closing.getBoundingClientRect();
+        const toggleBox = toggle.getBoundingClientRect();
+        return {
+          belowClosing: toggleBox.top >= closingBox.bottom - 1,
+          touchHeight: toggleBox.height,
+        };
+      });
+      assert.equal(togglePlacement.belowClosing, true);
+      assert.ok(togglePlacement.touchHeight >= 36, `Expected comfortable touch target >= 36px, got ${togglePlacement.touchHeight}`);
+
+      // Colored-dot uppercase eyebrow labels are removed with no replacements
+      assert.equal(await showcase.locator("[data-feature-copy] > :not(h3):not([data-feature-description])").count(), 0);
+      assert.equal(await showcase.locator("[data-feature-copy] .rounded-full").count(), 0);
+
+      // Semantic plain accessible headings for all 5 refined titles
+      assert.equal(await page.getByRole("heading", { level: 2, name: "What you can do", exact: true }).count(), 1);
+      assert.equal(await page.getByRole("heading", { level: 3, name: "Freeform canvas", exact: true }).count(), 1);
+      assert.equal(await page.getByRole("heading", { level: 3, name: "List view", exact: true }).count(), 1);
+      assert.equal(await page.getByRole("heading", { level: 3, name: "Your thoughts. Your data.", exact: true }).count(), 1);
+      assert.equal(await page.getByRole("heading", { level: 2, name: "Big ideas. Little notes.", exact: true }).count(), 1);
+
+      // Sparse, distinct, aria-hidden hand-drawn yellow ink decorations: 2 underlines + 1 loop around "can do" + 3-stroke List view mark
+      const isVisiblyYellow = (rgbString) => {
+        const [r, g, b, a = 1] = (rgbString.match(/[\d.]+/g) ?? []).map(Number);
+        return r > 180 && g > 130 && r - b > 60 && g - b > 40 && a >= 0.7;
+      };
+      const underlines = await page.locator("[data-ink-underline]").evaluateAll((nodes) =>
+        nodes.map((el) => ({
+          variant: el.getAttribute("data-ink-underline"),
+          ariaHidden: el.getAttribute("aria-hidden"),
+          color: getComputedStyle(el).color,
+          width: el.getBoundingClientRect().width,
+          height: el.getBoundingClientRect().height,
+        }))
+      );
+      assert.deepEqual(
+        underlines.map((u) => u.variant),
+        ["flow", "accent"]
+      );
+      assert.ok(
+        underlines.every((u) => u.ariaHidden === "true" && u.width > 20 && u.height > 4 && isVisiblyYellow(u.color)),
+        `Expected visibly yellow ink underlines in ${colorScheme}: ${JSON.stringify(underlines)}`
+      );
+
+      // "What you can do" keeps "What you" untreated and encircles only "can do" with an organic hand-drawn yellow SVG loop
+      const featuresLoopCheck = await page.locator("#features-heading").evaluate((h2) => {
+        const allLoops = document.querySelectorAll("[data-ink-loop]").length;
+        const spans = [...h2.querySelectorAll(":scope > span")];
+        const [whatYouSpan, canDoSpan] = spans;
+        const loop = canDoSpan?.querySelector("[data-ink-loop]");
+        const whatYouStyle = whatYouSpan ? getComputedStyle(whatYouSpan) : null;
+        const canDoStyle = canDoSpan ? getComputedStyle(canDoSpan) : null;
+        const whatYouTextNode = whatYouSpan?.firstChild;
+        let whatYouInkRight = -Infinity;
+        if (whatYouTextNode && whatYouTextNode.nodeType === Node.TEXT_NODE) {
+          const trimmed = (whatYouTextNode.textContent ?? "").trimEnd();
+          const range = document.createRange();
+          range.setStart(whatYouTextNode, 0);
+          range.setEnd(whatYouTextNode, trimmed.length);
+          whatYouInkRight = range.getBoundingClientRect().right;
+        }
+        const canDoRect = canDoSpan?.getBoundingClientRect();
+        const loopRect = loop?.getBoundingClientRect();
+        const path = loop?.querySelector("path");
+        return {
+          allLoops,
+          hasUnderlineInHeading: Boolean(h2.querySelector("[data-ink-underline]")),
+          whatYouHasSvg: Boolean(whatYouSpan?.querySelector("svg")),
+          whatYouWeight: whatYouStyle ? parseInt(whatYouStyle.fontWeight, 10) : 0,
+          canDoWeight: canDoStyle ? parseInt(canDoStyle.fontWeight, 10) : 0,
+          ariaHidden: loop?.getAttribute("aria-hidden"),
+          pointerEvents: loop ? getComputedStyle(loop).pointerEvents : "",
+          color: loop ? getComputedStyle(loop).color : "",
+          hasGeometricPrimitive: Boolean(loop?.querySelector("ellipse, circle, rect")),
+          pathData: path?.getAttribute("d") ?? "",
+          encirclesCanDo: Boolean(
+            loopRect &&
+              canDoRect &&
+              loopRect.left < canDoRect.left &&
+              loopRect.right > canDoRect.right &&
+              loopRect.top < canDoRect.top &&
+              loopRect.bottom > canDoRect.bottom
+          ),
+          clearOfWhatYou: Boolean(loopRect && loopRect.left >= whatYouInkRight - 0.5),
+          width: loopRect?.width ?? 0,
+          height: loopRect?.height ?? 0,
+        };
+      });
+      assert.equal(featuresLoopCheck.allLoops, 1);
+      assert.equal(featuresLoopCheck.hasUnderlineInHeading, false);
+      assert.equal(featuresLoopCheck.whatYouHasSvg, false);
+      assert.ok(featuresLoopCheck.canDoWeight > featuresLoopCheck.whatYouWeight);
+      assert.equal(featuresLoopCheck.ariaHidden, "true");
+      assert.equal(featuresLoopCheck.pointerEvents, "none");
+      assert.equal(featuresLoopCheck.hasGeometricPrimitive, false);
+      assert.match(featuresLoopCheck.pathData, /C\s+[-\d.]+/);
+      assert.equal(featuresLoopCheck.encirclesCanDo, true);
+      assert.equal(featuresLoopCheck.clearOfWhatYou, true, `Expected loop strictly clear of 'What you': ${JSON.stringify(featuresLoopCheck)}`);
+      assert.ok(featuresLoopCheck.width > 40 && featuresLoopCheck.height > 24);
+      assert.ok(
+        isVisiblyYellow(featuresLoopCheck.color),
+        `Expected visibly yellow ink loop in ${colorScheme}, got ${featuresLoopCheck.color}`
+      );
+
+      // List view uses 3 short stacked horizontal yellow ink strokes instead of a vertical rule
+      const listHeadingCheck = await listItem.locator("h3").evaluate((h3) => {
+        const mark = h3.querySelector("[data-list-view-mark]");
+        const paths = mark ? [...mark.querySelectorAll("path")].map((p) => {
+          const r = p.getBoundingClientRect();
+          return { top: r.top, width: r.width, height: r.height };
+        }) : [];
+        const hasLeftBorder = [...h3.querySelectorAll("*")].some(
+          (node) => parseFloat(getComputedStyle(node).borderLeftWidth) > 0
+        );
+        const textSpans = [...h3.querySelectorAll("span")].filter(
+          (s) => s.textContent?.trim() === "List" || s.textContent?.trim() === "view"
+        );
+        const listStyle = textSpans[0] ? getComputedStyle(textSpans[0]) : null;
+        const viewStyle = textSpans[1] ? getComputedStyle(textSpans[1]) : null;
+        return {
+          hasLeftBorder,
+          markPresent: Boolean(mark),
+          markAriaHidden: mark?.getAttribute("aria-hidden"),
+          markColor: mark ? getComputedStyle(mark).color : "",
+          paths,
+          listWeight: listStyle ? parseInt(listStyle.fontWeight, 10) : 0,
+          viewWeight: viewStyle ? parseInt(viewStyle.fontWeight, 10) : 0,
+          listColor: listStyle?.color ?? "",
+          viewColor: viewStyle?.color ?? "",
+        };
+      });
+      assert.equal(listHeadingCheck.hasLeftBorder, false);
+      assert.equal(listHeadingCheck.markPresent, true);
+      assert.equal(listHeadingCheck.markAriaHidden, "true");
+      assert.ok(isVisiblyYellow(listHeadingCheck.markColor), `Expected yellow List view mark in ${colorScheme}, got ${listHeadingCheck.markColor}`);
+      assert.equal(listHeadingCheck.paths.length, 3);
+      assert.ok(
+        listHeadingCheck.paths[0].top < listHeadingCheck.paths[1].top &&
+          listHeadingCheck.paths[1].top < listHeadingCheck.paths[2].top,
+        "List view strokes must stack vertically"
+      );
+      assert.ok(
+        new Set(listHeadingCheck.paths.map((p) => Math.round(p.width))).size >= 2,
+        `Expected varied stroke lengths in List view mark: ${JSON.stringify(listHeadingCheck.paths)}`
+      );
+      assert.ok(listHeadingCheck.listWeight > listHeadingCheck.viewWeight);
+      assert.notEqual(listHeadingCheck.listColor, listHeadingCheck.viewColor);
+
+      // Landing navbar wordmark is tightly cropped & larger without increasing header height; standalone hero icon adapts cleanly
+      const brandAndHeroCheck = await page.evaluate(() => {
+        const header = document.querySelector("header");
+        const navBrand = header.querySelector('[data-slot="brand-logo"]');
+        const navImg = navBrand.querySelector("img");
+        const navRect = navBrand.getBoundingClientRect();
+        const navImgRect = navImg.getBoundingClientRect();
+        const footerBrand = document.querySelector('footer [data-slot="brand-logo"]');
+        const heroIcon = document.querySelector("[data-hero-icon]");
+        const h1 = document.querySelector("h1");
+        const heroIconRect = heroIcon?.getBoundingClientRect();
+        const h1Rect = h1.getBoundingClientRect();
+        return {
+          headerHeight: header.getBoundingClientRect().height,
+          navFit: navBrand.getAttribute("data-brand-logo-fit"),
+          navFrameHeight: navRect.height,
+          navFrameWidth: navRect.width,
+          navImgRatio: navImgRect.width / navImgRect.height,
+          navNaturalRatio: navImg.naturalWidth / navImg.naturalHeight,
+          footerFit: footerBrand?.getAttribute("data-brand-logo-fit"),
+          heroIconSrc: heroIcon?.getAttribute("src"),
+          heroIconAriaHidden: heroIcon?.getAttribute("aria-hidden"),
+          heroIconComplete: heroIcon?.complete,
+          heroIconNaturalWidth: heroIcon?.naturalWidth ?? 0,
+          heroIconNaturalHeight: heroIcon?.naturalHeight ?? 0,
+          heroIconWidth: heroIconRect?.width ?? 0,
+          heroIconHeight: heroIconRect?.height ?? 0,
+          heroIconAboveH1: Boolean(heroIconRect && heroIconRect.bottom <= h1Rect.top + 1),
+          heroIconFilter: heroIcon ? getComputedStyle(heroIcon).filter : "",
+        };
+      });
+      assert.equal(brandAndHeroCheck.headerHeight, 61);
+      assert.equal(brandAndHeroCheck.navFit, "tight");
+      assert.ok(brandAndHeroCheck.navFrameHeight >= 32, `Expected enlarged desktop wordmark frame >= 32px, got ${brandAndHeroCheck.navFrameHeight}`);
+      assert.ok(
+        Math.abs(brandAndHeroCheck.navImgRatio - brandAndHeroCheck.navNaturalRatio) < 0.05,
+        `Landing navbar logo proportions distorted: ${brandAndHeroCheck.navImgRatio} vs ${brandAndHeroCheck.navNaturalRatio}`
+      );
+      assert.equal(brandAndHeroCheck.footerFit, "default");
+      assert.equal(brandAndHeroCheck.heroIconSrc, "/note-it-favicon.svg");
+      assert.equal(brandAndHeroCheck.heroIconAriaHidden, "true");
+      assert.equal(brandAndHeroCheck.heroIconComplete, true);
+      assert.ok(brandAndHeroCheck.heroIconNaturalWidth > 0 && brandAndHeroCheck.heroIconNaturalHeight > 0);
+      assert.ok(brandAndHeroCheck.heroIconWidth >= 50 && brandAndHeroCheck.heroIconHeight >= 40);
+      assert.equal(brandAndHeroCheck.heroIconAboveH1, true);
+      if (colorScheme === "dark") {
+        assert.match(brandAndHeroCheck.heroIconFilter, /invert\(1\)/);
+      } else {
+        assert.equal(brandAndHeroCheck.heroIconFilter, "none");
+      }
+
+      // Ownership section removes eyebrow and renders 3 uniform compact cards with aligned links and truthful copy
+      const ownershipCheck = await page.locator('section[aria-labelledby="ownership-heading"]').evaluate((section) => {
+        const pageBg = getComputedStyle(document.querySelector(".public-site")).backgroundColor;
+        const cards = [...section.querySelectorAll("[data-ownership-card]")];
+        const headingText = section.querySelector("#ownership-heading")?.textContent?.trim() ?? "";
+        return {
+          hasEyebrow: /Local-first\s*&\s*ownership/i.test(section.textContent ?? ""),
+          headingText,
+          cardCount: cards.length,
+          cards: cards.map((card) => {
+            const rect = card.getBoundingClientRect();
+            const style = getComputedStyle(card);
+            const link = card.querySelector("a");
+            const linkRect = link?.getBoundingClientRect();
+            return {
+              id: card.getAttribute("data-ownership-card"),
+              height: rect.height,
+              bg: style.backgroundColor,
+              pageBg,
+              borderTop: style.borderTopWidth,
+              boxShadow: style.boxShadow,
+              href: link?.getAttribute("href"),
+              linkTop: linkRect?.top ?? 0,
+              text: card.textContent ?? "",
+            };
+          }),
+          sectionLinksCount: section.querySelectorAll("a").length,
+        };
+      });
+      assert.equal(ownershipCheck.hasEyebrow, false, "Ownership eyebrow must be removed");
+      assert.equal(ownershipCheck.headingText, "Your notes stay in your browser by default.");
+      assert.equal(ownershipCheck.cardCount, 3);
+      assert.equal(ownershipCheck.sectionLinksCount, 3, "No redundant 4th duplicate callout link");
+      assert.deepEqual(
+        ownershipCheck.cards.map((c) => c.href),
+        ["/docs#storage-and-offline", "/docs#backup-and-restore", "/docs#self-hosting"]
+      );
+      for (const card of ownershipCheck.cards) {
+        assert.equal(card.borderTop, "1px");
+        assert.notEqual(card.bg, card.pageBg);
+        assert.equal(card.boxShadow, "none");
+      }
+      const maxHeightDelta = Math.max(...ownershipCheck.cards.map((c) => c.height)) - Math.min(...ownershipCheck.cards.map((c) => c.height));
+      const maxLinkTopDelta = Math.max(...ownershipCheck.cards.map((c) => c.linkTop)) - Math.min(...ownershipCheck.cards.map((c) => c.linkTop));
+      assert.ok(maxHeightDelta <= 1, `Ownership cards must have uniform height: ${JSON.stringify(ownershipCheck.cards.map((c) => c.height))}`);
+      assert.ok(maxLinkTopDelta <= 1, `Ownership card links must align horizontally: ${JSON.stringify(ownershipCheck.cards.map((c) => c.linkTop))}`);
+      assert.match(ownershipCheck.cards[0].text, /Clearing site data/i);
+      assert.match(ownershipCheck.cards[0].text, /evict/i);
+      assert.match(ownershipCheck.cards[1].text, /no automatic cloud backup or sync/i);
+      assert.match(ownershipCheck.cards[2].text, /access controls/i);
+
+      // Clear scale and weight contrast on "Big ideas. Little notes." with readable muted ink
+      const stackHeadingMetrics = await page.locator("#stack-heading").evaluate((h2) => {
+        const spans = [...h2.querySelectorAll(":scope > span")];
+        const [bigStyle, littleStyle] = spans.map((s) => getComputedStyle(s));
+        return {
+          bigSize: parseFloat(bigStyle.fontSize),
+          littleSize: parseFloat(littleStyle.fontSize),
+          bigWeight: parseInt(bigStyle.fontWeight, 10),
+          littleWeight: parseInt(littleStyle.fontWeight, 10),
+          littleColor: littleStyle.color,
+        };
+      });
+      assert.ok(
+        stackHeadingMetrics.bigSize >= stackHeadingMetrics.littleSize * 1.6,
+        `Expected strong scale contrast on Big ideas / Little notes: ${JSON.stringify(stackHeadingMetrics)}`
+      );
+      assert.ok(stackHeadingMetrics.bigWeight > stackHeadingMetrics.littleWeight);
+
+      // Minimized shadows on showcase shells and interactive note stack (no heavy 56px diffuse blur)
+      assert.doesNotMatch(prominentRowMetrics.canvas.boxShadow, /56px/);
+      const stackCardShadow = await page.locator('.public-note-stack-card[data-depth="0"]').evaluate((el) => getComputedStyle(el).boxShadow);
+      assert.doesNotMatch(stackCardShadow, /36px/);
+
+      // Forced opposite theme updates hero icon filter, yellow ink underlines, loop, and List mark (not stuck to OS theme)
+      const oppositeThemeLabel = colorScheme === "dark" ? "Light theme" : "Dark theme";
+      await page.getByRole("button", { name: oppositeThemeLabel }).filter({ visible: true }).first().click();
+      const forcedCheck = await page.evaluate(() => ({
+        heroIconFilter: getComputedStyle(document.querySelector("[data-hero-icon]")).filter,
+        underlineColors: [...document.querySelectorAll("[data-ink-underline]")].map((el) => getComputedStyle(el).color),
+        loopColor: getComputedStyle(document.querySelector("[data-ink-loop]")).color,
+        listMarkColor: getComputedStyle(document.querySelector("[data-list-view-mark]")).color,
+      }));
+      if (colorScheme === "dark") {
+        assert.equal(forcedCheck.heroIconFilter, "none");
+      } else {
+        assert.match(forcedCheck.heroIconFilter, /invert\(1\)/);
+      }
+      assert.equal(forcedCheck.underlineColors.length, 2);
+      assert.ok(forcedCheck.underlineColors.every((c) => isVisiblyYellow(c)), `Forced theme underlines must stay yellow: ${JSON.stringify(forcedCheck.underlineColors)}`);
+      assert.ok(isVisiblyYellow(forcedCheck.loopColor), `Forced theme loop must stay yellow: ${forcedCheck.loopColor}`);
+      assert.ok(isVisiblyYellow(forcedCheck.listMarkColor), `Forced theme List mark must stay yellow: ${forcedCheck.listMarkColor}`);
+      await page.getByRole("button", { name: "System theme" }).filter({ visible: true }).first().click();
+
       assert.match(await canvasItem.textContent(), /Freeform canvas/);
+      assert.match(await canvasItem.textContent(), /Arrange ideas anywhere on the board\./);
       assert.match(await canvasItem.textContent(), /2048/);
       assert.match(await listItem.textContent(), /List view/);
-      assert.match(await listItem.textContent(), /From scattered thoughts to a clear list/);
-      assert.match(await listItem.textContent(), /Switch between a freeform canvas and an organized list without losing your notes or their original positions\./);
+      assert.match(
+        await listItem.textContent(),
+        /Switch to a tidy stack whenever you want focus—your canvas layout stays right where you left it\./
+      );
       assert.match(await listItem.textContent(), /In progress/);
       const autosaveCopyText = (await autosaveItem.locator("[data-feature-copy]").textContent()) ?? "";
-      assert.match(autosaveCopyText, /Your thoughts\. Your data\./);
+      assert.match(autosaveCopyText, /Your thoughts\.\s*Your data\./);
       assert.match(
         autosaveCopyText,
-        /Your notes save automatically as you work\. Create a portable backup whenever you need one, and take your ideas with you\./
+        /Your notes save as you work\. Export a portable JSON backup and restore it whenever you need it\./
       );
       assert.doesNotMatch(autosaveCopyText, /sync|cloud|automatic backup/i);
       assert.match(await autosaveItem.textContent(), /note-it-backup-2026-12-02\.json/);
@@ -630,7 +1014,7 @@ for (const colorScheme of ["dark", "light"]) {
         `Insufficient feature contrast in ${colorScheme}: ${JSON.stringify(contrast)}`
       );
 
-      // Verify no horizontal dividers between landing sections or above footer, while navbar border remains
+      // Verify no horizontal dividers between landing sections, while navbar and footer dividers match /docs
       const backdropAndDividers = await page.evaluate(() => {
         const site = document.querySelector(".public-site");
         const header = document.querySelector("header");
@@ -650,6 +1034,7 @@ for (const colorScheme of ["dark", "light"]) {
         return {
           headerBorderBottom: getComputedStyle(header).borderBottomWidth,
           footerBorderTop: getComputedStyle(footer).borderTopWidth,
+          footerBorderTopColor: getComputedStyle(footer).borderTopColor,
           footerBg: getComputedStyle(footer).backgroundColor,
           ownershipGridBorderTop: getComputedStyle(ownershipGrid).borderTopWidth,
           sectionBorders: sections.map((s) => ({
@@ -669,7 +1054,7 @@ for (const colorScheme of ["dark", "light"]) {
       });
 
       assert.equal(backdropAndDividers.headerBorderBottom, "1px");
-      assert.equal(backdropAndDividers.footerBorderTop, "0px");
+      assert.equal(backdropAndDividers.footerBorderTop, "1px");
       assert.equal(backdropAndDividers.footerBg, "rgba(0, 0, 0, 0)");
       assert.equal(backdropAndDividers.ownershipGridBorderTop, "0px");
       assert.equal(backdropAndDividers.sectionBorders.length, 5);
@@ -700,16 +1085,20 @@ for (const colorScheme of ["dark", "light"]) {
         assert.ok(Math.min(seamCheck, 24 - seamCheck) < 0.5);
       }
 
-      // Verify /docs visuals remain completely unchanged (no page-wide dot continuation, footer divider intact)
+      // Verify /docs visuals remain completely unchanged (no page-wide dot continuation, footer divider parity, default BrandLogo fit)
       await page.goto(new URL("/docs", origin).href);
       const docsCheck = await page.evaluate(() => ({
         siteBgImage: getComputedStyle(document.querySelector(".public-site")).backgroundImage,
         docsHeaderBgImage: getComputedStyle(document.querySelector(".public-dot-surface")).backgroundImage,
         footerBorderTop: getComputedStyle(document.querySelector("footer")).borderTopWidth,
+        footerBorderTopColor: getComputedStyle(document.querySelector("footer")).borderTopColor,
+        headerBrandFit: document.querySelector('header [data-slot="brand-logo"]')?.getAttribute("data-brand-logo-fit"),
       }));
       assert.equal(docsCheck.siteBgImage, "none");
       assert.match(docsCheck.docsHeaderBgImage, /radial-gradient/);
       assert.equal(docsCheck.footerBorderTop, "1px");
+      assert.equal(docsCheck.footerBorderTopColor, backdropAndDividers.footerBorderTopColor);
+      assert.equal(docsCheck.headerBrandFit, "default");
     } finally {
       await context.close();
     }
@@ -724,6 +1113,12 @@ test("landing page feature showcase and continuous backdrop stay immediately leg
   try {
     const page = await context.newPage();
     await page.goto(origin.href);
+    const controls = page.locator("[data-feature-motion-controls]");
+    assert.equal(await controls.locator("button").count(), 0);
+    assert.ok(
+      (await controls.boundingBox()).height >= 36,
+      "Reserve room for the motion control before hydration"
+    );
     const items = page.locator("[data-feature-showcase] [data-feature-item]");
     assert.equal(await items.count(), 3);
     const styles = await page.locator("[data-feature-showcase] .public-animated-content").evaluateAll((elements) =>
@@ -804,7 +1199,7 @@ test("landing page feature showcase and continuous backdrop stay immediately leg
     );
     assert.equal(
       await page.locator("footer").evaluate((el) => getComputedStyle(el).borderTopWidth),
-      "0px"
+      "1px"
     );
 
     await page.goto(new URL("/docs", origin).href);
@@ -886,8 +1281,9 @@ test("selective ClickSpark, ScrollReveal, StickerPeel, and Magnet CTA work clean
       }))
     );
     assert.ok(revealedStyles.every((s) => s.opacity >= 0.99 && s.filter === "none"));
-    await page.getByText("No built-in access control:").waitFor({ state: "visible" });
-    await page.getByText(/browser profile and website origin/i).waitFor({ state: "visible" });
+    await page.getByText(/Clearing site data removes them and browsers can evict local storage/i).waitFor({ state: "visible" });
+    await page.getByText(/no automatic cloud backup or sync/i).waitFor({ state: "visible" });
+    await page.getByText(/keep it private or add access controls before exposing shared data/i).waitFor({ state: "visible" });
 
     // 3. Closing section: StickerPeel stage does not overlap CTA & responds cleanly
     const stickerStage = page.locator("[data-sticker-stage]");
@@ -1141,7 +1537,7 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
       0
     );
 
-    // One accessible Pause/Resume toggle controls the four feature animations
+    // One accessible Pause/Resume toggle controls all three feature animations
     const motionToggle = page.getByRole("button", { name: "Pause feature animations" });
     assert.equal(await page.locator("[data-demo-motion-toggle]").count(), 1);
     assert.equal(await motionToggle.getAttribute("aria-controls"), "feature-showcase-demos");
@@ -1540,24 +1936,23 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
     });
     await page.locator('[data-demo-stage="freeform-canvas"][data-demo-playback="running"]').waitFor();
 
-    // Keyboard control: Enter pauses all feature animations; Space resumes them
-    await motionToggle.scrollIntoViewIfNeeded();
-    await scrollDemoIntoView("freeform-canvas");
-    await motionToggle.focus();
+    // Keyboard control: Enter pauses all feature animations (including an in-view demo); Space resumes them
     const focusStyles = await motionToggle.evaluate((el) => {
+      // Keep the running Canvas demo in view while focusing the footer control.
+      el.focus({ preventScroll: true });
       const s = getComputedStyle(el);
       return { boxShadow: s.boxShadow, outlineStyle: s.outlineStyle };
     });
     assert.ok(focusStyles.boxShadow !== "none" || focusStyles.outlineStyle !== "none");
 
-    await motionToggle.press("Enter");
+    await page.keyboard.press("Enter");
     const resumeToggle = page.getByRole("button", { name: "Resume feature animations" });
     await resumeToggle.waitFor({ state: "visible" });
     assert.equal(await resumeToggle.getAttribute("data-demo-motion-state"), "paused");
     await page.locator('[data-demo-stage="freeform-canvas"][data-demo-playback="paused"]').waitFor();
     await page.locator('[data-demo-kind="freeform-canvas"][data-demo-canvas-state="paused"]').waitFor();
     assert.equal(
-      await page.locator('section[aria-labelledby="features-heading"] [role="status"]').textContent(),
+      await page.locator('[data-feature-motion-controls] [role="status"]').textContent(),
       "Feature animations paused."
     );
     const pausedFreeze = await page.evaluate(async () => {
@@ -1597,13 +1992,14 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
     assert.equal(pausedListSnapshot.notes.length, 3);
     assert.ok(pausedListSnapshot.notes.every((n) => n.opacity === "1" && n.transform === "none"));
 
-    // Keyboard Space resumes motion and starts currently visible List demo
+    // Keyboard Space resumes motion and starts currently visible demo cleanly
+    await resumeToggle.scrollIntoViewIfNeeded();
     await resumeToggle.focus();
     await resumeToggle.press("Space");
     await motionToggle.waitFor({ state: "visible" });
     assert.equal(await motionToggle.getAttribute("data-demo-motion-state"), "playing");
     assert.equal(
-      await page.locator('section[aria-labelledby="features-heading"] [role="status"]').textContent(),
+      await page.locator('[data-feature-motion-controls] [role="status"]').textContent(),
       "Feature animations resumed."
     );
 
@@ -2650,15 +3046,55 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
         assert.equal(mobileBeforeVisual.time, 0);
       }
 
-      // Header + Pause/Resume button stay aligned with zero horizontal overflow and stable height across toggle
-      const headingRow = page.locator("#features-heading").locator("..");
-      await headingRow.scrollIntoViewIfNeeded();
-      const rowHeightPlaying = (await headingRow.boundingBox()).height;
+      // The features section has no pause button; the landing-page control stays within bounds and stable height across toggle (touch & click)
+      assert.equal(await page.locator('section[aria-labelledby="features-heading"] [data-demo-motion-toggle]').count(), 0);
+      const controlsRow = page.locator("[data-feature-motion-controls]");
+      await controlsRow.scrollIntoViewIfNeeded();
+      const rowHeightPlaying = (await controlsRow.boundingBox()).height;
       const toggle = page.locator("[data-demo-motion-toggle]");
-      await toggle.click();
-      const rowHeightPaused = (await headingRow.boundingBox()).height;
-      assert.ok(Math.abs(rowHeightPaused - rowHeightPlaying) <= 1, `Heading row shifted height at ${width}px`);
-      await toggle.click();
+      const toggleBox = await toggle.boundingBox();
+      assert.ok(toggleBox && toggleBox.x >= 0 && toggleBox.x + toggleBox.width <= width, `Toggle overflowed at ${width}px`);
+      assert.ok(toggleBox.height >= 36, `Touch target height < 36px at ${width}px`);
+      if (width <= 390) {
+        await toggle.tap();
+      } else {
+        await toggle.click();
+      }
+      const rowHeightPaused = (await controlsRow.boundingBox()).height;
+      assert.ok(Math.abs(rowHeightPaused - rowHeightPlaying) <= 1, `Controls row shifted height at ${width}px`);
+      if (width <= 390) {
+        await toggle.tap();
+      } else {
+        await toggle.click();
+      }
+
+      // All 5 refined headings, hero icon, sparse ink underlines + loop, List view mark, and ownership cards stay within viewport bounds without clipping
+      const headingAndUnderlineBounds = await page.evaluate((vw) => {
+        const nodes = [
+          document.querySelector("[data-hero-icon]"),
+          document.querySelector("#features-heading"),
+          ...document.querySelectorAll("[data-feature-item] h3"),
+          document.querySelector("#stack-heading"),
+          ...document.querySelectorAll("[data-ink-underline]"),
+          ...document.querySelectorAll("[data-ink-loop]"),
+          document.querySelector("[data-list-view-mark]"),
+          ...document.querySelectorAll("[data-ownership-card]"),
+        ];
+        return nodes.map((el) => {
+          const r = el.getBoundingClientRect();
+          return {
+            tag: el.tagName,
+            left: r.left,
+            right: r.right,
+            fits: r.left >= -1 && r.right <= vw + 1 && r.width > 0 && r.height > 0,
+          };
+        });
+      }, width);
+      assert.equal(headingAndUnderlineBounds.length, 13);
+      assert.ok(
+        headingAndUnderlineBounds.every((b) => b.fits),
+        `Heading, icon, mark, card, or underline clipped/overflowed at ${width}px: ${JSON.stringify(headingAndUnderlineBounds)}`
+      );
 
       // Canvas demo stays within board bounds with zero overlap across rest and live GSAP drag
       const canvasDemo = page.locator('[data-demo-kind="freeform-canvas"]');

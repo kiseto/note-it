@@ -11,6 +11,7 @@ import { GITHUB_REPO_URL } from "./site-links";
 
 export function PublicHeader() {
   const pathname = usePathname();
+  const isLanding = pathname === "/";
   const isDocs = pathname === "/docs" || pathname?.startsWith("/docs/");
 
   return (
@@ -28,7 +29,8 @@ export function PublicHeader() {
           className="inline-flex shrink-0 items-center rounded-md py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <BrandLogo
-            className="h-6 sm:h-8"
+            fit={isLanding ? "tight" : "default"}
+            className={isLanding ? "h-[25px] sm:h-[33px]" : "h-6 sm:h-8"}
             imageClassName="public-logo opacity-95"
             priority
           />

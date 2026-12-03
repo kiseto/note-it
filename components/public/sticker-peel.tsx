@@ -1369,7 +1369,7 @@ export function StickerPeel({
           height={width}
           unoptimized
           draggable={false}
-          className="block h-full w-full select-none drop-shadow-[0_12px_20px_rgba(0,0,0,0.22)]"
+          className="block h-full w-full select-none drop-shadow-[0_4px_8px_rgba(24,24,27,0.14)]"
           style={{ transform: `rotate(${rotate}deg)` }}
         />
       </div>

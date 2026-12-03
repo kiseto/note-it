@@ -793,8 +793,7 @@ export function ListViewDemo() {
       style={{
         backgroundColor: "var(--pub-stage-bg)",
         borderColor: "var(--pub-stage-border)",
-        boxShadow:
-          "0 24px 56px -18px rgba(0, 0, 0, 0.56), 0 6px 18px -4px rgba(0, 0, 0, 0.34)",
+        boxShadow: "var(--pub-stage-shadow)",
       }}
     >
       {/* Mini workspace top chrome with live Canvas / List view switcher */}

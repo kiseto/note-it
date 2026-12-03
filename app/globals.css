@@ -198,7 +198,20 @@
   --pub-spotlight-copy: #e5e6eb;
   --pub-stage-bg: #151619;
   --pub-stage-chrome: rgba(28, 30, 35, 0.9);
-  --pub-stage-border: rgba(255, 255, 255, 0.12);
+  --pub-stage-border: rgba(255, 255, 255, 0.13);
+  --pub-stage-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 18px -14px rgba(0, 0, 0, 0.36);
+  --pub-stack-shadow: 0 1px 3px rgba(0, 0, 0, 0.24), 0 6px 14px -10px rgba(0, 0, 0, 0.32);
+  --pub-stack-shadow-active: 0 2px 6px -1px rgba(0, 0, 0, 0.30), 0 10px 20px -12px rgba(0, 0, 0, 0.38);
+  --pub-ink-underline: rgba(245, 214, 108, 0.84);
+  --pub-accent-yellow-bg: rgba(250, 240, 184, 0.13);
+  --pub-accent-yellow-border: rgba(242, 227, 152, 0.28);
+  --pub-accent-yellow-ink: #faf0b8;
+  --pub-accent-sage-bg: rgba(213, 236, 215, 0.13);
+  --pub-accent-sage-border: rgba(190, 224, 194, 0.28);
+  --pub-accent-sage-ink: #d5ecd7;
+  --pub-accent-lavender-bg: rgba(226, 218, 249, 0.13);
+  --pub-accent-lavender-border: rgba(208, 195, 243, 0.28);
+  --pub-accent-lavender-ink: #e2daf9;
   --pub-positive: #6ee7b7;
   --pub-positive-border: rgba(110, 231, 183, 0.34);
 
@@ -233,6 +246,19 @@
   --pub-stage-bg: #17181c;
   --pub-stage-chrome: rgba(28, 30, 35, 0.92);
   --pub-stage-border: rgba(24, 24, 27, 0.16);
+  --pub-stage-shadow: 0 0 0 1px rgba(24, 24, 27, 0.05), 0 2px 6px -2px rgba(24, 24, 27, 0.08), 0 8px 16px -12px rgba(24, 24, 27, 0.09);
+  --pub-stack-shadow: 0 1px 2px rgba(24, 24, 27, 0.06), 0 4px 10px -6px rgba(24, 24, 27, 0.08);
+  --pub-stack-shadow-active: 0 1px 3px rgba(24, 24, 27, 0.08), 0 7px 14px -8px rgba(24, 24, 27, 0.11);
+  --pub-ink-underline: rgba(221, 168, 34, 0.92);
+  --pub-accent-yellow-bg: #faf0b8;
+  --pub-accent-yellow-border: #dec96a;
+  --pub-accent-yellow-ink: #3e351a;
+  --pub-accent-sage-bg: #d5ecd7;
+  --pub-accent-sage-border: #97c49d;
+  --pub-accent-sage-ink: #1f3b24;
+  --pub-accent-lavender-bg: #e2daf9;
+  --pub-accent-lavender-border: #b29fe3;
+  --pub-accent-lavender-ink: #2e2447;
   --pub-positive: #166534;
   --pub-positive-border: rgba(22, 101, 52, 0.3);
 
@@ -284,6 +310,19 @@
     --pub-stage-bg: #17181c;
     --pub-stage-chrome: rgba(28, 30, 35, 0.92);
     --pub-stage-border: rgba(24, 24, 27, 0.16);
+    --pub-stage-shadow: 0 0 0 1px rgba(24, 24, 27, 0.05), 0 2px 6px -2px rgba(24, 24, 27, 0.08), 0 8px 16px -12px rgba(24, 24, 27, 0.09);
+    --pub-stack-shadow: 0 1px 2px rgba(24, 24, 27, 0.06), 0 4px 10px -6px rgba(24, 24, 27, 0.08);
+    --pub-stack-shadow-active: 0 1px 3px rgba(24, 24, 27, 0.08), 0 7px 14px -8px rgba(24, 24, 27, 0.11);
+    --pub-ink-underline: rgba(221, 168, 34, 0.92);
+    --pub-accent-yellow-bg: #faf0b8;
+    --pub-accent-yellow-border: #dec96a;
+    --pub-accent-yellow-ink: #3e351a;
+    --pub-accent-sage-bg: #d5ecd7;
+    --pub-accent-sage-border: #97c49d;
+    --pub-accent-sage-ink: #1f3b24;
+    --pub-accent-lavender-bg: #e2daf9;
+    --pub-accent-lavender-border: #b29fe3;
+    --pub-accent-lavender-ink: #2e2447;
     --pub-positive: #166534;
     --pub-positive-border: rgba(22, 101, 52, 0.3);
 
@@ -337,11 +376,6 @@ html:has(.public-site[data-public-theme="light"]) {
   background-image: radial-gradient(circle, var(--pub-dot-subtle) 1px, transparent 1px);
   background-size: 24px 24px;
   background-position: 0 calc(3.75rem + 1px);
-}
-
-.public-site[data-public-route="landing"] .public-footer {
-  border-top-width: 0;
-  border-top-style: none;
 }
 
 .public-landing-hero-dots {

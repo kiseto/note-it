@@ -303,26 +303,19 @@ export function FeatureDemoMotionToggle({
         data-demo-motion-toggle=""
         data-demo-motion-state={userPaused ? "paused" : "playing"}
         className={cn(
-          "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors hover:bg-[var(--pub-surface-elevated)] hover:text-[var(--pub-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--pub-bg)] sm:px-3",
-          userPaused ? "text-[var(--pub-fg)]" : "text-[var(--pub-muted)]",
+          "inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--pub-bg)]",
+          userPaused
+            ? "border-[var(--pub-border-strong)] bg-[var(--pub-surface)] text-[var(--pub-fg)] hover:bg-[var(--pub-surface-elevated)]"
+            : "border-transparent bg-transparent text-[var(--pub-muted)] hover:border-[var(--pub-border)] hover:bg-[var(--pub-surface-subtle)] hover:text-[var(--pub-fg)]",
           className
         )}
-        style={{
-          backgroundColor: "var(--pub-surface)",
-          borderColor: userPaused
-            ? "var(--pub-border-strong)"
-            : "var(--pub-border)",
-        }}
       >
         {userPaused ? (
-          <Play className="size-3.5 shrink-0" aria-hidden="true" />
+          <Play className="size-3 shrink-0" aria-hidden="true" />
         ) : (
-          <Pause className="size-3.5 shrink-0" aria-hidden="true" />
+          <Pause className="size-3 shrink-0 opacity-75" aria-hidden="true" />
         )}
-        <span>
-          {userPaused ? "Resume" : "Pause"}
-          <span className="sr-only sm:not-sr-only"> feature animations</span>
-        </span>
+        <span>{userPaused ? "Resume feature animations" : "Pause feature animations"}</span>
       </button>
       <span role="status" aria-live="polite" className="sr-only">
         {hasToggled
