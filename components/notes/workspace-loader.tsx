@@ -136,7 +136,7 @@ export function WorkspaceLoader({ className }: WorkspaceLoaderProps) {
         >
           <WorkspaceBrandLogo
             className="h-[32px] sm:h-[36px]"
-            imageClassName="workspace-brand-logo-img opacity-95 pointer-events-none"
+            imageClassName="pointer-events-none"
           />
         </div>
 

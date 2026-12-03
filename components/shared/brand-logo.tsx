@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { useId, type ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -41,6 +42,23 @@ const MARK_IMG_HEIGHT_PERCENT = (MARK_NATURAL_HEIGHT / MARK_CROP_HEIGHT) * 100;
 const MARK_IMG_LEFT_PERCENT = -(MARK_CROP_LEFT / MARK_CROP_WIDTH) * 100;
 const MARK_IMG_TOP_PERCENT = -(MARK_CROP_TOP / MARK_CROP_HEIGHT) * 100;
 
+function BrandImage({ alt, style, ...props }: ComponentProps<typeof Image>) {
+  const inkId = useId();
+  return (
+    <>
+      <svg aria-hidden="true" className="pointer-events-none absolute size-0">
+        <defs>
+          <filter id={inkId} colorInterpolationFilters="sRGB">
+            <feFlood floodColor="var(--brand-ink, var(--pub-fg, var(--foreground)))" />
+            <feComposite in2="SourceAlpha" operator="in" />
+          </filter>
+        </defs>
+      </svg>
+      <Image {...props} alt={alt} style={{ ...style, filter: `url("#${inkId}")` }} />
+    </>
+  );
+}
+
 export interface BrandMarkProps {
   /** Frame height classes (e.g. "h-[34px]"). Width follows the cropped 77:65 ink ratio. */
   className?: string;
@@ -68,7 +86,7 @@ export function BrandMark({
       )}
       style={{ aspectRatio: `${MARK_CROP_WIDTH} / ${MARK_CROP_HEIGHT}` }}
     >
-      <Image
+      <BrandImage
         src="/note-it-favicon.svg"
         alt={alt}
         width={MARK_NATURAL_WIDTH}
@@ -117,7 +135,7 @@ export function BrandLogo({
         )}
         style={{ aspectRatio: `${LOGO_TIGHT_WIDTH} / ${LOGO_TIGHT_HEIGHT}` }}
       >
-        <Image
+        <BrandImage
           src="/note_it_logo.png"
           alt="Note It!"
           width={LOGO_NATURAL_WIDTH}
@@ -148,7 +166,7 @@ export function BrandLogo({
       )}
       style={{ aspectRatio: `${LOGO_NATURAL_WIDTH} / ${LOGO_NATURAL_HEIGHT}` }}
     >
-      <Image
+      <BrandImage
         src="/note_it_logo.png"
         alt="Note It!"
         width={LOGO_NATURAL_WIDTH}

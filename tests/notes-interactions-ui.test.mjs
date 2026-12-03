@@ -67,6 +67,7 @@ async function openSettingsItem(page, name) {
 test("desktop: supplied logo proportions, SVG favicon, X/Y indicator accuracy across zoom/pan/edges, zero pointer rerenders, and List hiding", async () => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   try {
+    await context.addInitScript(note => { window.__fixtureInitOptions = { seedNotes: [note] }; }, NOTE_1);
     const page = await openFixture(context);
     const pageErrors = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
@@ -111,7 +112,16 @@ test("desktop: supplied logo proportions, SVG favicon, X/Y indicator accuracy ac
       Math.abs(renderedRatio - naturalRatio) < 0.08,
       `Logo aspect ratio distorted: expected ~${naturalRatio.toFixed(3)}, got ${renderedRatio.toFixed(3)}`
     );
-    assert.match(logoMetrics.filter, /invert/);
+    const logoInk = await page.getByTestId("note-canvas-viewport").evaluate((board) => {
+      const filter = document.querySelector('[data-slot="workspace-brand-logo"] filter');
+      return {
+        expectedFilter: `url("#${filter.id}")`,
+        actualInk: getComputedStyle(filter.querySelector("feFlood")).floodColor,
+        foreground: getComputedStyle(board).color,
+      };
+    });
+    assert.equal(logoMetrics.filter, logoInk.expectedFilter);
+    assert.equal(logoInk.actualInk, logoInk.foreground);
 
     // 3. Bottom-left X/Y coordinate indicator starts at viewport center (2048, 2048)
     const viewport = page.getByTestId("note-canvas-viewport");
@@ -200,6 +210,10 @@ test("desktop: supplied logo proportions, SVG favicon, X/Y indicator accuracy ac
 test("desktop: canvas & note context menus, contextual creation across zoom/pan/edges, editable menu isolation, collision, keyboard & focus return", async () => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   try {
+    // Seed a note beyond the visible viewport so the first click still hits the background.
+    await context.addInitScript(note => { window.__fixtureInitOptions = { seedNotes: [note] }; }, {
+      ...NOTE_2, x: 3000, y: 3000,
+    });
     const page = await openFixture(context);
     const pageErrors = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
@@ -230,7 +244,7 @@ test("desktop: canvas & note context menus, contextual creation across zoom/pan/
     await canvasMenu.getByRole("menuitem", { name: "New note here" }).click();
     await canvasMenu.waitFor({ state: "hidden" });
 
-    const createdCard = page.locator("article[data-note-id]").first();
+    const createdCard = page.locator(`article[data-note-id]:not([data-note-id="${NOTE_2.id}"])`);
     await createdCard.waitFor();
     await createdCard.getByText("Saved", { exact: true }).waitFor();
     assert.equal(await createdCard.locator("span.tabular-nums").count(), 0);
@@ -614,7 +628,7 @@ test("desktop multi-tab (intercepted HTTP contract): cross-tab confirmed deletio
 
     // Reload Tab B -> permanently deleted note does not return
     await tabB.reload();
-    await tabB.getByText("Your workspace is clear").waitFor();
+    await tabB.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
     assert.equal(await tabB.locator("article[data-note-id]").count(), 0);
   } finally {
     await context.close();

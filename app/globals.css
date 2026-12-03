@@ -86,7 +86,6 @@
     --workspace-dot: rgba(255, 255, 255, 0.065);
     --workspace-chrome: rgba(28, 30, 35, 0.88);
     --workspace-chrome-border: rgba(255, 255, 255, 0.09);
-    --workspace-logo-filter: invert(1);
     --workspace-loader-stroke: #f5d66c;
     --save-error-fg: #f0a19c;
     --save-error-border: rgba(240, 161, 156, 0.34);
@@ -175,7 +174,6 @@
     --workspace-dot: rgba(24, 24, 27, 0.095);
     --workspace-chrome: rgba(255, 255, 255, 0.9);
     --workspace-chrome-border: rgba(24, 24, 27, 0.11);
-    --workspace-logo-filter: none;
     --workspace-loader-stroke: #d4a11e;
     --save-error-fg: #9f2d2d;
     --save-error-border: rgba(159, 45, 45, 0.30);
@@ -215,10 +213,6 @@
 
 .scrollbar-hidden::-webkit-scrollbar {
   display: none;
-}
-
-.workspace-brand-logo-img {
-  filter: var(--workspace-logo-filter);
 }
 
 /* Scoped workspace & note scrollbar treatments (never affects .public-site shell) */
@@ -370,7 +364,6 @@
   --pub-dot-subtle: rgba(255, 255, 255, 0.04);
   --pub-dot-hero-boost: rgba(255, 255, 255, 0.052);
   --pub-dot-active: #e5cb90;
-  --pub-logo-filter: invert(1);
   --pub-code-bg: rgba(255, 255, 255, 0.06);
   --pub-spotlight-default: rgba(248, 211, 119, 0.38);
   --pub-spotlight-yellow: rgba(248, 211, 119, 0.38);
@@ -415,10 +408,9 @@ html[data-theme-preference="light"] .public-site:not([data-public-theme="dark"])
   --pub-border: rgba(24, 24, 27, 0.11);
   --pub-border-strong: rgba(24, 24, 27, 0.2);
   --pub-dot: rgba(24, 24, 27, 0.095);
-  --pub-dot-subtle: rgba(24, 24, 27, 0.045);
-  --pub-dot-hero-boost: rgba(24, 24, 27, 0.052);
+  --pub-dot-subtle: rgba(24, 24, 27, 0.075);
+  --pub-dot-hero-boost: rgba(24, 24, 27, 0.065);
   --pub-dot-active: #796343;
-  --pub-logo-filter: none;
   --pub-code-bg: rgba(24, 24, 27, 0.06);
   --pub-spotlight-default: rgba(229, 175, 65, 0.42);
   --pub-spotlight-yellow: rgba(229, 175, 65, 0.42);
@@ -482,10 +474,9 @@ html[data-theme-preference="light"] .public-site:not([data-public-theme="dark"])
     --pub-border: rgba(24, 24, 27, 0.11);
     --pub-border-strong: rgba(24, 24, 27, 0.2);
     --pub-dot: rgba(24, 24, 27, 0.095);
-    --pub-dot-subtle: rgba(24, 24, 27, 0.045);
-    --pub-dot-hero-boost: rgba(24, 24, 27, 0.052);
+    --pub-dot-subtle: rgba(24, 24, 27, 0.075);
+    --pub-dot-hero-boost: rgba(24, 24, 27, 0.065);
     --pub-dot-active: #796343;
-    --pub-logo-filter: none;
     --pub-code-bg: rgba(24, 24, 27, 0.06);
     --pub-spotlight-default: rgba(229, 175, 65, 0.42);
     --pub-spotlight-yellow: rgba(229, 175, 65, 0.42);
@@ -563,6 +554,42 @@ html[data-theme-preference="light"]:has(.public-site:not([data-public-theme="dar
   overflow: clip;
 }
 
+/* The landing page uses the native document scroller. */
+html:has(.public-site[data-public-route="landing"]) {
+  --landing-scrollbar-thumb: light-dark(#817b71, #797d87);
+  --landing-scrollbar-thumb-hover: light-dark(#655f56, #969aa5);
+}
+
+html:has(.public-site[data-public-route="landing"])::-webkit-scrollbar {
+  width: 10px;
+}
+
+html:has(.public-site[data-public-route="landing"])::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html:has(.public-site[data-public-route="landing"])::-webkit-scrollbar-button {
+  display: none;
+}
+
+html:has(.public-site[data-public-route="landing"])::-webkit-scrollbar-thumb {
+  background-color: var(--landing-scrollbar-thumb);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: 9999px;
+}
+
+html:has(.public-site[data-public-route="landing"])::-webkit-scrollbar-thumb:hover {
+  background-color: var(--landing-scrollbar-thumb-hover);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  html:has(.public-site[data-public-route="landing"]) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--landing-scrollbar-thumb) transparent;
+  }
+}
+
 .public-site[data-public-route="landing"] {
   background-image: radial-gradient(circle, var(--pub-dot-subtle) 1px, transparent 1px);
   background-size: 24px 24px;
@@ -575,6 +602,18 @@ html[data-theme-preference="light"]:has(.public-site:not([data-public-theme="dar
   background-position: 0 0;
   -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 72%, transparent 100%);
   mask-image: linear-gradient(to bottom, #000 0%, #000 72%, transparent 100%);
+}
+
+.public-workspace-preview {
+  --workspace-bg: light-dark(#f6f4ef, var(--pub-stage-bg));
+  --workspace-dot: light-dark(rgba(24, 24, 27, 0.095), rgba(255, 255, 255, 0.065));
+  --preview-chrome: light-dark(rgba(255, 255, 255, 0.9), var(--pub-stage-chrome));
+  --preview-control-bg: light-dark(rgba(24, 24, 27, 0.04), rgba(255, 255, 255, 0.04));
+  --preview-control-hover: light-dark(rgba(24, 24, 27, 0.08), rgba(255, 255, 255, 0.10));
+  --preview-control-selected: light-dark(#fff, rgba(255, 255, 255, 0.14));
+  --preview-switcher-bg: light-dark(rgba(24, 24, 27, 0.04), rgba(0, 0, 0, 0.25));
+  --preview-note-shadow: 0 1px 3px light-dark(rgba(24, 24, 27, 0.10), rgba(0, 0, 0, 0.22));
+  --preview-note-lift: 0 2px 6px light-dark(rgba(24, 24, 27, 0.16), rgba(0, 0, 0, 0.30));
 }
 
 .public-spotlight {
@@ -684,10 +723,6 @@ html[data-theme-preference="light"]:has(.public-site:not([data-public-theme="dar
 @keyframes public-feature-visual-in {
   from { opacity: 0.55; transform: translateY(14px); }
   to { opacity: 1; transform: translateY(0); }
-}
-
-.public-logo {
-  filter: var(--pub-logo-filter);
 }
 
 @media (prefers-reduced-motion: reduce) {

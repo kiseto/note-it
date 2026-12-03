@@ -1,85 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="5 -4 107 107" width="240" height="240">
   <defs>
-    <clipPath id="note-card-clip">
-      <rect x="22" y="22" width="196" height="196" rx="22" />
-    </clipPath>
+    <g id="mark-strokes" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M25 44 Q27 62 30 77 C36 49 54 23 63 48 Q69 65 74 66"/>
+      <path d="M92 22 L87 49"/>
+    </g>
   </defs>
-  <!-- Die-cut sticker paper border for clean contrast on both dark and light backgrounds -->
-  <rect
-    x="10"
-    y="10"
-    width="220"
-    height="220"
-    rx="30"
-    fill="#FFFFFF"
-    stroke="#18181B"
-    stroke-opacity="0.14"
-    stroke-width="2"
-  />
-  <!-- Pastel yellow Note It! sticky note body -->
-  <g clip-path="url(#note-card-clip)">
-    <rect x="22" y="22" width="196" height="196" fill="#FAF0B8" />
-    <!-- Window-like note header bar -->
-    <rect x="22" y="22" width="196" height="44" fill="#F2E398" />
-    <line x1="22" y1="66" x2="218" y2="66" stroke="#DEC96A" stroke-width="2" />
-    <!-- Compact 6-dot drag grip -->
-    <g fill="#231E10" fill-opacity="0.45">
-      <circle cx="40" cy="40" r="2.2" />
-      <circle cx="48" cy="40" r="2.2" />
-      <circle cx="56" cy="40" r="2.2" />
-      <circle cx="40" cy="48" r="2.2" />
-      <circle cx="48" cy="48" r="2.2" />
-      <circle cx="56" cy="48" r="2.2" />
-    </g>
-    <!-- Status pill matching Note It! theme -->
-    <rect
-      x="136"
-      y="33"
-      width="66"
-      height="22"
-      rx="11"
-      fill="#231E10"
-      fill-opacity="0.08"
-      stroke="#231E10"
-      stroke-opacity="0.14"
-      stroke-width="1.2"
-    />
-    <circle cx="149" cy="44" r="3.5" fill="#166534" />
-    <rect x="158" y="41.5" width="32" height="5" rx="2.5" fill="#231E10" fill-opacity="0.72" />
-    <!-- Official Note It! handwritten monogram mark -->
-    <g transform="translate(66 80) scale(0.92)">
-      <g
-        fill="none"
-        stroke="#231E10"
-        stroke-width="8"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <path d="M25 44 Q27 62 30 77 C36 49 54 23 63 48 Q69 65 74 66" />
-        <path d="M92 22 L87 49" />
-      </g>
-      <circle cx="85" cy="65" r="4.7" fill="#231E10" />
-    </g>
-    <!-- Subtle miniature note lines at bottom -->
-    <rect x="44" y="176" width="94" height="6" rx="3" fill="#5C5130" fill-opacity="0.24" />
-    <rect x="44" y="190" width="64" height="6" rx="3" fill="#5C5130" fill-opacity="0.16" />
-    <!-- Four Note It! palette dots -->
-    <g transform="translate(154 190)">
-      <circle cx="0" cy="0" r="4.5" fill="#F2E398" stroke="#DEC96A" stroke-width="1.2" />
-      <circle cx="13" cy="0" r="4.5" fill="#FAD8C4" stroke="#DDA17F" stroke-width="1.2" />
-      <circle cx="26" cy="0" r="4.5" fill="#D5ECD7" stroke="#97C49D" stroke-width="1.2" />
-      <circle cx="39" cy="0" r="4.5" fill="#E2DAF9" stroke="#B29FE3" stroke-width="1.2" />
-    </g>
-  </g>
-  <!-- Crisp sticky note border -->
-  <rect
-    x="22"
-    y="22"
-    width="196"
-    height="196"
-    rx="22"
-    fill="none"
-    stroke="#DEC96A"
-    stroke-width="2"
-  />
+  <use href="#mark-strokes" stroke="#fff" stroke-width="24"/>
+  <circle cx="85" cy="65" r="12.7" fill="#fff"/>
+  <use href="#mark-strokes" stroke="#18181b" stroke-width="8"/>
+  <circle cx="85" cy="65" r="4.7" fill="#18181b"/>
 </svg>

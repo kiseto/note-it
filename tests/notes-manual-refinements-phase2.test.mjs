@@ -124,7 +124,7 @@ test("1. Theme defaults (public=system, workspace=dark), cross-route & reload pe
 
     // Navigate to /workspace without explicit preference -> preserves dark default
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
     const initialWsTheme = await page.evaluate(() => ({
       workspaceTheme: document.documentElement.dataset.workspaceTheme,
       hasDarkClass: document.documentElement.classList.contains("dark"),
@@ -185,14 +185,14 @@ test("1. Theme defaults (public=system, workspace=dark), cross-route & reload pe
       sameNote: document.querySelector("article[data-note-id]") === window.__wsNoteEl,
       idbWrites: window.__idbWriteCount,
       storedTheme: localStorage.getItem("note-it:theme"),
-      logoFilter: getComputedStyle(document.querySelector('[data-slot="workspace-brand-logo"] img')).filter,
+      logoInk: getComputedStyle(document.querySelector('[data-slot="workspace-brand-logo"] feFlood')).floodColor,
     }));
     const lightBg = await readResolvedColors(viewport, ["backgroundColor"]);
     assert.equal(postToggle.sameViewport, true, "Theme toggle must not remount NoteCanvas");
     assert.equal(postToggle.sameNote, true, "Theme toggle must not remount note cards");
     assert.equal(postToggle.idbWrites, 0, "Theme toggle must not trigger any note writes");
     assert.equal(postToggle.storedTheme, "light");
-    assert.equal(postToggle.logoFilter, "none");
+    assert.equal(postToggle.logoInk, "rgb(24, 24, 27)");
     assert.ok(relativeLuminance(lightBg.backgroundColor.rgb) > 0.8);
     assert.equal(await viewport.getAttribute("data-pan-x"), panBeforeToggle);
 
@@ -308,7 +308,7 @@ test("2. Off-screen alert monochrome styling, session dismissal across pan/zoom/
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     await page.goto(fixtureUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     // Seed 2 notes: one far off-screen at (120, 120), one near center at (1900, 1900)
     await page.evaluate((base) => {
@@ -573,8 +573,10 @@ test("3. Branded GSAP workspace loader: slow/fast/error/retry, empty-board manua
     });
     await page.goto(fixtureUrl);
 
+    await page.waitForFunction(() => Boolean(window.fixtureBackupControl));
     const loader = page.getByTestId("workspace-loader");
     await loader.waitFor();
+    assert.equal(await page.getByTestId("workspace-empty-state").count(), 0);
     assert.equal(await loader.getAttribute("data-loader-motion"), "animated");
     assert.match(await loader.textContent(), /Loading your workspace…/);
     assert.doesNotMatch(await loader.textContent(), /\d+%/, "Loader must not show fabricated percentages");
@@ -664,7 +666,7 @@ test("3. Branded GSAP workspace loader: slow/fast/error/retry, empty-board manua
     const gateId = await page.evaluate(() => window.fixtureBackupControl.getWaitingGateIds()[0]);
     await page.evaluate((id) => window.fixtureBackupControl.releaseGate(id), gateId);
     await loader.waitFor({ state: "hidden" });
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     assert.deepEqual(await strokeElement.evaluate((node) => ({
       connected: node.isConnected,
@@ -682,12 +684,12 @@ test("3. Branded GSAP workspace loader: slow/fast/error/retry, empty-board manua
       refreshGateId
     );
     assert.equal(await page.getByTestId("workspace-loader").count(), 0, "Manual refresh on empty board must NOT mount full loader");
-    assert.equal(await page.getByText("Your workspace is clear").isVisible(), true);
+    assert.equal(await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).isVisible(), true);
     await page.getByTestId("navbar-refreshing-status").waitFor();
 
     await page.evaluate((id) => window.fixtureBackupControl.releaseGate(id), refreshGateId);
     await page.getByTestId("navbar-refreshing-status").waitFor({ state: "hidden" });
-    assert.equal(await page.getByText("Your workspace is clear").isVisible(), true);
+    assert.equal(await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).isVisible(), true);
     assert.deepEqual(pageErrors, []);
   } finally {
     await slowCtx.close();
@@ -706,8 +708,10 @@ test("3. Branded GSAP workspace loader: slow/fast/error/retry, empty-board manua
       window.__fixtureInitOptions = { holdInitialList: true };
     });
     await page.goto(fixtureUrl);
+    await page.waitForFunction(() => Boolean(window.fixtureBackupControl));
     const loader = page.getByTestId("workspace-loader");
     await loader.waitFor();
+    assert.equal(await page.getByTestId("workspace-empty-state").count(), 0);
     assert.equal(await loader.getAttribute("data-loader-motion"), "reduced");
 
     const staticCheck = await loader.evaluate(() => {
@@ -717,19 +721,19 @@ test("3. Branded GSAP workspace loader: slow/fast/error/retry, empty-board manua
         dasharray: s.strokeDasharray,
         dashoffset: parseFloat(s.strokeDashoffset),
         workspaceTheme: document.documentElement.dataset.workspaceTheme,
-        logoFilter: getComputedStyle(document.querySelector('[data-testid="workspace-loader-logo"] img')).filter,
+        logoInk: getComputedStyle(document.querySelector('[data-testid="workspace-loader-logo"] feFlood')).floodColor,
       };
     });
     assert.equal(staticCheck.dasharray, "none");
     assert.equal(staticCheck.dashoffset, 0);
     assert.equal(staticCheck.workspaceTheme, "light");
-    assert.equal(staticCheck.logoFilter, "none");
+    assert.equal(staticCheck.logoInk, "rgb(24, 24, 27)");
 
     await page.waitForFunction(() => window.fixtureBackupControl?.getWaitingGateIds().length === 1);
     const gateId = await page.evaluate(() => window.fixtureBackupControl.getWaitingGateIds()[0]);
     await page.evaluate((id) => window.fixtureBackupControl.releaseGate(id), gateId);
     await loader.waitFor({ state: "hidden" });
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
   } finally {
     await reducedCtx.close();
   }
@@ -745,6 +749,8 @@ test("3. Branded GSAP workspace loader: slow/fast/error/retry, empty-board manua
     await page.goto(fixtureUrl);
     await page.getByRole("heading", { name: "Could not load your notes" }).waitFor();
     assert.equal(await page.getByTestId("workspace-loader").count(), 0);
+    assert.equal(await page.getByTestId("workspace-empty-state").count(), 0);
+    assert.equal(await page.getByTestId("canvas-coords-indicator").count(), 0);
 
     // Queue a gate on Try again -> stays on error screen (no full loader), then recovers to empty workspace
     const retryGateId = await page.evaluate(() => window.fixtureBackupControl.queueListGate());
@@ -758,7 +764,7 @@ test("3. Branded GSAP workspace loader: slow/fast/error/retry, empty-board manua
     assert.equal(await page.getByRole("button", { name: "Try again", exact: true }).isDisabled(), true);
 
     await page.evaluate((id) => window.fixtureBackupControl.releaseGate(id), retryGateId);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
   } finally {
     await errorCtx.close();
   }

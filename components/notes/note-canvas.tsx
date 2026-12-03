@@ -26,7 +26,6 @@ import {
   Sun,
   Tag,
   Trash2,
-  Upload,
   X,
 } from "lucide-react";
 import {
@@ -126,6 +125,7 @@ import {
 } from "@/lib/note-error-messages";
 import { SaveStatus } from "@/components/shared/save-status";
 import { StickyNote, type InlineDraftStatus } from "./sticky-note";
+import { EmptyWorkspace } from "./empty-workspace";
 import { NoteCreationToolbar } from "./note-creation-toolbar";
 import { shouldSuppressChromeContextMenu } from "./note-creation-toolbar-state";
 import { NoteDeleteDialog } from "./note-delete-dialog";
@@ -544,6 +544,10 @@ export function NoteCanvas({
     getNarrowViewportServerSnapshot
   );
   const viewMode: "canvas" | "stack" = userViewOverride ?? (isNarrow ? "stack" : "canvas");
+  const hasNotes = snapshot.notes.length > 0;
+  const canNavigateCanvas = viewMode === "canvas" && hasNotes;
+
+  if (!canNavigateCanvas && isPanning) setIsPanning(false);
 
   // Measure visible workspace viewport and preserve world center & zoom across resizes
   React.useLayoutEffect(() => {
@@ -598,9 +602,9 @@ export function NoteCanvas({
   }, []);
 
   // Wheel pan & Ctrl/Meta-wheel cursor-anchored zoom in Canvas mode
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     const el = viewportRef.current;
-    if (!el || viewMode !== "canvas") return;
+    if (!el || !canNavigateCanvas) return;
 
     const handleWheel = (event: WheelEvent) => {
       if (shouldDeferWheelToTextarea(event)) return;
@@ -625,12 +629,12 @@ export function NoteCanvas({
 
     el.addEventListener("wheel", handleWheel, { passive: false });
     return () => el.removeEventListener("wheel", handleWheel);
-  }, [viewMode]);
+  }, [canNavigateCanvas]);
 
   // Keep camera ref and bottom-left coordinate indicator synced without pointer rerenders
   React.useLayoutEffect(() => {
     cameraRef.current = camera;
-    if (viewMode !== "canvas") {
+    if (!canNavigateCanvas) {
       lastDesktopPointerLocalRef.current = null;
       coordModeRef.current = "center";
       return;
@@ -643,27 +647,28 @@ export function NoteCanvas({
     } else {
       writeCoordIndicator(getViewportWorldCenter(camera, viewport), "center");
     }
-  }, [camera, viewMode, viewport, writeCoordIndicator]);
+  }, [camera, canNavigateCanvas, viewport, writeCoordIndicator]);
 
-  // Clear pointer gesture refs if switching out of canvas mode
-  React.useEffect(() => {
-    if (viewMode !== "canvas") {
-      activePointersRef.current.clear();
-      pinchStateRef.current = null;
-      singlePanPointRef.current = null;
-      gestureOwnerRef.current = { kind: "idle" };
+  // End any captured gesture before leaving a navigable canvas.
+  React.useLayoutEffect(() => {
+    if (canNavigateCanvas) return;
+
+    const el = viewportRef.current;
+    for (const pointerId of activePointersRef.current.keys()) {
+      if (el?.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId);
     }
-  }, [viewMode]);
+    activePointersRef.current.clear();
+    pinchStateRef.current = null;
+    singlePanPointRef.current = null;
+    gestureOwnerRef.current = { kind: "idle" };
+  }, [canNavigateCanvas]);
 
   const switchViewMode = React.useCallback((nextMode: "canvas" | "stack") => {
     setContextMenu(null);
-    if (nextMode === "stack") {
-      setIsPanning(false);
-    }
     setUserViewOverride(nextMode);
   }, []);
 
-  const isCanvasPanning = viewMode === "canvas" && isPanning;
+  const isCanvasPanning = canNavigateCanvas && isPanning;
 
   const toViewportLocal = (clientX: number, clientY: number): Point2D => {
     const rect = viewportRef.current?.getBoundingClientRect();
@@ -680,7 +685,7 @@ export function NoteCanvas({
   };
 
   const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (viewMode !== "canvas") return;
+    if (!canNavigateCanvas) return;
     if (e.pointerType === "touch") {
       lastDesktopPointerLocalRef.current = null;
       coordModeRef.current = "center";
@@ -721,7 +726,7 @@ export function NoteCanvas({
   };
 
   const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (viewMode !== "canvas") return;
+    if (!canNavigateCanvas) return;
 
     if (e.pointerType === "touch") {
       if (coordModeRef.current !== "center") {
@@ -779,7 +784,7 @@ export function NoteCanvas({
   };
 
   const handleViewportPointerLeave = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (viewMode !== "canvas" || e.pointerType === "touch") return;
+    if (!canNavigateCanvas || e.pointerType === "touch") return;
     lastDesktopPointerLocalRef.current = null;
     coordModeRef.current = "center";
     writeCoordIndicator(
@@ -987,7 +992,7 @@ export function NoteCanvas({
       }
     }
 
-    if (viewMode !== "canvas") return;
+    if (!canNavigateCanvas) return;
     if (e.target !== e.currentTarget) return;
 
     const currentViewport = viewportSizeRef.current;
@@ -1039,7 +1044,7 @@ export function NoteCanvas({
   // Reveal off-screen notes via camera when keyboard/programmatic focus enters a note,
   // without allowing native scroll or mutating note coordinates.
   const handleSurfaceFocusCapture = (e: React.FocusEvent<HTMLDivElement>) => {
-    if (viewMode !== "canvas") return;
+    if (!canNavigateCanvas) return;
     if (gestureOwnerRef.current.kind === "note") return;
     const target = e.target;
     if (!(target instanceof HTMLElement)) return;
@@ -1272,7 +1277,7 @@ export function NoteCanvas({
           <h1 className="flex min-h-7 shrink-0 items-center sm:min-h-8">
             <WorkspaceBrandLogo
               className="h-[21px] sm:h-[23px]"
-              imageClassName="workspace-brand-logo-img opacity-95 pointer-events-none"
+              imageClassName="pointer-events-none"
             />
           </h1>
 
@@ -1578,9 +1583,9 @@ export function NoteCanvas({
         data-world-center-y={Math.round(worldCenter.y)}
         tabIndex={0}
         aria-label={
-          viewMode === "canvas"
+          canNavigateCanvas
             ? "Sticky notes canvas. Use arrow keys to pan, plus or minus to zoom, 0 to reset zoom, Home to recenter."
-            : "Sticky notes list"
+            : viewMode === "canvas" ? "Sticky notes canvas" : "Sticky notes list"
         }
         onKeyDown={handleViewportKeyDown}
         onContextMenu={handleViewportContextMenu}
@@ -1592,12 +1597,13 @@ export function NoteCanvas({
         onLostPointerCapture={handleViewportPointerEnd}
         className={cn(
           "relative isolate min-h-0 min-w-0 flex-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60",
-          viewMode === "canvas"
-            ? cn(
-                "overflow-clip touch-none select-none bg-[var(--workspace-bg)]",
-                isCanvasPanning ? "cursor-grabbing" : "cursor-grab"
-              )
-            : "note-canvas-surface workspace-scrollbar overflow-y-auto overflow-x-hidden overscroll-contain"
+          !hasNotes && "note-canvas-surface overflow-clip",
+          canNavigateCanvas && cn(
+            "overflow-clip touch-none select-none bg-[var(--workspace-bg)]",
+            isCanvasPanning ? "cursor-grabbing" : "cursor-grab"
+          ),
+          viewMode === "stack" && hasNotes &&
+            "note-canvas-surface workspace-scrollbar overflow-y-auto overflow-x-hidden overscroll-contain"
         )}
       >
         {/* Floating status & recovery banners (never shift canvas layout or block notes underneath) */}
@@ -1690,7 +1696,7 @@ export function NoteCanvas({
           </div>
         )}
         {/* Canvas mode: finite 4096x4096 world layer */}
-        {viewMode === "canvas" && (
+        {canNavigateCanvas && (
           <div
             data-testid="note-canvas-surface"
             onFocusCapture={handleSurfaceFocusCapture}
@@ -1779,59 +1785,14 @@ export function NoteCanvas({
           </div>
         )}
 
-        {/* Empty workspace state */}
-        {effectiveEmptyBoardStatus === "ready" && snapshot.notes.length === 0 && (
-          <div
-            className={cn(
-              "mx-auto flex max-w-md flex-col items-center justify-center gap-5 p-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] text-center",
-              viewMode === "canvas"
-                ? "pointer-events-none absolute inset-0 z-10 m-auto max-md:[@media(max-height:420px)]:pb-[calc(7rem+env(safe-area-inset-bottom,0px))]"
-                : "min-h-full pt-8"
-            )}
-          >
-            <div className="relative flex items-center justify-center [@media(max-height:420px)]:hidden">
-              <div
-                className="size-16 -rotate-6 rounded-xl border border-[#DEC96A] bg-[#FAF0B8] shadow-md"
-                aria-hidden="true"
-              />
-              <div
-                className="size-16 -ml-8 rotate-6 rounded-xl border border-[#97C49D] bg-[#D5ECD7] shadow-md"
-                aria-hidden="true"
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <h2 className="text-lg font-semibold tracking-tight text-foreground">
-                Your workspace is clear
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                Create your first sticky note to capture tasks, ideas, or reminders. Drag notes freely on desktop or edit them in list view on mobile.
-              </p>
-            </div>
-            <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2">
-              <Button
-                type="button"
-                size="lg"
-                onClick={() => handleCreate()}
-              >
-                <Plus className="size-4" aria-hidden="true" />
-                New note
-              </Button>
-              {backupService && (
-                <Button
-                  type="button"
-                  size="lg"
-                  variant="outline"
-                  onClick={(e) => {
-                    backupReturnFocusRef.current = e.currentTarget;
-                    setBackupOpen(true);
-                  }}
-                >
-                  <Upload className="size-4" aria-hidden="true" />
-                  Restore backup
-                </Button>
-              )}
-            </div>
-          </div>
+        {effectiveEmptyBoardStatus === "ready" && !hasNotes && (
+          <EmptyWorkspace
+            onCreate={() => handleCreate()}
+            onRestore={backupService ? (e) => {
+              backupReturnFocusRef.current = e.currentTarget;
+              setBackupOpen(true);
+            } : undefined}
+          />
         )}
 
         {/* Populated workspace: Stack / narrow-screen list mode */}
@@ -1865,7 +1826,7 @@ export function NoteCanvas({
         )}
 
         {/* Bottom-left world coordinate indicator in Canvas mode (direct DOM updates, zero pointer rerenders) */}
-        {viewMode === "canvas" && (
+        {canNavigateCanvas && (
           <div
             ref={coordIndicatorRef}
             data-canvas-hud="true"
@@ -1885,7 +1846,7 @@ export function NoteCanvas({
         )}
 
         {/* Floating zoom & recenter controls in Canvas mode */}
-        {viewMode === "canvas" && (
+        {canNavigateCanvas && (
           <div
             data-canvas-hud="true"
             role="toolbar"
@@ -2009,14 +1970,18 @@ export function NoteCanvas({
                   />
                   Refresh notes
                 </ContextMenuItem>
-                <ContextMenuItem onClick={handleResetZoom}>
-                  <RotateCcw className="size-3.5" />
-                  Reset zoom (100%)
-                </ContextMenuItem>
-                <ContextMenuItem onClick={handleRecenter}>
-                  <LocateFixed className="size-3.5" />
-                  Recenter canvas
-                </ContextMenuItem>
+                {canNavigateCanvas && (
+                  <>
+                    <ContextMenuItem onClick={handleResetZoom}>
+                      <RotateCcw className="size-3.5" />
+                      Reset zoom (100%)
+                    </ContextMenuItem>
+                    <ContextMenuItem onClick={handleRecenter}>
+                      <LocateFixed className="size-3.5" />
+                      Recenter canvas
+                    </ContextMenuItem>
+                  </>
+                )}
               </ContextMenuGroup>
               <ContextMenuSeparator />
               <ContextMenuGroup>

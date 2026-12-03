@@ -55,7 +55,15 @@ for (const { provider, origin } of providerOrigins) {
           if (new URL(request.url()).pathname === "/api/notes/backup") requests.push(request);
         });
         await page.goto(new URL("/workspace", origin).href);
+        const viewport = page.getByTestId("note-canvas-viewport");
+        const navigation = page.getByRole("toolbar", { name: "Canvas zoom and navigation controls" });
+        const camera = () => viewport.evaluate(({ dataset }) => [dataset.panX, dataset.panY, dataset.zoom]);
+        let emptyCamera;
         if (provider === "IndexedDB") {
+          await page.getByRole("button", { name: "Canvas", exact: true }).click();
+          assert.equal(await navigation.count(), 0);
+          assert.equal(await page.getByTestId("canvas-coords-indicator").count(), 0);
+          emptyCamera = await camera();
           await page.getByRole("button", { name: "Restore backup", exact: true }).click();
         } else {
           // PostgreSQL browser contexts share a workspace, including earlier restores.
@@ -94,6 +102,14 @@ for (const { provider, origin } of providerOrigins) {
         await page.waitForFunction((button) => document.activeElement === button, await settings.elementHandle());
         const card = page.locator(`article[data-note-id="${note.id}"]`);
         await card.waitFor();
+        if (provider === "IndexedDB") {
+          await navigation.waitFor();
+          await page.getByTestId("canvas-coords-indicator").waitFor();
+          assert.deepEqual(await camera(), emptyCamera);
+          await viewport.focus();
+          await page.keyboard.press("+");
+          assert.equal(await viewport.getAttribute("data-zoom"), "1.250");
+        }
 
         await openBackupDialog(page);
         const downloading = page.waitForEvent("download");

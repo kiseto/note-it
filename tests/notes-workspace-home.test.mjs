@@ -84,7 +84,7 @@ test("desktop: grip handle drags note, click focuses for keyboard nudge, and zoo
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     await page.getByRole("button", { name: "New peach note" }).click();
     const card = page.locator("article[data-note-id]").first();
@@ -231,7 +231,7 @@ test("desktop: canvas pan/zoom/recenter, view switching, pre-debounce flush, and
     page.setDefaultTimeout(8_000);
     await page.goto(workspaceUrl);
     const viewport = page.getByTestId("note-canvas-viewport");
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     assert.equal(Number(await viewport.getAttribute("data-world-center-x")), 2048);
     assert.equal(Number(await viewport.getAttribute("data-world-center-y")), 2048);
@@ -326,7 +326,7 @@ test("mobile/touch (360x780): accessible view-switcher names, zero overflow, sta
     const page = await context.newPage();
     page.setDefaultTimeout(8_000);
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     const viewport = page.getByTestId("note-canvas-viewport");
     assert.equal(await viewport.getAttribute("data-view-mode"), "stack");
@@ -403,6 +403,164 @@ test("reduced motion: disables entrance and drag scale animations while keeping 
     await card.getByText("Saved", { exact: true }).waitFor();
     const persistedAfter = await readPersistedNoteCoords(page, cardId);
     assert.ok(persistedAfter && (persistedAfter[0] !== beforeX || persistedAfter[1] !== beforeY));
+  } finally {
+    await context.close();
+  }
+});
+
+for (const { viewport, theme } of [
+  { viewport: { width: 1280, height: 800 }, theme: "dark" },
+  { viewport: { width: 360, height: 520 }, theme: "light" },
+]) {
+  test(`empty ${theme} workspace centers in both views and enables navigation only after creation`, async () => {
+    const mobile = viewport.width < 768;
+    const context = await browser.newContext({
+      ...(mobile ? devices["Pixel 7"] : {}),
+      viewport,
+    });
+    try {
+      await context.addInitScript((preference) => localStorage.setItem("note-it:theme", preference), theme);
+      const page = await context.newPage();
+      page.setDefaultTimeout(8_000);
+      await page.goto(workspaceUrl);
+      const empty = page.getByTestId("workspace-empty-state");
+      await empty.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
+      const board = page.getByTestId("note-canvas-viewport");
+      const canvas = page.getByRole("button", { name: "Canvas", exact: true });
+      const list = page.getByRole("button", { name: "List", exact: true });
+      const coordinates = page.getByTestId("canvas-coords-indicator");
+      const navigation = page.getByRole("toolbar", { name: "Canvas zoom and navigation controls" });
+      const camera = () => board.evaluate(({ dataset }) => [dataset.panX, dataset.panY, dataset.zoom]);
+
+      const initialBox = await empty.boundingBox();
+      const boardBox = await board.boundingBox();
+      assert.equal(initialBox.x + initialBox.width / 2, boardBox.x + boardBox.width / 2);
+      assert.equal(initialBox.y + initialBox.height / 2, boardBox.y + boardBox.height / 2);
+      const initialCamera = await camera();
+      const initialElement = await empty.elementHandle();
+      for (const switcher of [canvas, list, canvas]) {
+        await switcher.click();
+        assert.deepEqual(await empty.boundingBox(), initialBox);
+        assert.equal(await empty.evaluate((element, initial) => element === initial, initialElement), true);
+        assert.deepEqual(await camera(), initialCamera);
+        assert.equal(await coordinates.count(), 0);
+        assert.equal(await navigation.count(), 0);
+      }
+      assert.doesNotMatch(await board.getAttribute("aria-label"), /pan|zoom|recenter/i);
+
+      await board.focus();
+      for (const key of ["ArrowRight", "Shift+ArrowDown", "+", "0", "Home"]) {
+        await page.keyboard.press(key);
+      }
+      assert.deepEqual(await camera(), initialCamera);
+
+      const x = boardBox.x + 30;
+      const y = boardBox.y + 30;
+      await page.mouse.move(x, y);
+      for (const button of ["left", "middle"]) {
+        await page.mouse.down({ button });
+        await page.mouse.move(x + 65, y + 50, { steps: 4 });
+        await page.mouse.up({ button });
+        await page.mouse.move(x, y);
+      }
+      assert.deepEqual(await camera(), initialCamera);
+
+      await page.mouse.wheel(90, 110);
+      await board.evaluate((el) => {
+        for (const modifier of ["ctrlKey", "metaKey"]) {
+          el.dispatchEvent(new WheelEvent("wheel", {
+            bubbles: true, cancelable: true, deltaY: -150, [modifier]: true,
+          }));
+        }
+      });
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.deepEqual(await camera(), initialCamera);
+
+      if (mobile) {
+        const cdp = await context.newCDPSession(page);
+        const touch = (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+        const first = { id: 1, x, y };
+        const second = { id: 2, x: x + 50, y };
+        await touch("touchStart", [first]);
+        await touch("touchMove", [{ ...first, y: y + 55 }]);
+        await touch("touchEnd", []);
+        await touch("touchStart", [first, second]);
+        await touch("touchMove", [{ ...first, y: y + 70 }, { ...second, x: x + 128 }]);
+        await touch("touchEnd", []);
+        assert.deepEqual(await camera(), initialCamera);
+      }
+
+      await board.focus();
+      await page.keyboard.press("Shift+F10");
+      const menu = page.getByTestId("canvas-context-menu");
+      await menu.waitFor();
+      assert.deepEqual(await menu.getByRole("menuitem").allTextContents(), [
+        "New note here", "Refresh notes", "Switch to List view",
+      ]);
+      await page.keyboard.press("Escape");
+      await menu.waitFor({ state: "hidden" });
+
+      await empty.getByRole("button", { name: "New note", exact: true }).click();
+      await page.locator("article[data-note-id]").getByText("Saved", { exact: true }).waitFor();
+      await coordinates.waitFor();
+      await navigation.waitFor();
+      assert.equal(await empty.count(), 0);
+      assert.deepEqual(await camera(), initialCamera);
+      await board.focus();
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("+");
+      const navigatedCamera = await camera();
+      assert.notEqual(navigatedCamera[0], initialCamera[0]);
+      assert.equal(navigatedCamera[2], "1.250");
+
+      const card = page.locator("article[data-note-id]");
+      await card.getByRole("button", { name: "More note actions" }).click();
+      await page.getByRole("menuitem", { name: "Delete note…" }).press("Enter");
+      await page.getByTestId("delete-note-dialog").getByRole("button", { name: "Delete permanently" }).click();
+      await empty.waitFor();
+      assert.equal(await navigation.count(), 0);
+      assert.equal(await coordinates.count(), 0);
+      assert.deepEqual(await camera(), navigatedCamera);
+      await board.focus();
+      await page.keyboard.press("0");
+      await page.keyboard.press("Home");
+      assert.deepEqual(await camera(), navigatedCamera);
+      await empty.getByRole("button", { name: "New note", exact: true }).click();
+      await navigation.waitFor();
+      assert.deepEqual(await camera(), navigatedCamera);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+test("workspace initialization failure keeps the empty state and canvas navigation unavailable until retry succeeds", async () => {
+  const context = await browser.newContext();
+  try {
+    await context.addInitScript(() => {
+      const open = IDBFactory.prototype.open;
+      IDBFactory.prototype.open = function () {
+        throw new DOMException("Synthetic IndexedDB initialization failure", "UnknownError");
+      };
+      window.__restoreIndexedDbOpen = () => { IDBFactory.prototype.open = open; };
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(8_000);
+    await page.goto(workspaceUrl);
+    const empty = page.getByTestId("workspace-empty-state");
+    const navigation = page.getByRole("toolbar", { name: "Canvas zoom and navigation controls" });
+    const coordinates = page.getByTestId("canvas-coords-indicator");
+    const unavailable = page.getByRole("heading", { name: "Could not load your notes" });
+    await unavailable.waitFor();
+    assert.equal(await empty.count(), 0);
+    assert.equal(await navigation.count(), 0);
+    assert.equal(await coordinates.count(), 0);
+    await page.evaluate(() => window.__restoreIndexedDbOpen());
+    await page.getByRole("button", { name: "Try again" }).click();
+    await empty.waitFor();
+    assert.equal(await unavailable.count(), 0);
+    assert.equal(await navigation.count(), 0);
+    assert.equal(await coordinates.count(), 0);
   } finally {
     await context.close();
   }

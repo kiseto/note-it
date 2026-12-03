@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { BrandLogo } from "@/components/shared/brand-logo";
+import { FeatureDemoMotionToggle } from "./feature-demo-showcase";
 import { GITHUB_REPO_URL } from "./site-links";
 import { PublicThemeToggle } from "./public-theme";
 
@@ -17,7 +18,6 @@ export function PublicFooter() {
             >
               <BrandLogo
                 className="h-6"
-                imageClassName="public-logo opacity-90"
               />
             </Link>
             <div className="flex items-center gap-1" aria-hidden="true">
@@ -64,6 +64,7 @@ export function PublicFooter() {
             <span>GitHub</span>
             <ArrowUpRight className="size-3" aria-hidden="true" />
           </a>
+          <FeatureDemoMotionToggle controlsId="feature-showcase-demos" />
           <PublicThemeToggle className="sm:hidden" />
         </div>
       </div>

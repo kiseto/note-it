@@ -63,7 +63,7 @@ test("desktop inline fields (Canvas & List): all 6 actions, real input events, s
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     await page.getByRole("button", { name: "New note", exact: true }).first().click();
     const card = page.locator("article[data-note-id]").first();
@@ -251,7 +251,7 @@ test("finishing the Canvas menu exit keeps focus on a note title already being e
   try {
     const page = await context.newPage();
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
     await page.addStyleTag({
       content: '[data-slot="context-menu-content"][data-closed] { animation-play-state: paused !important; }',
     });
@@ -290,7 +290,7 @@ test("desktop undo/redo isolation across fields (context menu and keyboard short
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     await createTwoSeparatedNotes(page);
 
@@ -356,7 +356,7 @@ test("desktop NoteEditorDialog: portal focus, keyboard Escape/navigation, contro
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     await page.getByRole("button", { name: "New note", exact: true }).first().click();
     const card = page.locator("article[data-note-id]").first();
@@ -486,7 +486,7 @@ test("desktop async clipboard guards: permission denial fallback, cut-only-after
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     await createTwoSeparatedNotes(page);
 
@@ -635,7 +635,7 @@ test("desktop menu exclusivity, outside-click focus handoff, and macOS shortcut 
     });
 
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     await createTwoSeparatedNotes(page);
 
@@ -703,7 +703,7 @@ test("mobile/touch (360x780 Pixel 7): preserves native mobile text interaction i
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     await page.getByRole("button", { name: "New note", exact: true }).first().tap();
     const card = page.locator("article[data-note-id]").first();

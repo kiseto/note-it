@@ -763,7 +763,8 @@ export function FreeformCanvasDemo() {
       className="relative h-[310px] w-full overflow-hidden rounded-2xl border ring-1 ring-inset ring-white/[0.07] select-none sm:h-[368px] md:h-[388px] lg:h-[440px]"
       style={{
         backgroundColor: "var(--pub-stage-bg)",
-        borderColor: "var(--pub-stage-border)",
+        borderColor:
+          "light-dark(color-mix(in srgb, var(--pub-stage-bg), var(--pub-bg) 18%), var(--pub-stage-border))",
         boxShadow: "var(--pub-stage-shadow)",
       }}
     >
@@ -931,7 +932,7 @@ export function FreeformCanvasDemo() {
         className="pointer-events-none absolute inset-0 rounded-2xl"
         style={{
           background:
-            "radial-gradient(ellipse at 50% 46%, transparent 56%, rgba(0, 0, 0, 0.34) 100%)",
+            "radial-gradient(ellipse at 50% 46%, transparent 56%, light-dark(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.34)) 100%)",
         }}
       />
       <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/15 to-transparent" />

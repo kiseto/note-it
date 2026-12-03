@@ -469,7 +469,7 @@ test("desktop: handles export failure recovery, invalid JSON refusal, empty no-o
   });
   try {
     const page = await openBackupFixture(context, "?provider=postgres");
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     // Empty workspace exposes Restore backup entry point
     await page.getByRole("button", { name: "Restore backup" }).click();

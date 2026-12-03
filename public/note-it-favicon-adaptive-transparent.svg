@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 100">
   <style>
-    .mark { color: #000000; }
+    .mark { color: #18181b; }
     @media (prefers-color-scheme: dark) {
-      .mark { color: #ffffff; }
+      .mark { color: #f4f4f6; }
     }
   </style>
   <g class="mark">

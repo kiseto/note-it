@@ -91,7 +91,7 @@ test("1. Delete confirmation dialog ellipsizes unbroken, Unicode, and ordinary t
       const page = await context.newPage();
       page.setDefaultTimeout(10_000);
       await page.goto(fixtureUrl);
-      await page.getByText("Your workspace is clear").waitFor();
+      await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
       for (const sample of cases) {
         await seedAndRefresh(page, [{ ...NOTE_BASE, id: sample.id, title: sample.title }]);
@@ -128,6 +128,8 @@ test("1. Delete confirmation dialog ellipsizes unbroken, Unicode, and ordinary t
           const innerStyle = innerTrunc ? getComputedStyle(innerTrunc) : null;
           const heading = el.querySelector('[data-slot="dialog-title"]')?.getBoundingClientRect();
           const warning = el.querySelector('[role="status"]')?.getBoundingClientRect();
+          const footer = el.querySelector('[data-slot="dialog-footer"]');
+          const footerRect = footer.getBoundingClientRect();
           const buttons = [...el.querySelectorAll("button")].map((b) => ({
             text: b.textContent?.trim(),
             rect: b.getBoundingClientRect(),
@@ -146,6 +148,8 @@ test("1. Delete confirmation dialog ellipsizes unbroken, Unicode, and ordinary t
             whiteSpace: innerStyle?.whiteSpace ?? "",
             headingVisible: Boolean(heading && heading.width > 0 && heading.height > 0),
             warningVisible: Boolean(warning && warning.width > 0 && warning.height > 0),
+            footerInsets: [footerRect.left - rect.left, rect.right - footerRect.right, rect.bottom - footerRect.bottom],
+            footerDivider: getComputedStyle(footer).borderTopWidth,
             cancelVisible: buttons.some((b) => b.text === "Cancel" && b.rect.right <= rect.right + 1),
             deleteVisible: buttons.some(
               (b) => b.text?.includes("Delete permanently") && b.rect.right <= rect.right + 1
@@ -169,6 +173,8 @@ test("1. Delete confirmation dialog ellipsizes unbroken, Unicode, and ordinary t
         );
         assert.equal(metrics.headingVisible, true);
         assert.equal(metrics.warningVisible, true);
+        assert.ok(metrics.footerInsets.every((inset) => Math.abs(inset) <= 1), `Footer must meet dialog edges: ${metrics.footerInsets}`);
+        assert.equal(metrics.footerDivider, "1px");
         assert.equal(metrics.cancelVisible, true);
         assert.equal(metrics.deleteVisible, true);
 
@@ -190,7 +196,7 @@ test("2. Code-point limits (120/10,000), 120-emoji validity, paste/selection/cus
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     await page.goto(fixtureUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     const emoji120 = "😀".repeat(120);
     await seedAndRefresh(page, [{ ...NOTE_BASE, title: "", content: "" }]);
@@ -298,7 +304,7 @@ test("3 & 4. Accessible error info icon + shadcn tooltip (keyboard, touch, safe 
     const page = await desktopContext.newPage();
     page.setDefaultTimeout(10_000);
     await page.goto(fixtureUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     const fourNotes = [
       { ...NOTE_BASE, id: "20000000-1111-4111-8111-111111111111", title: "Yellow", color: "yellow", x: 1700, y: 1750, zIndex: 1 },
@@ -387,7 +393,7 @@ test("3 & 4. Accessible error info icon + shadcn tooltip (keyboard, touch, safe 
     const page = await mobileContext.newPage();
     page.setDefaultTimeout(10_000);
     await page.goto(fixtureUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     const pair = [
       { ...NOTE_BASE, id: "30000000-1111-4111-8111-111111111111", title: "Failed note", color: "peach", zIndex: 1 },
@@ -454,7 +460,7 @@ test("5. Pre-queue inline debounce reflects Saving… immediately, held PATCH + 
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     await page.goto(fixtureUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     await seedAndRefresh(page, [NOTE_BASE]);
     const card = page.locator(`article[data-note-id="${NOTE_BASE.id}"]`);
@@ -522,7 +528,7 @@ test("6. Real /workspace IndexedDB provider: QuotaExceededError surfaces specifi
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     await page.getByRole("button", { name: "New note", exact: true }).first().click();
     const card = page.locator("article[data-note-id]");
@@ -565,7 +571,7 @@ test("Inline IME candidates are never persisted before composition commits", asy
   try {
     const page = await context.newPage();
     await page.goto(fixtureUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
     await seedAndRefresh(page, [NOTE_BASE]);
     const card = page.locator(`article[data-note-id="${NOTE_BASE.id}"]`);
     const title = card.getByRole("textbox", { name: "Note title" });
@@ -604,7 +610,7 @@ test("Blurring a clean focused title preserves a newer cross-tab edit", async ()
   try {
     const first = await context.newPage();
     await first.goto(workspaceUrl);
-    await first.getByText("Your workspace is clear").waitFor();
+    await first.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
     await first.getByRole("button", { name: "New note", exact: true }).first().click();
     const firstCard = first.locator("article[data-note-id]");
     await firstCard.getByText("Saved", { exact: true }).waitFor();

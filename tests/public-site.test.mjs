@@ -105,7 +105,7 @@ test("public navigation and preview leave the workspace and notes storage untouc
 
     await nav.getByRole("link", { name: "Open workspace" }).click();
     await page.waitForURL(new URL("/workspace", origin).href);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
     assert.ok((await page.evaluate(() => window.indexedDbOpens)).includes("note-it"));
     assert.deepEqual(storageRequests, ["/workspace"]);
   } finally {
@@ -356,7 +356,8 @@ for (const width of [320, 800]) {
               loopRect.top < canDoRect.top &&
               loopRect.bottom > canDoRect.bottom
           ),
-          clearOfWhatYou: Boolean(loopRect && loopRect.left >= whatYouInkRight - 0.5),
+          overlapWithYou: loopRect ? whatYouInkRight - loopRect.left : Infinity,
+          behindText: loop ? getComputedStyle(loop).zIndex === "-10" : false,
           fitsViewport: Boolean(loopRect && loopRect.left >= 0 && loopRect.right <= vw),
         };
       }, width);
@@ -366,7 +367,8 @@ for (const width of [320, 800]) {
       assert.equal(narrowLoopCheck.ariaHidden, "true");
       assert.equal(narrowLoopCheck.pointerEvents, "none");
       assert.equal(narrowLoopCheck.encirclesCanDo, true);
-      assert.equal(narrowLoopCheck.clearOfWhatYou, true, `Loop must not enclose 'What you' at ${width}px: ${JSON.stringify(narrowLoopCheck)}`);
+      assert.ok(narrowLoopCheck.overlapWithYou <= 20, `Loop extends too far into 'you' at ${width}px`);
+      assert.equal(narrowLoopCheck.behindText, true);
       assert.equal(narrowLoopCheck.fitsViewport, true, `Loop must stay inside ${width}px viewport: ${JSON.stringify(narrowLoopCheck)}`);
 
       const landingLayout = await page.evaluate(() => {
@@ -553,6 +555,24 @@ for (const colorScheme of ["dark", "light"]) {
       await page.goto(origin.href);
       await page.locator("[data-demo-motion-toggle]").waitFor({ state: "visible" });
 
+      const previewChrome = await page.locator(".public-workspace-preview").evaluate((preview) => {
+        const style = (selector) => getComputedStyle(preview.querySelector(selector));
+        return {
+          navbar: style("[data-preview-toolbar]").backgroundColor,
+          logo: style('[data-slot="workspace-brand-logo"] feFlood').floodColor,
+          selected: style('[aria-label="Preview layout"] [aria-pressed="true"]').backgroundColor,
+          dock: style("[data-preview-creation-toolbar]").backgroundColor,
+          coords: style('[aria-label="Preview canvas coordinates"]').backgroundColor,
+          zoom: style('[aria-label="Preview zoom controls"]').backgroundColor,
+        };
+      });
+      assert.match(previewChrome.navbar, colorScheme === "light" ? /^rgba\(255, 255, 255,/ : /^rgba\(28, 30, 35,/);
+      assert.equal(previewChrome.logo, colorScheme === "light" ? "rgb(24, 24, 27)" : "rgb(244, 244, 246)");
+      assert.match(previewChrome.selected, colorScheme === "light" ? /^rgb\(255, 255, 255\)/ : /^rgba\(255, 255, 255,/);
+      assert.equal(previewChrome.dock, previewChrome.navbar);
+      assert.equal(previewChrome.coords, previewChrome.navbar);
+      assert.equal(previewChrome.zoom, previewChrome.navbar);
+
       // Magic Bento has been completely removed
       assert.equal(await page.locator("[data-magic-bento], [data-magic-bento-card]").count(), 0);
 
@@ -662,29 +682,14 @@ for (const colorScheme of ["dark", "light"]) {
         );
       assert.deepEqual(clippedRestoreLabels, [], "Restore preview stat labels must fit without truncation");
 
-      // Verify accurate product demonstration content, removed colored-dot eyebrows, semantic plain headings, sparse ink underlines, and discreet control placement
-      assert.equal(
-        await page.locator('section[aria-labelledby="features-heading"] [data-demo-motion-toggle]').count(),
-        0,
-        "Pause/Resume control must be removed from the 'What you can do' section"
-      );
-      assert.equal(
-        await page.locator('[data-feature-motion-controls] [data-demo-motion-toggle]').count(),
-        1,
-        "Discreet Pause/Resume control must render below the landing page's closing section"
-      );
-      const togglePlacement = await page.evaluate(() => {
-        const closing = document.querySelector('section[aria-labelledby="closing-heading"]');
-        const toggle = document.querySelector("[data-demo-motion-toggle]");
-        const closingBox = closing.getBoundingClientRect();
-        const toggleBox = toggle.getBoundingClientRect();
-        return {
-          belowClosing: toggleBox.top >= closingBox.bottom - 1,
-          touchHeight: toggleBox.height,
-        };
-      });
-      assert.equal(togglePlacement.belowClosing, true);
-      assert.ok(togglePlacement.touchHeight >= 36, `Expected comfortable touch target >= 36px, got ${togglePlacement.touchHeight}`);
+      // Playback preference lives in the footer and is the only page-wide control for the demos.
+      assert.equal(await page.locator('section[aria-labelledby="features-heading"] button').count(), 0);
+      assert.equal(await page.locator("[data-demo-motion-toggle]").count(), 1);
+      const toggle = page.locator("footer").getByRole("button", { name: "Pause feature animations" });
+      assert.equal(await toggle.getAttribute("aria-controls"), "feature-showcase-demos");
+      assert.equal((await toggle.textContent()).trim(), "Pause feature animations");
+      const toggleBox = await toggle.boundingBox();
+      assert.ok(toggleBox.height >= 36 && toggleBox.width >= 36);
 
       // Colored-dot uppercase eyebrow labels are removed with no replacements
       assert.equal(await showcase.locator("[data-feature-copy] > :not(h3):not([data-feature-description])").count(), 0);
@@ -751,6 +756,8 @@ for (const colorScheme of ["dark", "light"]) {
           color: loop ? getComputedStyle(loop).color : "",
           hasGeometricPrimitive: Boolean(loop?.querySelector("ellipse, circle, rect")),
           pathData: path?.getAttribute("d") ?? "",
+          cap: path?.getAttribute("stroke-linecap"),
+          fill: path?.getAttribute("fill"),
           encirclesCanDo: Boolean(
             loopRect &&
               canDoRect &&
@@ -759,7 +766,8 @@ for (const colorScheme of ["dark", "light"]) {
               loopRect.top < canDoRect.top &&
               loopRect.bottom > canDoRect.bottom
           ),
-          clearOfWhatYou: Boolean(loopRect && loopRect.left >= whatYouInkRight - 0.5),
+          overlapWithYou: loopRect ? whatYouInkRight - loopRect.left : Infinity,
+          behindText: loop ? getComputedStyle(loop).zIndex === "-10" : false,
           width: loopRect?.width ?? 0,
           height: loopRect?.height ?? 0,
         };
@@ -771,9 +779,12 @@ for (const colorScheme of ["dark", "light"]) {
       assert.equal(featuresLoopCheck.ariaHidden, "true");
       assert.equal(featuresLoopCheck.pointerEvents, "none");
       assert.equal(featuresLoopCheck.hasGeometricPrimitive, false);
-      assert.match(featuresLoopCheck.pathData, /C\s+[-\d.]+/);
+      assert.equal(featuresLoopCheck.pathData, "M239 11 C301 5 306 35 265 47 C226 57 163 48 164 29 C164 10 225 4 274 8");
+      assert.equal(featuresLoopCheck.cap, "round");
+      assert.equal(featuresLoopCheck.fill, "none");
       assert.equal(featuresLoopCheck.encirclesCanDo, true);
-      assert.equal(featuresLoopCheck.clearOfWhatYou, true, `Expected loop strictly clear of 'What you': ${JSON.stringify(featuresLoopCheck)}`);
+      assert.ok(featuresLoopCheck.overlapWithYou > 0 && featuresLoopCheck.overlapWithYou <= 20);
+      assert.equal(featuresLoopCheck.behindText, true);
       assert.ok(featuresLoopCheck.width > 40 && featuresLoopCheck.height > 24);
       assert.ok(
         isVisiblyYellow(featuresLoopCheck.color),
@@ -854,7 +865,9 @@ for (const colorScheme of ["dark", "light"]) {
           navFrameWidth: navRect.width,
           navImgRatio: navImgRect.width / navImgRect.height,
           navNaturalRatio: navImg.naturalWidth / navImg.naturalHeight,
-          navFilter: getComputedStyle(navImg).filter,
+          navInk: getComputedStyle(navBrand.querySelector("feFlood")).floodColor,
+          footerInk: getComputedStyle(footerBrand.querySelector("feFlood")).floodColor,
+          navOpacity: getComputedStyle(navImg).opacity,
           footerFit: footerBrand?.getAttribute("data-brand-logo-fit"),
           heroFit: heroWordmark?.getAttribute("data-brand-logo-fit"),
           heroAriaHidden: heroWordmarkWrap?.getAttribute("aria-hidden"),
@@ -866,7 +879,7 @@ for (const colorScheme of ["dark", "light"]) {
           heroImgRatio: heroImgRect ? heroImgRect.width / heroImgRect.height : 0,
           heroNaturalRatio: heroWordmarkImg ? heroWordmarkImg.naturalWidth / heroWordmarkImg.naturalHeight : 0,
           heroGapToH1: heroRect ? h1Rect.top - heroRect.bottom : 0,
-          heroFilter: heroWordmarkImg ? getComputedStyle(heroWordmarkImg).filter : "",
+          heroInk: getComputedStyle(heroWordmark.querySelector("feFlood")).floodColor,
           heroWrapBg: heroWrapStyle?.backgroundColor ?? "",
           heroWrapShadow: heroWrapStyle?.boxShadow ?? "",
         };
@@ -900,13 +913,11 @@ for (const colorScheme of ["dark", "light"]) {
       );
       assert.equal(brandAndHeroCheck.heroWrapBg, "rgba(0, 0, 0, 0)");
       assert.equal(brandAndHeroCheck.heroWrapShadow, "none");
-      if (colorScheme === "dark") {
-        assert.match(brandAndHeroCheck.heroFilter, /invert\(1\)/);
-        assert.match(brandAndHeroCheck.navFilter, /invert\(1\)/);
-      } else {
-        assert.equal(brandAndHeroCheck.heroFilter, "none");
-        assert.equal(brandAndHeroCheck.navFilter, "none");
-      }
+      const expectedInk = colorScheme === "light" ? "rgb(24, 24, 27)" : "rgb(244, 244, 246)";
+      assert.equal(brandAndHeroCheck.heroInk, expectedInk);
+      assert.equal(brandAndHeroCheck.navInk, expectedInk);
+      assert.equal(brandAndHeroCheck.footerInk, expectedInk);
+      assert.equal(brandAndHeroCheck.navOpacity, "1");
 
       // Ownership section removes eyebrow and renders 3 uniform compact cards with aligned links and truthful copy
       const ownershipCheck = await page.locator('section[aria-labelledby="ownership-heading"]').evaluate((section) => {
@@ -982,23 +993,19 @@ for (const colorScheme of ["dark", "light"]) {
       const stackCardShadow = await page.locator('.public-note-stack-card[data-depth="0"]').evaluate((el) => getComputedStyle(el).boxShadow);
       assert.doesNotMatch(stackCardShadow, /36px/);
 
-      // Forced opposite theme updates hero wordmark + navbar mark filter, yellow ink underlines, loop, and List mark (not stuck to OS theme)
+      // Forced opposite theme updates logo ink, yellow ink underlines, loop, and List mark (not stuck to OS theme)
       const oppositeThemeLabel = colorScheme === "dark" ? "Light theme" : "Dark theme";
       await page.getByRole("button", { name: oppositeThemeLabel }).filter({ visible: true }).first().click();
       const forcedCheck = await page.evaluate(() => ({
-        heroWordmarkFilter: getComputedStyle(document.querySelector("[data-hero-wordmark] img")).filter,
-        navMarkFilter: getComputedStyle(document.querySelector('header [data-slot="brand-mark"] img')).filter,
+        heroWordmarkInk: getComputedStyle(document.querySelector("[data-hero-wordmark] feFlood")).floodColor,
+        navMarkInk: getComputedStyle(document.querySelector('header [data-slot="brand-mark"] feFlood')).floodColor,
         underlineColors: [...document.querySelectorAll("[data-ink-underline]")].map((el) => getComputedStyle(el).color),
         loopColor: getComputedStyle(document.querySelector("[data-ink-loop]")).color,
         listMarkColor: getComputedStyle(document.querySelector("[data-list-view-mark]")).color,
       }));
-      if (colorScheme === "dark") {
-        assert.equal(forcedCheck.heroWordmarkFilter, "none");
-        assert.equal(forcedCheck.navMarkFilter, "none");
-      } else {
-        assert.match(forcedCheck.heroWordmarkFilter, /invert\(1\)/);
-        assert.match(forcedCheck.navMarkFilter, /invert\(1\)/);
-      }
+      const oppositeInk = colorScheme === "dark" ? "rgb(24, 24, 27)" : "rgb(244, 244, 246)";
+      assert.equal(forcedCheck.heroWordmarkInk, oppositeInk);
+      assert.equal(forcedCheck.navMarkInk, oppositeInk);
       assert.equal(forcedCheck.underlineColors.length, 2);
       assert.ok(forcedCheck.underlineColors.every((c) => isVisiblyYellow(c)), `Forced theme underlines must stay yellow: ${JSON.stringify(forcedCheck.underlineColors)}`);
       assert.ok(isVisiblyYellow(forcedCheck.loopColor), `Forced theme loop must stay yellow: ${forcedCheck.loopColor}`);
@@ -1106,6 +1113,13 @@ for (const colorScheme of ["dark", "light"]) {
       assert.match(backdropAndDividers.heroDotsBgImage, /radial-gradient/);
       assert.equal(backdropAndDividers.heroDotsBgSize, "24px 24px");
       assert.match(backdropAndDividers.heroDotsMask, /linear-gradient/);
+      if (colorScheme === "light") {
+        const dotOpacity = (gradient) => Number(gradient.match(/rgba\(24, 24, 27, ([\d.]+)\)/)?.[1]);
+        const pageOpacity = dotOpacity(backdropAndDividers.siteBgImage);
+        const heroOpacity = dotOpacity(backdropAndDividers.heroDotsBgImage);
+        assert.ok(pageOpacity >= 0.07 && pageOpacity <= 0.09, "Light page dots should remain subtly visible");
+        assert.ok(heroOpacity >= 0.06 && heroOpacity <= 0.08, "Light hero dots should have a gentle contrast boost");
+      }
       assert.ok(Math.min(backdropAndDividers.phaseDeltaX, 24 - backdropAndDividers.phaseDeltaX) < 0.5);
       assert.ok(Math.min(backdropAndDividers.phaseDeltaY, 24 - backdropAndDividers.phaseDeltaY) < 0.5);
 
@@ -1153,12 +1167,10 @@ test("landing page feature showcase and continuous backdrop stay immediately leg
   try {
     const page = await context.newPage();
     await page.goto(origin.href);
-    const controls = page.locator("[data-feature-motion-controls]");
-    assert.equal(await controls.locator("button").count(), 0);
-    assert.ok(
-      (await controls.boundingBox()).height >= 36,
-      "Reserve room for the motion control before hydration"
-    );
+    const heading = page.locator("#features-heading");
+    assert.equal(await heading.locator("button").count(), 0);
+    assert.equal(await page.locator("[data-demo-motion-toggle]").count(), 0);
+    assert.equal(await heading.evaluate(el => el.nextElementSibling.id), "feature-showcase-demos");
     const items = page.locator("[data-feature-showcase] [data-feature-item]");
     assert.equal(await items.count(), 3);
     const styles = await page.locator("[data-feature-showcase] .public-animated-content").evaluateAll((elements) =>
@@ -1419,8 +1431,37 @@ test("StickerPeel defers GPU setup and restores its artwork after context loss",
     await stage.scrollIntoViewIfNeeded();
     assert.equal(await page.evaluate(() => window.stickerContextAttempts), 0);
     assert.equal(await sticker.getAttribute("data-sticker-mode"), "static");
+    const artwork = await page.locator("[data-sticker-fallback] img").evaluate(async (image) => {
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 64;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(image, 0, 0, 64, 64);
+      const pixels = ctx.getImageData(0, 0, 64, 64).data;
+      const counts = { dark: 0, white: 0, transparent: 0, colored: 0 };
+      for (let i = 0; i < pixels.length; i += 4) {
+        const [r, g, b, a] = pixels.subarray(i, i + 4);
+        if (a === 0) counts.transparent++;
+        if (a < 250) continue;
+        if (Math.max(r, g, b) - Math.min(r, g, b) > 8) counts.colored++;
+        if (r === 24 && g === 24 && b === 27) counts.dark++;
+        if (r > 247 && g > 247 && b > 247) counts.white++;
+      }
+      return counts;
+    });
+    assert.equal(artwork.colored, 0);
+    assert.ok(artwork.dark > 0 && artwork.white > 0 && artwork.transparent > 0);
 
-    await page.evaluate(() => window.scrollTo(0, 0));
+    await stage.evaluate((element) => new Promise((resolve) => {
+      const observer = new IntersectionObserver(([entry]) => {
+        if (!entry.isIntersecting) {
+          observer.disconnect();
+          resolve();
+        }
+      });
+      observer.observe(element);
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }));
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await page.waitForFunction(() => {
       const stageEl = document.querySelector("[data-sticker-stage]");
@@ -1978,7 +2019,7 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
 
     // Keyboard control: Enter pauses all feature animations (including an in-view demo); Space resumes them
     const focusStyles = await motionToggle.evaluate((el) => {
-      // Keep the running Canvas demo in view while focusing the footer control.
+      // Keep the running Canvas demo in view while focusing the footer preference.
       el.focus({ preventScroll: true });
       const s = getComputedStyle(el);
       return { boxShadow: s.boxShadow, outlineStyle: s.outlineStyle };
@@ -1992,7 +2033,7 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
     await page.locator('[data-demo-stage="freeform-canvas"][data-demo-playback="paused"]').waitFor();
     await page.locator('[data-demo-kind="freeform-canvas"][data-demo-canvas-state="paused"]').waitFor();
     assert.equal(
-      await page.locator('[data-feature-motion-controls] [role="status"]').textContent(),
+      await page.locator('footer [role="status"]').textContent(),
       "Feature animations paused."
     );
     const pausedFreeze = await page.evaluate(async () => {
@@ -2039,7 +2080,7 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
     await motionToggle.waitFor({ state: "visible" });
     assert.equal(await motionToggle.getAttribute("data-demo-motion-state"), "playing");
     assert.equal(
-      await page.locator('[data-feature-motion-controls] [role="status"]').textContent(),
+      await page.locator('footer [role="status"]').textContent(),
       "Feature animations resumed."
     );
 
@@ -3086,12 +3127,11 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
         assert.equal(mobileBeforeVisual.time, 0);
       }
 
-      // The features section has no pause button; the landing-page control stays within bounds and stable height across toggle (touch & click)
-      assert.equal(await page.locator('section[aria-labelledby="features-heading"] [data-demo-motion-toggle]').count(), 0);
-      const controlsRow = page.locator("[data-feature-motion-controls]");
-      await controlsRow.scrollIntoViewIfNeeded();
-      const rowHeightPlaying = (await controlsRow.boundingBox()).height;
-      const toggle = page.locator("[data-demo-motion-toggle]");
+      // The footer preference stays within bounds and keeps the feature heading stable (touch & click).
+      const heading = page.locator("#features-heading");
+      assert.equal(await page.locator('section[aria-labelledby="features-heading"] button').count(), 0);
+      const headingHeightPlaying = (await heading.boundingBox()).height;
+      const toggle = page.locator("footer [data-demo-motion-toggle]");
       const toggleBox = await toggle.boundingBox();
       assert.ok(toggleBox && toggleBox.x >= 0 && toggleBox.x + toggleBox.width <= width, `Toggle overflowed at ${width}px`);
       assert.ok(toggleBox.height >= 36, `Touch target height < 36px at ${width}px`);
@@ -3100,8 +3140,7 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
       } else {
         await toggle.click();
       }
-      const rowHeightPaused = (await controlsRow.boundingBox()).height;
-      assert.ok(Math.abs(rowHeightPaused - rowHeightPlaying) <= 1, `Controls row shifted height at ${width}px`);
+      assert.equal((await heading.boundingBox()).height, headingHeightPlaying, `Feature heading shifted at ${width}px`);
       if (width <= 390) {
         await toggle.tap();
       } else {
@@ -3477,5 +3516,71 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
     } finally {
       await context.close();
     }
+  }
+});
+
+test("landing styles the native document scrollbar in both themes and keeps other routes at browser defaults", async () => {
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    colorScheme: "dark",
+    reducedMotion: "reduce",
+  });
+  try {
+    const page = await context.newPage();
+    page.setDefaultTimeout(8_000);
+    const documentScroll = () => page.evaluate(() => {
+      const root = document.documentElement;
+      return {
+        native: document.scrollingElement === root,
+        width: getComputedStyle(root, "::-webkit-scrollbar").width,
+        thumb: getComputedStyle(root, "::-webkit-scrollbar-thumb").backgroundColor,
+        radius: getComputedStyle(root, "::-webkit-scrollbar-thumb").borderTopLeftRadius,
+        track: getComputedStyle(root, "::-webkit-scrollbar-track").backgroundColor,
+        arrows: getComputedStyle(root, "::-webkit-scrollbar-button").display,
+      };
+    });
+
+    await page.goto(origin.href);
+    assert.deepEqual(await documentScroll(), {
+      native: true,
+      width: "10px",
+      thumb: "rgb(121, 125, 135)",
+      radius: "9999px",
+      track: "rgba(0, 0, 0, 0)",
+      arrows: "none",
+    });
+    await page.getByRole("button", { name: "Light theme" }).first().click();
+    await page.waitForFunction(() => {
+      const thumb = getComputedStyle(document.documentElement, "::-webkit-scrollbar-thumb");
+      return ["rgb(129, 123, 113)", "rgb(101, 95, 86)"].includes(thumb.backgroundColor);
+    });
+
+    await page.keyboard.press("PageDown");
+    await page.waitForFunction(() => window.scrollY > 100);
+    assert.equal((await page.locator("header").boundingBox()).y, 0);
+
+    await page.getByRole("link", { name: "Skip to content" }).focus();
+    await page.keyboard.press("Enter");
+    await page.waitForURL("**/#main-content");
+    assert.equal(await page.locator("main").evaluate(el => document.activeElement === el), true);
+    await page.goBack();
+    await page.waitForURL(origin.href);
+    await page.keyboard.press("End");
+    await page.waitForFunction(() => window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1);
+
+    const position = await page.evaluate(() => window.scrollY);
+    const docs = page.locator("footer").getByRole("link", { name: "Docs", exact: true });
+    await docs.click();
+    await page.waitForURL("**/docs");
+    assert.notEqual((await documentScroll()).width, "10px");
+    assert.equal(await page.locator("[data-demo-motion-toggle]").count(), 0);
+    await page.goBack();
+    await page.waitForFunction(y => Math.abs(window.scrollY - y) <= 2, position);
+    assert.equal((await documentScroll()).width, "10px");
+
+    await page.goto(new URL("/workspace", origin).href);
+    assert.notEqual((await documentScroll()).width, "10px");
+  } finally {
+    await context.close();
   }
 });

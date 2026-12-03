@@ -1,4 +1,5 @@
 import * as React from "react";
+import { FeatureDemoMotionProvider } from "@/components/public/feature-demo-showcase";
 import { PublicFooter } from "@/components/public/public-footer";
 import { PublicHeader } from "@/components/public/public-header";
 import { PublicThemeProvider } from "@/components/public/public-theme";
@@ -15,8 +16,10 @@ export default function PublicLayout({
         Skip to content
       </a>
       <PublicHeader />
-      {children}
-      <PublicFooter />
+      <FeatureDemoMotionProvider>
+        {children}
+        <PublicFooter />
+      </FeatureDemoMotionProvider>
     </PublicThemeProvider>
   );
 }

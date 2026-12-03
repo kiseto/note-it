@@ -11,7 +11,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { Pause, Play } from "lucide-react";
+import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
@@ -282,40 +282,24 @@ export function useFeatureDemoPlayback(id: string): {
   };
 }
 
-export function FeatureDemoMotionToggle({
-  controlsId,
-  className,
-}: {
-  controlsId: string;
-  className?: string;
-}) {
+export function FeatureDemoMotionToggle({ controlsId }: { controlsId: string }) {
+  const pathname = usePathname();
   const { motionAllowed, userPaused, hasToggled, togglePaused } =
     useFeatureDemoMotion();
 
-  if (!motionAllowed) return null;
+  if (pathname !== "/" || !motionAllowed) return null;
 
   return (
-    <div className="inline-flex shrink-0 items-center">
+    <>
       <button
         type="button"
         onClick={togglePaused}
         aria-controls={controlsId}
         data-demo-motion-toggle=""
         data-demo-motion-state={userPaused ? "paused" : "playing"}
-        className={cn(
-          "inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--pub-bg)]",
-          userPaused
-            ? "border-[var(--pub-border-strong)] bg-[var(--pub-surface)] text-[var(--pub-fg)] hover:bg-[var(--pub-surface-elevated)]"
-            : "border-transparent bg-transparent text-[var(--pub-muted)] hover:border-[var(--pub-border)] hover:bg-[var(--pub-surface-subtle)] hover:text-[var(--pub-fg)]",
-          className
-        )}
+        className="inline-flex min-h-9 items-center rounded text-sm transition-colors hover:text-[var(--pub-fg)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
-        {userPaused ? (
-          <Play className="size-3 shrink-0" aria-hidden="true" />
-        ) : (
-          <Pause className="size-3 shrink-0 opacity-75" aria-hidden="true" />
-        )}
-        <span>{userPaused ? "Resume feature animations" : "Pause feature animations"}</span>
+        {userPaused ? "Resume feature animations" : "Pause feature animations"}
       </button>
       <span role="status" aria-live="polite" className="sr-only">
         {hasToggled
@@ -324,7 +308,7 @@ export function FeatureDemoMotionToggle({
             : "Feature animations resumed."
           : ""}
       </span>
-    </div>
+    </>
   );
 }
 

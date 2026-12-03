@@ -206,7 +206,7 @@ test("workspace: placeholder, footer, in-progress dot contrast, inner radii, men
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     await page.goto(new URL("/workspace", origin).href);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     const colors = ["yellow", "peach", "sage", "lavender"];
     for (const color of colors) {
@@ -564,7 +564,7 @@ test("branding logo: optical alignment, native aspect ratio, focus, navigation, 
 
       // Workspace compact n! mark alignment & aspect ratio
       await page.goto(new URL("/workspace", origin).href);
-      await page.getByText("Your workspace is clear").waitFor();
+      await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
       const workspaceHeading = page.locator("header h1");
       const wsLogo = await measureLogoAlignment(workspaceHeading, COMPACT_MARK_ASSET);
       assert.equal(wsLogo.src, "/note-it-favicon.svg");

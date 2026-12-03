@@ -246,7 +246,7 @@ test("the default workspace uses IndexedDB to create, edit, drag, restack, and r
       if (/^\/api\/notes(?:\/|$)/.test(new URL(request.url()).pathname)) remoteRequests.push(request.url());
     });
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
     const newNote = page.getByRole("button", { name: "New note", exact: true }).first();
     const cards = page.locator("article[data-note-id]");
     await newNote.click();

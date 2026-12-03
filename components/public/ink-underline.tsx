@@ -63,18 +63,13 @@ interface InkLoopProps {
   className?: string;
 }
 
-/**
- * Hand-drawn scribble loop / loose oval emphasis inspired by Note It!'s
- * felt-tip marker ink. Features slight asymmetry, variable stroke thickness,
- * and an organic overlapping tail; strictly aria-hidden and pointer-events-none.
- */
 export function InkLoop({ className }: InkLoopProps) {
   return (
     <svg
       aria-hidden="true"
       focusable="false"
       data-ink-loop=""
-      viewBox="0 0 228 104"
+      viewBox="158 3 138 52"
       preserveAspectRatio="none"
       className={cn(
         "pointer-events-none absolute select-none overflow-visible text-[var(--pub-ink-underline)]",
@@ -82,8 +77,12 @@ export function InkLoop({ className }: InkLoopProps) {
       )}
     >
       <path
-        fill="currentColor"
-        d="M 140.0 15.3 C 132.8 14.7, 111.3 11.8, 96.8 12.0 C 82.2 12.2, 66.1 13.7, 52.8 16.5 C 39.6 19.3, 25.1 24.2, 17.1 28.9 C 9.1 33.6, 6.6 38.7, 4.9 44.7 C 3.1 50.8, 3.6 58.7, 6.6 65.1 C 9.6 71.5, 11.6 77.8, 22.9 83.0 C 34.3 88.1, 55.3 93.8, 74.5 96.0 C 93.7 98.2, 118.1 97.9, 138.1 96.1 C 158.1 94.3, 181.7 89.6, 194.6 85.2 C 207.5 80.8, 211.1 76.0, 215.5 69.9 C 220.0 63.7, 221.6 55.5, 221.2 48.3 C 220.8 41.1, 218.5 32.8, 213.2 26.6 C 207.8 20.5, 199.4 15.1, 188.9 11.4 C 178.4 7.8, 164.5 5.8, 150.3 4.7 C 136.2 3.6, 116.0 4.3, 103.9 4.9 C 91.8 5.5, 85.8 6.9, 77.8 8.3 C 69.8 9.8, 62.5 11.6, 55.8 13.6 C 49.2 15.6, 40.9 19.1, 37.9 20.2 Q 38.0 20.4, 38.1 20.6 C 41.1 19.7, 49.5 16.6, 56.2 14.9 C 62.9 13.3, 70.2 11.7, 78.2 10.6 C 86.2 9.4, 92.1 8.4, 104.1 7.9 C 116.1 7.4, 136.1 6.7, 150.1 7.8 C 164.1 8.8, 177.9 10.9, 188.0 14.3 C 198.1 17.7, 205.8 22.7, 210.8 28.4 C 215.9 34.1, 218.0 41.8, 218.3 48.4 C 218.7 55.1, 217.1 62.5, 212.9 68.1 C 208.8 73.7, 206.0 77.8, 193.4 81.8 C 180.9 85.8, 157.5 90.4, 137.7 92.0 C 118.0 93.6, 93.8 93.7, 75.0 91.5 C 56.2 89.4, 35.8 83.7, 25.1 79.0 C 14.3 74.3, 13.2 68.9, 10.5 63.4 C 7.8 57.8, 7.3 51.0, 8.7 45.8 C 10.1 40.6, 11.5 36.4, 18.9 32.1 C 26.4 27.8, 40.5 22.7, 53.5 20.0 C 66.5 17.2, 82.5 16.2, 96.9 15.5 C 111.3 14.8, 132.8 15.7, 140.0 15.7 Q 140.0 15.5, 140.0 15.3 Z"
+        d="M239 11 C301 5 306 35 265 47 C226 57 163 48 164 29 C164 10 225 4 274 8"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        vectorEffect="non-scaling-stroke"
       />
     </svg>
   );

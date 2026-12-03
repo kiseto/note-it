@@ -80,7 +80,7 @@ test("desktop & mobile: enlarged cropped workspace logo without navbar growth, t
       page.on("pageerror", (err) => pageErrors.push(err.message));
 
       await page.goto(workspaceUrl);
-      await page.getByText("Your workspace is clear").waitFor();
+      await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
       const header = page.getByTestId("workspace-navbar");
       const headerMetrics = await header.evaluate(
@@ -315,7 +315,7 @@ test("desktop: Settings navigation links navigate to /docs and / and support new
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     // Ctrl+click opens /docs in a new tab while keeping workspace open
     await page.getByTestId("workspace-settings-trigger").click();
@@ -362,7 +362,7 @@ test("desktop: floating creation toolbar expanded/collapsed states, all 4 colors
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     const toolbar = page.getByTestId("note-creation-toolbar");
     const createBtn = page.getByTestId("creation-toolbar-new-note");
@@ -396,6 +396,13 @@ test("desktop: floating creation toolbar expanded/collapsed states, all 4 colors
       assert.ok(div.height >= div.innerHeight - 2, `Divider ${div.kind} not full height`);
     }
 
+    // All 4 color presets + default New note work from the floating toolbar
+    for (const color of ["yellow", "peach", "sage", "lavender"]) {
+      await toolbar.getByRole("button", { name: `New ${color} note`, exact: true }).click();
+      await page.locator(`article[data-note-color="${color}"]`).first().waitFor();
+    }
+    assert.equal(await page.locator("article[data-note-id]").count(), 4);
+
     // Verify toolbar stays fixed when canvas pans & zooms (outside camera transform)
     await page.getByRole("button", { name: "Zoom in" }).click();
     const viewport = page.getByTestId("note-canvas-viewport");
@@ -407,13 +414,6 @@ test("desktop: floating creation toolbar expanded/collapsed states, all 4 colors
       Math.abs(boxAfterPan.x - expandedBox.x) <= 1 && Math.abs(boxAfterPan.y - expandedBox.y) <= 1,
       "Toolbar moved with canvas camera transform"
     );
-
-    // All 4 color presets + default New note work from the floating toolbar
-    for (const color of ["yellow", "peach", "sage", "lavender"]) {
-      await toolbar.getByRole("button", { name: `New ${color} note`, exact: true }).click();
-      await page.locator(`article[data-note-color="${color}"]`).first().waitFor();
-    }
-    assert.equal(await page.locator("article[data-note-id]").count(), 4);
 
     // Store DOM node identities of create & toggle buttons across collapse/expand
     await page.evaluate(() => {
@@ -544,7 +544,7 @@ test("reduced motion: creation toolbar toggles instantaneously without lingering
     const page = await context.newPage();
     page.setDefaultTimeout(8_000);
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     const toolbar = page.getByTestId("note-creation-toolbar");
     const toggleBtn = page.getByTestId("creation-toolbar-toggle");
@@ -585,7 +585,7 @@ test("mobile & short-height layout: narrow color presets, zero HUD collisions, u
     const page = await mobileCtx.newPage();
     page.setDefaultTimeout(10_000);
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     const toolbar = page.getByTestId("note-creation-toolbar");
     await toolbar.waitFor();
@@ -654,7 +654,7 @@ test("mobile & short-height layout: narrow color presets, zero HUD collisions, u
       const page = await ctx.newPage();
       page.setDefaultTimeout(8_000);
       await page.goto(workspaceUrl);
-      await page.getByText("Your workspace is clear").waitFor();
+      await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
       const toolbarBox = await page.getByTestId("note-creation-toolbar").boundingBox();
       const restoreBtn = page.getByRole("button", { name: "Restore backup", exact: true });
@@ -668,11 +668,13 @@ test("mobile & short-height layout: narrow color presets, zero HUD collisions, u
       await restoreBtn.click({ trial: true });
       await page.getByRole("button", { name: "Canvas", exact: true }).click();
       const zoom = page.getByRole("toolbar", { name: "Canvas zoom and navigation controls" });
-      const zoomBox = await zoom.boundingBox();
-      const canvasRestoreBox = await restoreBtn.boundingBox();
-      assert.ok(zoomBox && canvasRestoreBox);
-      assert.equal(boxesOverlap(zoomBox, canvasRestoreBox), false, "Zoom controls cover Restore backup");
+      assert.equal(await zoom.count(), 0);
+      assert.equal(await page.getByTestId("canvas-coords-indicator").count(), 0);
+      assert.deepEqual(await restoreBtn.boundingBox(), restoreBox);
       await restoreBtn.click({ trial: true });
+
+      await page.getByTestId("workspace-empty-state").getByRole("button", { name: "New note", exact: true }).click();
+      await zoom.waitFor();
       const dividerHeight = await zoom.locator("span.w-px").evaluate((divider) => ({
         divider: divider.getBoundingClientRect().height,
         interior: divider.parentElement.clientHeight,
@@ -692,7 +694,7 @@ test("320px navbar: a failed create leaves retry and both workspace views usable
   try {
     const page = await context.newPage();
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
     await page.evaluate(() => {
       const add = IDBObjectStore.prototype.add;
       IDBObjectStore.prototype.add = function (...args) {
@@ -732,7 +734,7 @@ test("desktop: Canvas background menu exact groups, Empty List menu exact groups
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     const viewport = page.getByTestId("note-canvas-viewport");
     const vpBox = await viewport.boundingBox();
@@ -748,8 +750,6 @@ test("desktop: Canvas background menu exact groups, Empty List menu exact groups
       [{ text: "New note here", tag: "div", href: null, disabled: false }],
       [
         { text: "Refresh notes", tag: "div", href: null, disabled: false },
-        { text: "Reset zoom (100%)", tag: "div", href: null, disabled: false },
-        { text: "Recenter canvas", tag: "div", href: null, disabled: false },
       ],
       [{ text: "Switch to List view", tag: "div", href: null, disabled: false }],
     ]);

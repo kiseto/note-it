@@ -123,7 +123,7 @@ test("workspace: unified status icons across all 4 colors x 3 statuses, menus, e
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     const colors = ["yellow", "peach", "sage", "lavender"];
     const expectedSequence = [
@@ -302,7 +302,7 @@ test("workspace: scrollbar treatments, overflowing note editing/caret/selection,
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     // 1. Canvas viewport itself stays scrollbar-free and non-scrollable
     const viewport = page.getByTestId("note-canvas-viewport");
@@ -534,7 +534,7 @@ test("workspace: a touch swipe scrolls overflowing note text in Canvas and List"
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
     await page.getByTestId("creation-toolbar-new-note").tap();
 
     const viewport = page.getByTestId("note-canvas-viewport");
@@ -581,7 +581,7 @@ test("workspace: short mobile viewport (360x320) keeps sticky dropdown & context
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     await page.goto(workspaceUrl);
-    await page.getByText("Your workspace is clear").waitFor();
+    await page.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
 
     await page.getByTestId("creation-toolbar-new-note").click();
     const card = page.locator("article[data-note-id]").first();

@@ -398,7 +398,7 @@ export function WorkspaceShowcase() {
   return (
     <section
       aria-label="Interactive sticky-note workspace preview"
-      className="mx-auto w-full max-w-5xl"
+      className="public-workspace-preview mx-auto w-full max-w-5xl"
     >
       <ClickSpark
         ref={clickSparkRef}
@@ -414,10 +414,10 @@ export function WorkspaceShowcase() {
         <div
           className="overflow-hidden rounded-2xl border"
           style={{
-            backgroundColor: "var(--pub-stage-bg)",
+            backgroundColor: "var(--workspace-bg)",
             borderColor: "var(--pub-stage-border)",
             boxShadow: "var(--pub-stage-shadow)",
-            color: "#f4f4f6",
+            color: "var(--pub-fg)",
           }}
         >
         {/* Mock workspace chrome mirroring revised NoteCanvas header */}
@@ -425,14 +425,14 @@ export function WorkspaceShowcase() {
           data-preview-toolbar=""
           className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2.5 sm:px-4"
           style={{
-            backgroundColor: "var(--pub-stage-chrome)",
-            borderColor: "rgba(255, 255, 255, 0.09)",
+            backgroundColor: "var(--preview-chrome)",
+            borderColor: "var(--pub-border)",
           }}
         >
           <div className="flex min-w-0 items-center gap-2">
             <WorkspaceBrandLogo
               className="h-6 sm:h-[26px]"
-              imageClassName="invert opacity-95 pointer-events-none"
+              imageClassName="pointer-events-none"
             />
           </div>
 
@@ -441,17 +441,17 @@ export function WorkspaceShowcase() {
             <div
               role="group"
               aria-label="Preview layout"
-              className="inline-flex items-center rounded-lg border border-white/10 bg-black/25 p-0.5"
+              className="inline-flex items-center rounded-lg border border-border bg-(--preview-switcher-bg) p-0.5"
             >
               <button
                 type="button"
                 onClick={() => setViewOverride("canvas")}
                 aria-pressed={viewMode === "canvas"}
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF0B8]",
+                  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   viewMode === "canvas"
-                    ? "bg-white/14 text-white"
-                    : "text-white/60 hover:text-white"
+                    ? "bg-(--preview-control-selected) text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
                 )}
               >
                 <LayoutGrid className="size-3.5" aria-hidden="true" />
@@ -462,10 +462,10 @@ export function WorkspaceShowcase() {
                 onClick={() => setViewOverride("list")}
                 aria-pressed={viewMode === "list"}
                 className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF0B8]",
+                  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   viewMode === "list"
-                    ? "bg-white/14 text-white"
-                    : "text-white/60 hover:text-white"
+                    ? "bg-(--preview-control-selected) text-foreground"
+                    : "text-muted-foreground hover:text-foreground"
                 )}
               >
                 <List className="size-3.5" aria-hidden="true" />
@@ -478,7 +478,7 @@ export function WorkspaceShowcase() {
               onClick={handleResetDemo}
               aria-label="Reset preview notes"
               title="Reset preview"
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2 text-xs font-medium text-white/80 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF0B8]"
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-(--preview-control-bg) px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-(--preview-control-hover) hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <RotateCcw className="size-3" aria-hidden="true" />
               <span className="hidden sm:inline">Reset</span>
@@ -512,10 +512,10 @@ export function WorkspaceShowcase() {
                 <div className="-ml-6 size-12 rotate-6 rounded-xl border border-[#97C49D] bg-[#D5ECD7] shadow-md" />
               </div>
               <div className="space-y-1">
-                <p className="text-sm font-medium text-white">
+                <p className="text-sm font-medium text-foreground">
                   Preview board is clear
                 </p>
-                <p className="text-xs text-white/60">
+                <p className="text-xs text-muted-foreground">
                   Add a synthetic note or reset the sample cards.
                 </p>
               </div>
@@ -531,7 +531,7 @@ export function WorkspaceShowcase() {
                 <button
                   type="button"
                   onClick={handleResetDemo}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3 text-xs font-medium text-white/85 hover:bg-white/12"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-(--preview-control-bg) px-3 text-xs font-medium text-muted-foreground hover:bg-(--preview-control-hover)"
                 >
                   <RotateCcw className="size-3.5" aria-hidden="true" />
                   Reset preview
@@ -573,12 +573,7 @@ export function WorkspaceShowcase() {
                     }}
                   >
                     <div
-                      className={cn(
-                        "flex flex-col rounded-xl border transition-shadow",
-                        isActive
-                          ? "ring-2 ring-white/55 ring-offset-2 ring-offset-[#151619]"
-                          : "hover:ring-1 hover:ring-white/25"
-                      )}
+                      className="flex flex-col rounded-xl border transition-shadow"
                       style={{
                         backgroundColor: theme.bgVar,
                         borderColor: theme.borderVar,
@@ -587,11 +582,9 @@ export function WorkspaceShowcase() {
                           isDragging && !reducedMotion
                             ? "scale(1.015)"
                             : undefined,
-                        boxShadow: isDragging
-                          ? "var(--note-shadow-dragging)"
-                          : isActive
-                            ? "var(--note-shadow-active)"
-                            : "var(--note-shadow)",
+                        boxShadow: isDragging || isActive
+                          ? "var(--preview-note-lift)"
+                          : "var(--preview-note-shadow)",
                       }}
                     >
                       {/* Window-style header / drag handle */}
@@ -789,7 +782,7 @@ export function WorkspaceShowcase() {
                       backgroundColor: theme.bgVar,
                       borderColor: theme.borderVar,
                       color: theme.inkVar,
-                      boxShadow: "var(--note-shadow)",
+                      boxShadow: "var(--preview-note-shadow)",
                     }}
                   >
                     <div
@@ -929,15 +922,15 @@ export function WorkspaceShowcase() {
           {viewMode === "canvas" && (
             <div
               aria-label="Preview canvas coordinates"
-              className="pointer-events-none absolute bottom-14 left-3 z-20 inline-flex items-center gap-1.5 rounded-xl border border-white/12 px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-white/85 shadow-sm backdrop-blur-md md:bottom-3"
-              style={{ backgroundColor: "var(--pub-stage-chrome)" }}
+              className="pointer-events-none absolute bottom-14 left-3 z-20 inline-flex items-center gap-1.5 rounded-xl border border-border px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-foreground shadow-sm backdrop-blur-md md:bottom-3"
+              style={{ backgroundColor: "var(--preview-chrome)" }}
             >
-              <span className="text-white/50">X</span>
+              <span className="text-muted-foreground">X</span>
               <span>{pointerWorld.x}</span>
-              <span className="text-white/25" aria-hidden="true">
+              <span className="text-foreground/25" aria-hidden="true">
                 ·
               </span>
-              <span className="text-white/50">Y</span>
+              <span className="text-muted-foreground">Y</span>
               <span>{pointerWorld.y}</span>
             </div>
           )}
@@ -949,8 +942,8 @@ export function WorkspaceShowcase() {
               aria-label="Preview note creation toolbar"
               data-preview-creation-toolbar=""
               data-toolbar-state={toolbarCollapsed ? "collapsed" : "expanded"}
-              className="pointer-events-auto inline-flex h-9 max-w-full items-stretch overflow-hidden rounded-xl border border-white/12 shadow-sm backdrop-blur-md select-none"
-              style={{ backgroundColor: "var(--pub-stage-chrome)" }}
+              className="pointer-events-auto inline-flex h-9 max-w-full items-stretch overflow-hidden rounded-xl border border-border shadow-sm backdrop-blur-md select-none"
+              style={{ backgroundColor: "var(--preview-chrome)" }}
             >
               <button
                 type="button"
@@ -962,7 +955,7 @@ export function WorkspaceShowcase() {
                     ? "New note"
                     : `Preview limit (${MAX_DEMO_NOTES} notes)`
                 }
-                className="inline-flex h-full shrink-0 items-center justify-center px-2.5 text-xs font-medium text-white transition-colors hover:bg-white/10 active:bg-white/14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#FAF0B8] disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex h-full shrink-0 items-center justify-center px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-(--preview-control-hover) active:bg-(--preview-control-hover) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Plus className="size-3.5 shrink-0" aria-hidden="true" />
                 {!toolbarCollapsed && (
@@ -975,7 +968,7 @@ export function WorkspaceShowcase() {
               <span
                 aria-hidden="true"
                 data-preview-toolbar-divider="primary"
-                className="w-px shrink-0 self-stretch bg-white/12"
+                className="w-px shrink-0 self-stretch bg-border"
               />
 
               {!toolbarCollapsed && (
@@ -1000,7 +993,7 @@ export function WorkspaceShowcase() {
                           }
                           aria-label={`Add ${theme.label.toLowerCase()} demo note`}
                           data-preview-color-preset={color}
-                          className="inline-flex size-5.5 items-center justify-center rounded-full transition-transform hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF0B8] disabled:cursor-not-allowed disabled:opacity-40"
+                          className="inline-flex size-5.5 items-center justify-center rounded-full transition-transform hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40"
                         >
                           <span
                             className="size-4 rounded-full border border-black/30"
@@ -1015,7 +1008,7 @@ export function WorkspaceShowcase() {
                   <span
                     aria-hidden="true"
                     data-preview-toolbar-divider="secondary"
-                    className="w-px shrink-0 self-stretch bg-white/12"
+                    className="w-px shrink-0 self-stretch bg-border"
                   />
                 </>
               )}
@@ -1035,7 +1028,7 @@ export function WorkspaceShowcase() {
                     : "Collapse preview toolbar"
                 }
                 onClick={() => setToolbarCollapsed((prev) => !prev)}
-                className="inline-flex h-full w-8 shrink-0 items-center justify-center text-white/65 transition-colors hover:bg-white/10 hover:text-white active:bg-white/14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#FAF0B8]"
+                className="inline-flex h-full w-8 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:bg-(--preview-control-hover) hover:text-foreground active:bg-(--preview-control-hover) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               >
                 <ChevronDown
                   className={cn(
@@ -1053,15 +1046,15 @@ export function WorkspaceShowcase() {
             <div
               role="toolbar"
               aria-label="Preview zoom controls"
-              className="absolute right-3 bottom-14 z-20 inline-flex items-center gap-1 rounded-xl border border-white/12 px-1.5 py-1 shadow-sm backdrop-blur-md md:bottom-3"
-              style={{ backgroundColor: "var(--pub-stage-chrome)" }}
+              className="absolute right-3 bottom-14 z-20 inline-flex items-center gap-1 rounded-xl border border-border px-1.5 py-1 shadow-sm backdrop-blur-md md:bottom-3"
+              style={{ backgroundColor: "var(--preview-chrome)" }}
             >
               <button
                 type="button"
                 aria-label="Zoom out preview"
                 disabled={zoom <= 0.75}
                 onClick={() => setZoom((z) => clamp(Number((z - 0.15).toFixed(2)), 0.75, MAX_DEMO_ZOOM))}
-                className="inline-flex size-6 items-center justify-center rounded-md text-white/80 hover:bg-white/10 disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF0B8]"
+                className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-(--preview-control-hover) disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Minus className="size-3.5" aria-hidden="true" />
               </button>
@@ -1069,7 +1062,7 @@ export function WorkspaceShowcase() {
                 type="button"
                 aria-label={`Reset preview zoom to 100% (currently ${zoomPercent}%)`}
                 onClick={() => setZoom(1)}
-                className="min-w-[2.75rem] rounded-md px-1.5 py-0.5 text-center text-xs font-medium tabular-nums text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF0B8]"
+                className="min-w-[2.75rem] rounded-md px-1.5 py-0.5 text-center text-xs font-medium tabular-nums text-foreground hover:bg-(--preview-control-hover) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 {zoomPercent}%
               </button>
@@ -1078,17 +1071,17 @@ export function WorkspaceShowcase() {
                 aria-label="Zoom in preview"
                 disabled={zoom >= MAX_DEMO_ZOOM}
                 onClick={() => setZoom((z) => clamp(Number((z + 0.15).toFixed(2)), 0.75, MAX_DEMO_ZOOM))}
-                className="inline-flex size-6 items-center justify-center rounded-md text-white/80 hover:bg-white/10 disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF0B8]"
+                className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-(--preview-control-hover) disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Plus className="size-3.5" aria-hidden="true" />
               </button>
-              <span className="mx-0.5 -my-1 w-px self-stretch bg-white/12" aria-hidden="true" />
+              <span className="mx-0.5 -my-1 w-px self-stretch bg-border" aria-hidden="true" />
               <button
                 type="button"
                 aria-label="Reset preview layout"
                 title="Reset preview layout"
                 onClick={handleResetDemo}
-                className="inline-flex size-6 items-center justify-center rounded-md text-white/80 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF0B8]"
+                className="inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-(--preview-control-hover) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <LocateFixed className="size-3.5" aria-hidden="true" />
               </button>

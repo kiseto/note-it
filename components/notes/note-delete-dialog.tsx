@@ -35,7 +35,7 @@ export function NoteDeleteDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="workspace-scrollbar sm:max-w-md max-h-[calc(100dvh-2rem)] min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain border-border dark:border-white/12 bg-popover p-0"
+        className="workspace-scrollbar sm:max-w-md max-h-[calc(100dvh-2rem)] min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain gap-0 border-border dark:border-white/12 bg-popover p-0"
         data-testid="delete-note-dialog"
       >
         <div className="grid min-w-0 gap-4 p-5">
@@ -90,28 +90,27 @@ export function NoteDeleteDialog({
               </span>
             </div>
           )}
-
-          <DialogFooter className="mt-1">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              onClick={() => {
-                onOpenChange(false);
-                onConfirmDelete(record.note.id);
-              }}
-            >
-              <Trash2 className="size-3.5" aria-hidden="true" />
-              Delete permanently
-            </Button>
-          </DialogFooter>
         </div>
+        <DialogFooter className="mx-0 mb-0 bg-muted">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => onOpenChange(false)}
+          >
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            onClick={() => {
+              onOpenChange(false);
+              onConfirmDelete(record.note.id);
+            }}
+          >
+            <Trash2 className="size-3.5" aria-hidden="true" />
+            Delete permanently
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

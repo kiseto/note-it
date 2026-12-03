@@ -29,7 +29,7 @@ for (const [provider, origin] of [["IndexedDB", indexeddb], ["PostgreSQL", postg
       }
 
       await first.goto(workspaceUrl.href);
-      await first.getByText("Your workspace is clear").waitFor();
+      await first.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
       await first.getByRole("button", { name: "New note", exact: true }).first().click();
       const newCard = first.locator("article[data-note-id]");
       await newCard.getByText("Saved", { exact: true }).waitFor();
@@ -66,7 +66,7 @@ for (const [provider, origin] of [["IndexedDB", indexeddb], ["PostgreSQL", postg
       await firstCard.waitFor({ state: "detached" });
 
       await first.reload();
-      await first.getByText("Your workspace is clear").waitFor();
+      await first.getByRole("heading", { name: "Every idea starts somewhere.", exact: true }).waitFor();
       assert.equal(await firstCard.count(), 0);
       if (provider === "IndexedDB") assert.deepEqual(notesRequests, []);
       else assert.ok(notesRequests.includes("DELETE"));

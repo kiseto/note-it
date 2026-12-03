@@ -29,7 +29,6 @@ export function PublicHeader() {
         >
           <BrandMark
             className="h-[21px] sm:h-[26px]"
-            imageClassName="public-logo opacity-95"
           />
         </Link>
 
