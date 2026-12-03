@@ -82,13 +82,14 @@ test("desktop: supplied logo proportions, SVG favicon, X/Y indicator accuracy ac
     assert.equal(faviconResp.status(), 200);
     assert.match(await faviconResp.text(), /<svg/);
 
-    // 2. Supplied logo renders with exact natural aspect ratio (2170x725) and accessible heading
+    // 2. Compact n! workspace mark renders with exact 120:100 aspect ratio and accessible heading
     await page.getByRole("heading", { name: "Note It!" }).waitFor();
     const logoImg = page.locator('h1 img[alt="Note It!"]');
     const logoMetrics = await logoImg.evaluate(async (el) => {
       await el.decode();
       const rect = el.getBoundingClientRect();
       return {
+        src: el.getAttribute("src"),
         complete: el.complete,
         naturalWidth: el.naturalWidth,
         naturalHeight: el.naturalHeight,
@@ -97,10 +98,14 @@ test("desktop: supplied logo proportions, SVG favicon, X/Y indicator accuracy ac
         filter: getComputedStyle(el).filter,
       };
     });
+    assert.equal(logoMetrics.src, "/note-it-favicon.svg");
     assert.equal(logoMetrics.complete, true);
-    assert.equal(logoMetrics.naturalWidth, 2170);
-    assert.equal(logoMetrics.naturalHeight, 725);
+    assert.ok(logoMetrics.naturalWidth > 0 && logoMetrics.naturalHeight > 0);
     const naturalRatio = logoMetrics.naturalWidth / logoMetrics.naturalHeight;
+    assert.ok(
+      Math.abs(naturalRatio - 1.2) < 0.02,
+      `Compact SVG natural ratio unexpected: got ${naturalRatio.toFixed(3)}`
+    );
     const renderedRatio = logoMetrics.width / logoMetrics.height;
     assert.ok(
       Math.abs(renderedRatio - naturalRatio) < 0.08,

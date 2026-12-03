@@ -4,14 +4,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { BrandLogo } from "@/components/shared/brand-logo";
+import { BrandMark } from "@/components/shared/brand-logo";
 import { buttonVariants } from "@/components/ui/button";
 import { PublicThemeToggle } from "./public-theme";
 import { GITHUB_REPO_URL } from "./site-links";
 
 export function PublicHeader() {
   const pathname = usePathname();
-  const isLanding = pathname === "/";
   const isDocs = pathname === "/docs" || pathname?.startsWith("/docs/");
 
   return (
@@ -28,9 +27,8 @@ export function PublicHeader() {
           aria-label="Note It! home"
           className="inline-flex shrink-0 items-center rounded-md py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <BrandLogo
-            fit={isLanding ? "tight" : "default"}
-            className={isLanding ? "h-[25px] sm:h-[33px]" : "h-6 sm:h-8"}
+          <BrandMark
+            className="h-[28px] sm:h-[34px]"
             imageClassName="public-logo opacity-95"
             priority
           />

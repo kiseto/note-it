@@ -7,10 +7,19 @@ const { chromium } = await import(process.env.NOTES_TEST_PLAYWRIGHT ?? "playwrig
 const origin = new URL(process.env.NOTES_TEST_ORIGIN ?? "http://127.0.0.1:3000");
 assert.equal(origin.hostname, "127.0.0.1");
 
-const LOGO_NATURAL_WIDTH = 2170;
-const LOGO_NATURAL_HEIGHT = 725;
-const LOGO_VISIBLE_LEFT_PX = 406;
-const LOGO_VISIBLE_RIGHT_PX = 1762;
+const WORDMARK_ASSET = {
+  naturalW: 2170,
+  naturalH: 725,
+  visibleLeftPx: 406,
+  visibleRightPx: 1762,
+};
+
+const COMPACT_MARK_ASSET = {
+  naturalW: 120,
+  naturalH: 100,
+  visibleLeftPx: 21,
+  visibleRightPx: 96,
+};
 
 let browser;
 before(async () => {
@@ -155,10 +164,13 @@ async function measureCardContrastAndRadii(locator) {
   });
 }
 
-async function measureLogoAlignment(containerLocator) {
+async function measureLogoAlignment(containerLocator, asset = WORDMARK_ASSET) {
   return containerLocator.evaluate(
-    (container, { naturalW, visibleLeftPx, visibleRightPx }) => {
+    async (container, { naturalW, visibleLeftPx, visibleRightPx }) => {
       const img = container.querySelector('img[alt="Note It!"]');
+      if (img && (!img.complete || img.naturalWidth === 0)) {
+        await img.decode().catch(() => {});
+      }
       const containerRect = container.getBoundingClientRect();
       const imgRect = img.getBoundingClientRect();
       const visibleLeft = imgRect.left + (visibleLeftPx / naturalW) * imgRect.width;
@@ -167,6 +179,7 @@ async function measureLogoAlignment(containerLocator) {
       const leftHit = document.elementFromPoint(containerRect.left + 1, midpointY);
       const rightHit = document.elementFromPoint(containerRect.right - 1, midpointY);
       return {
+        src: img.getAttribute("src") ?? "",
         complete: img.complete,
         naturalWidth: img.naturalWidth,
         naturalHeight: img.naturalHeight,
@@ -183,11 +196,7 @@ async function measureLogoAlignment(containerLocator) {
         bothEdgesClickable: container.contains(leftHit) && container.contains(rightHit),
       };
     },
-    {
-      naturalW: LOGO_NATURAL_WIDTH,
-      visibleLeftPx: LOGO_VISIBLE_LEFT_PX,
-      visibleRightPx: LOGO_VISIBLE_RIGHT_PX,
-    },
+    asset,
   );
 }
 
@@ -470,13 +479,18 @@ test("branding logo: optical alignment, native aspect ratio, focus, navigation, 
       await page.goto(origin.href);
 
       const headerLink = page.locator("header").getByRole("link", { name: "Note It! home" });
-      const headerLogo = await measureLogoAlignment(headerLink);
+      const headerLogo = await measureLogoAlignment(headerLink, COMPACT_MARK_ASSET);
+      assert.equal(headerLogo.src, "/note-it-favicon.svg");
       assert.equal(headerLogo.complete, true);
-      assert.equal(headerLogo.naturalWidth, LOGO_NATURAL_WIDTH);
-      assert.equal(headerLogo.naturalHeight, LOGO_NATURAL_HEIGHT);
-      const naturalRatio = LOGO_NATURAL_WIDTH / LOGO_NATURAL_HEIGHT;
+      assert.ok(headerLogo.naturalWidth > 0 && headerLogo.naturalHeight > 0);
+      const compactRatio = COMPACT_MARK_ASSET.naturalW / COMPACT_MARK_ASSET.naturalH;
+      const wordmarkRatio = WORDMARK_ASSET.naturalW / WORDMARK_ASSET.naturalH;
       assert.ok(
-        Math.abs(headerLogo.imgWidth / headerLogo.imgHeight - naturalRatio) < 0.08,
+        Math.abs(headerLogo.naturalWidth / headerLogo.naturalHeight - compactRatio) < 0.02,
+        `${viewport.label} public header SVG natural ratio unexpected`,
+      );
+      assert.ok(
+        Math.abs(headerLogo.imgWidth / headerLogo.imgHeight - compactRatio) < 0.08,
         `${viewport.label} public header logo aspect ratio distorted`,
       );
       assert.ok(
@@ -485,9 +499,9 @@ test("branding logo: optical alignment, native aspect ratio, focus, navigation, 
       );
       assert.ok(headerLogo.rightOverflow <= 1.5, `${viewport.label} public header visible logo clipped on right`);
       assert.ok(headerLogo.containerLeft >= 0, `${viewport.label} public header link clipped on left`);
-      const headerCrop = await headerLink.locator('[data-brand-logo-fit="tight"]').boundingBox();
+      const headerCrop = await headerLink.locator('[data-slot="brand-mark"][data-brand-mark-fit="tight"]').boundingBox();
       assert.ok(headerCrop);
-      assert.equal(headerCrop.height, viewport.width === 320 ? 25 : 33);
+      assert.equal(headerCrop.height, viewport.width === 320 ? 28 : 34);
       assert.ok(Math.abs(headerLogo.containerWidth - headerCrop.width) <= 1);
       assert.ok(Math.abs(headerLogo.containerHeight - headerCrop.height - 8) <= 1);
       assert.ok(Math.abs(headerLogo.containerRight - headerLogo.visibleRight) <= 1.5);
@@ -501,10 +515,13 @@ test("branding logo: optical alignment, native aspect ratio, focus, navigation, 
       const lastNavBox = await lastNavLink.boundingBox();
       assert.ok(lastNavBox && lastNavBox.x + lastNavBox.width <= viewport.width);
 
-      // Footer logo aligns with its link and the description text below it
+      // Footer logo (unchanged wordmark) aligns with its link and the description text below it
       const footerLink = page.locator("footer").getByRole("link", { name: "Note It! home" });
       await footerLink.scrollIntoViewIfNeeded();
-      const footerLogo = await measureLogoAlignment(footerLink);
+      const footerLogo = await measureLogoAlignment(footerLink, WORDMARK_ASSET);
+      assert.equal(footerLogo.naturalWidth, WORDMARK_ASSET.naturalW);
+      assert.equal(footerLogo.naturalHeight, WORDMARK_ASSET.naturalH);
+      assert.ok(Math.abs(footerLogo.imgWidth / footerLogo.imgHeight - wordmarkRatio) < 0.08);
       assert.ok(Math.abs(footerLogo.containerWidth - footerLogo.imgWidth) <= 1);
       assert.ok(Math.abs(footerLogo.containerHeight - footerLogo.imgHeight) <= 1);
       assert.ok(footerLogo.bothEdgesClickable);
@@ -527,25 +544,34 @@ test("branding logo: optical alignment, native aspect ratio, focus, navigation, 
         );
       }
 
-      // Navigate to /docs and click logo link back to /
+      // Navigate to /docs (shared compact n! navbar) and click logo link back to /
       await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: "Docs", exact: true }).click();
       await page.waitForURL(new URL("/docs", origin).href);
       const docsLogoLink = page.locator("header").getByRole("link", { name: "Note It! home" });
-      const docsLogo = await measureLogoAlignment(docsLogoLink);
-      assert.ok(Math.abs(docsLogo.containerWidth - docsLogo.imgWidth) <= 1);
-      assert.ok(Math.abs(docsLogo.containerHeight - docsLogo.imgHeight - 8) <= 1);
+      const docsLogo = await measureLogoAlignment(docsLogoLink, COMPACT_MARK_ASSET);
+      assert.equal(docsLogo.src, "/note-it-favicon.svg");
+      assert.equal(docsLogo.complete, true);
+      assert.ok(docsLogo.naturalWidth > 0 && docsLogo.naturalHeight > 0);
+      assert.ok(Math.abs(docsLogo.naturalWidth / docsLogo.naturalHeight - compactRatio) < 0.02);
+      const docsCrop = await docsLogoLink.locator('[data-slot="brand-mark"][data-brand-mark-fit="tight"]').boundingBox();
+      assert.ok(docsCrop);
+      assert.equal(docsCrop.height, viewport.width === 320 ? 28 : 34);
+      assert.ok(Math.abs(docsLogo.containerWidth - docsCrop.width) <= 1);
+      assert.ok(Math.abs(docsLogo.containerHeight - docsCrop.height - 8) <= 1);
+      assert.ok(docsLogo.bothEdgesClickable);
       await docsLogoLink.click();
       await page.waitForURL(origin.href);
 
-      // Workspace wordmark alignment & aspect ratio
+      // Workspace compact n! mark alignment & aspect ratio
       await page.goto(new URL("/workspace", origin).href);
       await page.getByText("Your workspace is clear").waitFor();
       const workspaceHeading = page.locator("header h1");
-      const wsLogo = await measureLogoAlignment(workspaceHeading);
+      const wsLogo = await measureLogoAlignment(workspaceHeading, COMPACT_MARK_ASSET);
+      assert.equal(wsLogo.src, "/note-it-favicon.svg");
       assert.equal(wsLogo.complete, true);
-      assert.equal(wsLogo.naturalWidth, LOGO_NATURAL_WIDTH);
-      assert.equal(wsLogo.naturalHeight, LOGO_NATURAL_HEIGHT);
-      assert.ok(Math.abs(wsLogo.imgWidth / wsLogo.imgHeight - naturalRatio) < 0.08);
+      assert.ok(wsLogo.naturalWidth > 0 && wsLogo.naturalHeight > 0);
+      assert.ok(Math.abs(wsLogo.naturalWidth / wsLogo.naturalHeight - compactRatio) < 0.02);
+      assert.ok(Math.abs(wsLogo.imgWidth / wsLogo.imgHeight - compactRatio) < 0.08);
       assert.ok(
         Math.abs(wsLogo.leftError) <= 1.5,
         `${viewport.label} workspace logo visible left offset=${wsLogo.leftError.toFixed(2)}px`,

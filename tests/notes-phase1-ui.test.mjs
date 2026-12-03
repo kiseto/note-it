@@ -11,12 +11,12 @@ assert.equal(origin.hostname, "127.0.0.1");
 const workspaceUrl = new URL("/workspace", origin).href;
 const fixtureUrl = new URL("/notes-backup-fixture", origin).href;
 
-const LOGO_NATURAL_WIDTH = 2170;
-const LOGO_NATURAL_HEIGHT = 725;
-const LOGO_VISIBLE_LEFT_PX = 406;
-const LOGO_VISIBLE_RIGHT_PX = 1762;
-const LOGO_VISIBLE_TOP_PX = 118;
-const LOGO_VISIBLE_BOTTOM_PX = 598;
+const MARK_NATURAL_WIDTH = 120;
+const MARK_NATURAL_HEIGHT = 100;
+const MARK_VISIBLE_LEFT_PX = 21;
+const MARK_VISIBLE_RIGHT_PX = 96;
+const MARK_VISIBLE_TOP_PX = 18;
+const MARK_VISIBLE_BOTTOM_PX = 81;
 
 let browser;
 before(async () => {
@@ -86,12 +86,18 @@ test("desktop & mobile: enlarged cropped workspace logo without navbar growth, t
 
       const header = page.getByTestId("workspace-navbar");
       const headerMetrics = await header.evaluate(
-        (hdr, { natW, natH, visL, visR, visT, visB }) => {
+        async (hdr, { natW, natH, visL, visR, visT, visB }) => {
           const hdrRect = hdr.getBoundingClientRect();
           const logoSpan = hdr.querySelector('[data-slot="workspace-brand-logo"]');
           const img = hdr.querySelector('h1 img[alt="Note It!"]');
+          if (img && (!img.complete || img.naturalWidth === 0)) {
+            await img.decode().catch(() => {});
+          }
           const spanRect = logoSpan.getBoundingClientRect();
           const imgRect = img.getBoundingClientRect();
+          const dividers = [...hdr.querySelectorAll('[data-testid="workspace-navbar-divider"]')];
+          const divider = dividers[0];
+          const dividerRect = divider?.getBoundingClientRect();
           const counter = hdr.querySelector('[data-testid="navbar-save-status"]');
           const counterRect = counter.getBoundingClientRect();
 
@@ -102,7 +108,9 @@ test("desktop & mobile: enlarged cropped workspace logo without navbar growth, t
 
           return {
             headerHeight: hdrRect.height,
+            headerMidY: hdrRect.top + hdrRect.height / 2,
             overflowX: document.documentElement.scrollWidth - window.innerWidth,
+            src: img.getAttribute("src"),
             complete: img.complete,
             naturalWidth: img.naturalWidth,
             naturalHeight: img.naturalHeight,
@@ -111,7 +119,13 @@ test("desktop & mobile: enlarged cropped workspace logo without navbar growth, t
             visibleHeight: visBottom - visTop,
             leftError: visLeft - spanRect.left,
             rightOverflow: visRight - spanRect.right,
-            gapToCounter: counterRect.left - visRight,
+            dividerCount: dividers.length,
+            dividerWidth: dividerRect?.width ?? 0,
+            dividerHeight: dividerRect?.height ?? 0,
+            dividerMidY: dividerRect ? dividerRect.top + dividerRect.height / 2 : 0,
+            dividerBg: divider ? getComputedStyle(divider).backgroundColor : "",
+            gapLogoToDivider: dividerRect ? dividerRect.left - visRight : 0,
+            gapDividerToCounter: dividerRect ? counterRect.left - dividerRect.right : 0,
             hasOldRefreshBtn: Boolean(hdr.querySelector('button[aria-label="Refresh notes"]')),
             hasOldBackupBtn: Boolean(hdr.querySelector('button[aria-label="Backup & restore"]')),
             hasOldNewNoteBtn: [...hdr.querySelectorAll("button")].some(
@@ -121,20 +135,24 @@ test("desktop & mobile: enlarged cropped workspace logo without navbar growth, t
           };
         },
         {
-          natW: LOGO_NATURAL_WIDTH,
-          natH: LOGO_NATURAL_HEIGHT,
-          visL: LOGO_VISIBLE_LEFT_PX,
-          visR: LOGO_VISIBLE_RIGHT_PX,
-          visT: LOGO_VISIBLE_TOP_PX,
-          visB: LOGO_VISIBLE_BOTTOM_PX,
+          natW: MARK_NATURAL_WIDTH,
+          natH: MARK_NATURAL_HEIGHT,
+          visL: MARK_VISIBLE_LEFT_PX,
+          visR: MARK_VISIBLE_RIGHT_PX,
+          visT: MARK_VISIBLE_TOP_PX,
+          visB: MARK_VISIBLE_BOTTOM_PX,
         }
       );
 
+      assert.equal(headerMetrics.src, "/note-it-favicon.svg");
       assert.equal(headerMetrics.complete, true);
-      assert.equal(headerMetrics.naturalWidth, LOGO_NATURAL_WIDTH);
-      assert.equal(headerMetrics.naturalHeight, LOGO_NATURAL_HEIGHT);
+      assert.ok(headerMetrics.naturalWidth > 0 && headerMetrics.naturalHeight > 0);
       assert.ok(
-        Math.abs(headerMetrics.imgRatio - LOGO_NATURAL_WIDTH / LOGO_NATURAL_HEIGHT) < 0.05,
+        Math.abs(headerMetrics.naturalWidth / headerMetrics.naturalHeight - MARK_NATURAL_WIDTH / MARK_NATURAL_HEIGHT) < 0.02,
+        `${vp.name}: SVG natural ratio unexpected (${headerMetrics.naturalWidth}x${headerMetrics.naturalHeight})`
+      );
+      assert.ok(
+        Math.abs(headerMetrics.imgRatio - MARK_NATURAL_WIDTH / MARK_NATURAL_HEIGHT) < 0.05,
         `${vp.name}: image ratio distorted (${headerMetrics.imgRatio})`
       );
       assert.ok(
@@ -142,15 +160,35 @@ test("desktop & mobile: enlarged cropped workspace logo without navbar growth, t
         `${vp.name}: navbar grew too tall (${headerMetrics.headerHeight}px)`
       );
       assert.ok(
-        headerMetrics.visibleHeight >= (vp.isMobile ? 26 : 30),
-        `${vp.name}: visible logo artwork not enlarged (${headerMetrics.visibleHeight}px)`
+        headerMetrics.visibleHeight >= 31.5 && headerMetrics.visibleHeight <= 36.5,
+        `${vp.name}: visible compact logo outside 32-36px target (${headerMetrics.visibleHeight.toFixed(2)}px)`
       );
       assert.ok(Math.abs(headerMetrics.leftError) <= 1.5);
       assert.ok(headerMetrics.rightOverflow <= 1.5);
-      assert.ok(
-        headerMetrics.gapToCounter >= 4 && headerMetrics.gapToCounter <= 30,
-        `${vp.name}: unexpected gap between visible logo and counter (${headerMetrics.gapToCounter}px)`
-      );
+      assert.equal(headerMetrics.dividerCount, 1, `${vp.name}: expected exactly one navbar divider`);
+      if (!vp.isMobile) {
+        assert.equal(headerMetrics.dividerWidth, 1, `${vp.name}: divider must be 1px thick`);
+        assert.ok(
+          headerMetrics.dividerHeight >= 20 && headerMetrics.dividerHeight <= 24,
+          `${vp.name}: divider height outside 20-24px (${headerMetrics.dividerHeight}px)`
+        );
+        assert.ok(
+          Math.abs(headerMetrics.dividerMidY - headerMetrics.headerMidY) <= 1.5,
+          `${vp.name}: divider not vertically centered`
+        );
+        assert.notEqual(headerMetrics.dividerBg, "rgba(0, 0, 0, 0)");
+        assert.ok(
+          headerMetrics.gapLogoToDivider >= 14 && headerMetrics.gapLogoToDivider <= 18,
+          `${vp.name}: expected ~16px logo-to-divider gap, got ${headerMetrics.gapLogoToDivider.toFixed(2)}px`
+        );
+        assert.ok(
+          headerMetrics.gapDividerToCounter >= 14 && headerMetrics.gapDividerToCounter <= 18,
+          `${vp.name}: expected ~16px divider-to-counter gap, got ${headerMetrics.gapDividerToCounter.toFixed(2)}px`
+        );
+      } else {
+        // On narrow empty workspace, counter is sr-only and save status is idle so divider stays hidden
+        assert.equal(headerMetrics.dividerHeight, 0);
+      }
       assert.ok(headerMetrics.overflowX <= 1, `${vp.name}: horizontal overflow ${headerMetrics.overflowX}px`);
       assert.equal(headerMetrics.hasOldRefreshBtn, false);
       assert.equal(headerMetrics.hasOldBackupBtn, false);
@@ -226,6 +264,46 @@ test("desktop & mobile: enlarged cropped workspace logo without navbar growth, t
       await page.waitForFunction(
         () => document.activeElement?.textContent?.trim() === "Restore backup"
       );
+
+      // Create a note so Saved status appears, then verify counter-to-Saved gap (~12px desktop) and narrow divider visibility
+      await page.getByRole("button", { name: "New note", exact: true }).first().click();
+      await header.getByTestId("navbar-save-status").getByText("Saved").waitFor();
+      const savedHeaderMetrics = await header.evaluate((hdr) => {
+        const hdrRect = hdr.getBoundingClientRect();
+        const divider = hdr.querySelector('[data-testid="workspace-navbar-divider"]');
+        const dividerRect = divider.getBoundingClientRect();
+        const statusGroup = hdr.querySelector('[data-testid="navbar-save-status"]');
+        const countSpan = statusGroup.children[0];
+        const savedNode = statusGroup.children[1];
+        const countRect = countSpan.getBoundingClientRect();
+        const savedRect = savedNode.getBoundingClientRect();
+        const layoutGroup = hdr.querySelector('[aria-label="Workspace layout"]');
+        const layoutRect = layoutGroup.getBoundingClientRect();
+        return {
+          headerHeight: hdrRect.height,
+          headerMidY: hdrRect.top + hdrRect.height / 2,
+          dividerWidth: dividerRect.width,
+          dividerHeight: dividerRect.height,
+          dividerMidY: dividerRect.top + dividerRect.height / 2,
+          counterToSavedGap: savedRect.left - countRect.right,
+          savedRight: savedRect.right,
+          layoutLeft: layoutRect.left,
+        };
+      });
+      assert.ok(savedHeaderMetrics.headerHeight <= 56);
+      assert.equal(savedHeaderMetrics.dividerWidth, 1);
+      assert.ok(
+        savedHeaderMetrics.dividerHeight >= 20 && savedHeaderMetrics.dividerHeight <= 24,
+        `${vp.name}: saved-state divider height outside 20-24px (${savedHeaderMetrics.dividerHeight}px)`
+      );
+      assert.ok(Math.abs(savedHeaderMetrics.dividerMidY - savedHeaderMetrics.headerMidY) <= 1.5);
+      assert.ok(savedHeaderMetrics.savedRight <= savedHeaderMetrics.layoutLeft + 0.5);
+      if (!vp.isMobile) {
+        assert.ok(
+          savedHeaderMetrics.counterToSavedGap >= 10 && savedHeaderMetrics.counterToSavedGap <= 14,
+          `${vp.name}: expected ~12px counter-to-Saved gap, got ${savedHeaderMetrics.counterToSavedGap.toFixed(2)}px`
+        );
+      }
 
       assert.deepEqual(pageErrors, []);
     } finally {

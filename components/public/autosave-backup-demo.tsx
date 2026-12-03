@@ -1414,8 +1414,13 @@ export function AutosaveBackupDemo() {
       >
         <div className="flex min-w-0 items-center gap-2">
           <WorkspaceBrandLogo
-            className="h-3.5 sm:h-4"
+            className="h-[18px] sm:h-5"
             imageClassName="invert opacity-95 pointer-events-none"
+          />
+          <span
+            aria-hidden="true"
+            data-demo-navbar-divider=""
+            className="h-3.5 w-px shrink-0 bg-white/14"
           />
           <span
             ref={noteCountLabelRef}

@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import {
@@ -9,6 +8,7 @@ import {
   HardDrive,
   Server,
 } from "lucide-react";
+import { BrandLogo } from "@/components/shared/brand-logo";
 import { AnimatedContent } from "@/components/public/animated-content";
 import { BlurText } from "@/components/public/blur-text";
 import { DotGrid } from "@/components/public/dot-grid";
@@ -149,17 +149,15 @@ export default function LandingPage() {
 
           <div className="relative mx-auto max-w-6xl px-4 pt-8 pb-18 sm:px-6 sm:pt-11 sm:pb-24">
             <div className="mx-auto max-w-2xl text-center">
-              <div className="mb-3 flex justify-center sm:mb-4">
-                <Image
-                  src="/note-it-favicon.svg"
-                  alt=""
-                  aria-hidden="true"
-                  width={120}
-                  height={100}
-                  loading="eager"
-                  unoptimized
-                  data-hero-icon=""
-                  className="public-logo h-10 w-12 select-none opacity-95 sm:h-[52px] sm:w-[62px]"
+              <div
+                data-hero-wordmark=""
+                className="mb-6 flex justify-center sm:mb-8"
+              >
+                <BrandLogo
+                  fit="tight"
+                  className="h-[64px] sm:h-[88px] md:h-[104px]"
+                  imageClassName="public-logo opacity-95"
+                  priority
                 />
               </div>
 

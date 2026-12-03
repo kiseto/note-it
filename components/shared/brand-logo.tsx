@@ -22,6 +22,77 @@ const LOGO_TIGHT_TOP = 115;
 const LOGO_TIGHT_WIDTH = 1360;
 const LOGO_TIGHT_HEIGHT = 486;
 
+/**
+ * The compact "n!" mark asset (public/note-it-favicon.svg) has viewBox 0 0 120 100
+ * with visible stroke/circle ink spanning x = 21..96 and y = 18..81 (~37% transparent
+ * padding on both axes). Trimming to 20..97 x 17..82 (1-unit anti-alias buffer) lets
+ * consumers size visible artwork directly without dead margin while preserving the
+ * <img>'s exact native 120:100 aspect ratio.
+ */
+const MARK_NATURAL_WIDTH = 120;
+const MARK_NATURAL_HEIGHT = 100;
+const MARK_CROP_LEFT = 20;
+const MARK_CROP_TOP = 17;
+const MARK_CROP_WIDTH = 77;
+const MARK_CROP_HEIGHT = 65;
+
+const MARK_IMG_WIDTH_PERCENT = (MARK_NATURAL_WIDTH / MARK_CROP_WIDTH) * 100;
+const MARK_IMG_HEIGHT_PERCENT = (MARK_NATURAL_HEIGHT / MARK_CROP_HEIGHT) * 100;
+const MARK_IMG_LEFT_PERCENT = -(MARK_CROP_LEFT / MARK_CROP_WIDTH) * 100;
+const MARK_IMG_TOP_PERCENT = -(MARK_CROP_TOP / MARK_CROP_HEIGHT) * 100;
+
+export interface BrandMarkProps {
+  /** Frame height classes (e.g. "h-[34px]"). Width follows the cropped 77:65 ink ratio. */
+  className?: string;
+  /** Additional classes applied directly to the <Image>. */
+  imageClassName?: string;
+  /** Accessible alt text (defaults to "Note It!"). */
+  alt?: string;
+  /** Optional data-slot attribute override (defaults to "brand-mark"). */
+  slot?: string;
+  priority?: boolean;
+}
+
+export function BrandMark({
+  className,
+  imageClassName,
+  alt = "Note It!",
+  slot = "brand-mark",
+  priority = false,
+}: BrandMarkProps) {
+  return (
+    <span
+      data-slot={slot}
+      data-brand-mark-fit="tight"
+      className={cn(
+        "relative inline-block shrink-0 overflow-hidden align-middle",
+        className
+      )}
+      style={{ aspectRatio: `${MARK_CROP_WIDTH} / ${MARK_CROP_HEIGHT}` }}
+    >
+      <Image
+        src="/note-it-favicon.svg"
+        alt={alt}
+        width={MARK_NATURAL_WIDTH}
+        height={MARK_NATURAL_HEIGHT}
+        priority={priority}
+        loading={priority ? undefined : "eager"}
+        unoptimized
+        className={cn(
+          "absolute block max-h-none max-w-none select-none",
+          imageClassName
+        )}
+        style={{
+          width: `${MARK_IMG_WIDTH_PERCENT}%`,
+          height: `${MARK_IMG_HEIGHT_PERCENT}%`,
+          left: `${MARK_IMG_LEFT_PERCENT}%`,
+          top: `${MARK_IMG_TOP_PERCENT}%`,
+        }}
+      />
+    </span>
+  );
+}
+
 export interface BrandLogoProps {
   /** Frame height classes (e.g. "h-6 sm:h-8"). Width follows the frame aspect ratio. */
   className?: string;

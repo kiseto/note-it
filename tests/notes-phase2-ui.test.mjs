@@ -645,10 +645,39 @@ test("public sync: WorkspaceShowcase revised navbar, collapsible bottom creation
       const preview = page.getByRole("region", { name: "Interactive sticky-note workspace preview" });
       await preview.scrollIntoViewIfNeeded();
 
-      // Revised preview navbar has logo and no old color dots or New note button
+      // Revised preview navbar and autosave demo reuse compact n! logo (no old color dots or New note button)
       const topBar = preview.locator("[data-preview-toolbar]");
       assert.equal(await topBar.locator('[data-slot="workspace-brand-logo"]').count(), 1);
       assert.equal(await page.locator('[data-demo-workspace-header] [data-slot="workspace-brand-logo"]').count(), 1);
+      assert.equal(await page.locator('[data-demo-workspace-header] [data-demo-navbar-divider]').count(), 1);
+      const demoLogos = await page.evaluate(async () => {
+        const imgs = [
+          document.querySelector('[data-preview-toolbar] [data-slot="workspace-brand-logo"] img'),
+          document.querySelector('[data-demo-workspace-header] [data-slot="workspace-brand-logo"] img'),
+        ];
+        return Promise.all(
+          imgs.map(async (img) => {
+            if (img && (!img.complete || img.naturalWidth === 0)) {
+              await img.decode().catch(() => {});
+            }
+            const r = img.getBoundingClientRect();
+            return {
+              src: img.getAttribute("src"),
+              complete: img.complete,
+              naturalWidth: img.naturalWidth,
+              naturalHeight: img.naturalHeight,
+              ratio: r.width / r.height,
+            };
+          }),
+        );
+      });
+      for (const logo of demoLogos) {
+        assert.equal(logo.src, "/note-it-favicon.svg");
+        assert.equal(logo.complete, true);
+        assert.ok(logo.naturalWidth > 0 && logo.naturalHeight > 0);
+        assert.ok(Math.abs(logo.naturalWidth / logo.naturalHeight - 1.2) < 0.02);
+        assert.ok(Math.abs(logo.ratio - 1.2) < 0.05);
+      }
       assert.equal(await topBar.getByRole("button", { name: "New note", exact: true }).count(), 0);
       assert.equal(await topBar.locator('[aria-label="Add demo note by color"]').count(), 0);
 

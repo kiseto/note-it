@@ -372,7 +372,7 @@ for (const width of [320, 800]) {
       const landingLayout = await page.evaluate(() => {
         const site = document.querySelector(".public-site");
         const headerEl = document.querySelector("header");
-        const brandFrame = headerEl?.querySelector('[data-slot="brand-logo"]');
+        const brandFrame = headerEl?.querySelector('[data-slot="brand-mark"]');
         const hero = document.querySelector("[data-landing-hero]");
         const footer = document.querySelector("footer");
         const siteStyle = getComputedStyle(site);
@@ -380,7 +380,7 @@ for (const width of [320, 800]) {
         const bgPosY = parseFloat(siteStyle.backgroundPositionY);
         return {
           headerHeight: headerEl.getBoundingClientRect().height,
-          brandFit: brandFrame?.getAttribute("data-brand-logo-fit"),
+          brandFit: brandFrame?.getAttribute("data-brand-mark-fit"),
           brandFrameHeight: brandFrame?.getBoundingClientRect().height ?? 0,
           siteBgSize: siteStyle.backgroundSize,
           phaseDeltaY: ((heroOffset - bgPosY) % 24 + 24) % 24,
@@ -391,7 +391,7 @@ for (const width of [320, 800]) {
       });
       assert.equal(landingLayout.headerHeight, 61);
       assert.equal(landingLayout.brandFit, "tight");
-      assert.ok(landingLayout.brandFrameHeight >= (width === 320 ? 24 : 32));
+      assert.ok(landingLayout.brandFrameHeight >= (width === 320 ? 28 : 34));
       assert.equal(landingLayout.siteBgSize, "24px 24px");
       assert.ok(Math.min(landingLayout.phaseDeltaY, 24 - landingLayout.phaseDeltaY) < 0.5);
       assert.equal(landingLayout.footerBorderTop, "1px");
@@ -410,17 +410,17 @@ for (const width of [320, 800]) {
         landingLayout.footerBorderColor
       );
       assert.equal(
-        await page.locator('header [data-slot="brand-logo"]').getAttribute("data-brand-logo-fit"),
-        "default"
+        await page.locator('header [data-slot="brand-mark"]').getAttribute("data-brand-mark-fit"),
+        "tight"
       );
 
-      // Navigating back from /docs to / via client link restores the continuous landing backdrop & tight logo while preserving footer divider
+      // Navigating back from /docs to / via client link restores the continuous landing backdrop & preserves compact navbar mark and footer divider
       await page.getByRole("link", { name: "Note It! home" }).first().click();
       await page.waitForURL(origin.href);
       assert.match(await page.locator(".public-site").evaluate((el) => getComputedStyle(el).backgroundImage), /radial-gradient/);
       assert.equal(await page.locator("footer").evaluate((el) => getComputedStyle(el).borderTopWidth), "1px");
       assert.equal(
-        await page.locator('header [data-slot="brand-logo"]').getAttribute("data-brand-logo-fit"),
+        await page.locator('header [data-slot="brand-mark"]').getAttribute("data-brand-mark-fit"),
         "tight"
       );
     } finally {
@@ -822,55 +822,86 @@ for (const colorScheme of ["dark", "light"]) {
       assert.ok(listHeadingCheck.listWeight > listHeadingCheck.viewWeight);
       assert.notEqual(listHeadingCheck.listColor, listHeadingCheck.viewColor);
 
-      // Landing navbar wordmark is tightly cropped & larger without increasing header height; standalone hero icon adapts cleanly
-      const brandAndHeroCheck = await page.evaluate(() => {
+      // Public navbar uses compact n! mark without increasing header height; landing hero displays full handwritten wordmark with clear space above h1
+      const brandAndHeroCheck = await page.evaluate(async () => {
         const header = document.querySelector("header");
-        const navBrand = header.querySelector('[data-slot="brand-logo"]');
+        const navBrand = header.querySelector('[data-slot="brand-mark"]');
         const navImg = navBrand.querySelector("img");
+        const footerBrand = document.querySelector('footer [data-slot="brand-logo"]');
+        const heroWordmarkWrap = document.querySelector("[data-hero-wordmark]");
+        const heroWordmark = heroWordmarkWrap?.querySelector('[data-slot="brand-logo"]');
+        const heroWordmarkImg = heroWordmark?.querySelector("img");
+        for (const img of [navImg, heroWordmarkImg]) {
+          if (img && (!img.complete || img.naturalWidth === 0)) {
+            await img.decode().catch(() => {});
+          }
+        }
         const navRect = navBrand.getBoundingClientRect();
         const navImgRect = navImg.getBoundingClientRect();
-        const footerBrand = document.querySelector('footer [data-slot="brand-logo"]');
-        const heroIcon = document.querySelector("[data-hero-icon]");
         const h1 = document.querySelector("h1");
-        const heroIconRect = heroIcon?.getBoundingClientRect();
+        const heroRect = heroWordmark?.getBoundingClientRect();
+        const heroImgRect = heroWordmarkImg?.getBoundingClientRect();
         const h1Rect = h1.getBoundingClientRect();
+        const heroWrapStyle = heroWordmarkWrap ? getComputedStyle(heroWordmarkWrap) : null;
         return {
           headerHeight: header.getBoundingClientRect().height,
-          navFit: navBrand.getAttribute("data-brand-logo-fit"),
+          navFit: navBrand.getAttribute("data-brand-mark-fit"),
+          navSrc: navImg.getAttribute("src"),
+          navComplete: navImg.complete,
           navFrameHeight: navRect.height,
           navFrameWidth: navRect.width,
           navImgRatio: navImgRect.width / navImgRect.height,
           navNaturalRatio: navImg.naturalWidth / navImg.naturalHeight,
+          navFilter: getComputedStyle(navImg).filter,
           footerFit: footerBrand?.getAttribute("data-brand-logo-fit"),
-          heroIconSrc: heroIcon?.getAttribute("src"),
-          heroIconAriaHidden: heroIcon?.getAttribute("aria-hidden"),
-          heroIconComplete: heroIcon?.complete,
-          heroIconNaturalWidth: heroIcon?.naturalWidth ?? 0,
-          heroIconNaturalHeight: heroIcon?.naturalHeight ?? 0,
-          heroIconWidth: heroIconRect?.width ?? 0,
-          heroIconHeight: heroIconRect?.height ?? 0,
-          heroIconAboveH1: Boolean(heroIconRect && heroIconRect.bottom <= h1Rect.top + 1),
-          heroIconFilter: heroIcon ? getComputedStyle(heroIcon).filter : "",
+          heroFit: heroWordmark?.getAttribute("data-brand-logo-fit"),
+          heroComplete: heroWordmarkImg?.complete ?? false,
+          heroNaturalWidth: heroWordmarkImg?.naturalWidth ?? 0,
+          heroNaturalHeight: heroWordmarkImg?.naturalHeight ?? 0,
+          heroFrameWidth: heroRect?.width ?? 0,
+          heroFrameHeight: heroRect?.height ?? 0,
+          heroImgRatio: heroImgRect ? heroImgRect.width / heroImgRect.height : 0,
+          heroNaturalRatio: heroWordmarkImg ? heroWordmarkImg.naturalWidth / heroWordmarkImg.naturalHeight : 0,
+          heroGapToH1: heroRect ? h1Rect.top - heroRect.bottom : 0,
+          heroFilter: heroWordmarkImg ? getComputedStyle(heroWordmarkImg).filter : "",
+          heroWrapBg: heroWrapStyle?.backgroundColor ?? "",
+          heroWrapShadow: heroWrapStyle?.boxShadow ?? "",
         };
       });
       assert.equal(brandAndHeroCheck.headerHeight, 61);
       assert.equal(brandAndHeroCheck.navFit, "tight");
-      assert.ok(brandAndHeroCheck.navFrameHeight >= 32, `Expected enlarged desktop wordmark frame >= 32px, got ${brandAndHeroCheck.navFrameHeight}`);
+      assert.equal(brandAndHeroCheck.navSrc, "/note-it-favicon.svg");
+      assert.equal(brandAndHeroCheck.navComplete, true);
+      assert.ok(brandAndHeroCheck.navFrameHeight >= 32, `Expected desktop compact mark frame >= 32px, got ${brandAndHeroCheck.navFrameHeight}`);
       assert.ok(
         Math.abs(brandAndHeroCheck.navImgRatio - brandAndHeroCheck.navNaturalRatio) < 0.05,
-        `Landing navbar logo proportions distorted: ${brandAndHeroCheck.navImgRatio} vs ${brandAndHeroCheck.navNaturalRatio}`
+        `Landing navbar mark proportions distorted: ${brandAndHeroCheck.navImgRatio} vs ${brandAndHeroCheck.navNaturalRatio}`
       );
       assert.equal(brandAndHeroCheck.footerFit, "default");
-      assert.equal(brandAndHeroCheck.heroIconSrc, "/note-it-favicon.svg");
-      assert.equal(brandAndHeroCheck.heroIconAriaHidden, "true");
-      assert.equal(brandAndHeroCheck.heroIconComplete, true);
-      assert.ok(brandAndHeroCheck.heroIconNaturalWidth > 0 && brandAndHeroCheck.heroIconNaturalHeight > 0);
-      assert.ok(brandAndHeroCheck.heroIconWidth >= 50 && brandAndHeroCheck.heroIconHeight >= 40);
-      assert.equal(brandAndHeroCheck.heroIconAboveH1, true);
+      assert.equal(brandAndHeroCheck.heroFit, "tight");
+      assert.equal(brandAndHeroCheck.heroComplete, true);
+      assert.equal(brandAndHeroCheck.heroNaturalWidth, 2170);
+      assert.equal(brandAndHeroCheck.heroNaturalHeight, 725);
+      assert.ok(
+        Math.abs(brandAndHeroCheck.heroImgRatio - brandAndHeroCheck.heroNaturalRatio) < 0.05,
+        `Landing hero wordmark proportions distorted: ${brandAndHeroCheck.heroImgRatio} vs ${brandAndHeroCheck.heroNaturalRatio}`
+      );
+      assert.ok(
+        brandAndHeroCheck.heroFrameHeight >= 96 && brandAndHeroCheck.heroFrameWidth >= 260,
+        `Expected prominent hero wordmark on desktop, got ${brandAndHeroCheck.heroFrameWidth}x${brandAndHeroCheck.heroFrameHeight}`
+      );
+      assert.ok(
+        brandAndHeroCheck.heroGapToH1 >= 24,
+        `Expected clear space between hero wordmark and h1, got ${brandAndHeroCheck.heroGapToH1}px`
+      );
+      assert.equal(brandAndHeroCheck.heroWrapBg, "rgba(0, 0, 0, 0)");
+      assert.equal(brandAndHeroCheck.heroWrapShadow, "none");
       if (colorScheme === "dark") {
-        assert.match(brandAndHeroCheck.heroIconFilter, /invert\(1\)/);
+        assert.match(brandAndHeroCheck.heroFilter, /invert\(1\)/);
+        assert.match(brandAndHeroCheck.navFilter, /invert\(1\)/);
       } else {
-        assert.equal(brandAndHeroCheck.heroIconFilter, "none");
+        assert.equal(brandAndHeroCheck.heroFilter, "none");
+        assert.equal(brandAndHeroCheck.navFilter, "none");
       }
 
       // Ownership section removes eyebrow and renders 3 uniform compact cards with aligned links and truthful copy
@@ -947,19 +978,22 @@ for (const colorScheme of ["dark", "light"]) {
       const stackCardShadow = await page.locator('.public-note-stack-card[data-depth="0"]').evaluate((el) => getComputedStyle(el).boxShadow);
       assert.doesNotMatch(stackCardShadow, /36px/);
 
-      // Forced opposite theme updates hero icon filter, yellow ink underlines, loop, and List mark (not stuck to OS theme)
+      // Forced opposite theme updates hero wordmark + navbar mark filter, yellow ink underlines, loop, and List mark (not stuck to OS theme)
       const oppositeThemeLabel = colorScheme === "dark" ? "Light theme" : "Dark theme";
       await page.getByRole("button", { name: oppositeThemeLabel }).filter({ visible: true }).first().click();
       const forcedCheck = await page.evaluate(() => ({
-        heroIconFilter: getComputedStyle(document.querySelector("[data-hero-icon]")).filter,
+        heroWordmarkFilter: getComputedStyle(document.querySelector("[data-hero-wordmark] img")).filter,
+        navMarkFilter: getComputedStyle(document.querySelector('header [data-slot="brand-mark"] img')).filter,
         underlineColors: [...document.querySelectorAll("[data-ink-underline]")].map((el) => getComputedStyle(el).color),
         loopColor: getComputedStyle(document.querySelector("[data-ink-loop]")).color,
         listMarkColor: getComputedStyle(document.querySelector("[data-list-view-mark]")).color,
       }));
       if (colorScheme === "dark") {
-        assert.equal(forcedCheck.heroIconFilter, "none");
+        assert.equal(forcedCheck.heroWordmarkFilter, "none");
+        assert.equal(forcedCheck.navMarkFilter, "none");
       } else {
-        assert.match(forcedCheck.heroIconFilter, /invert\(1\)/);
+        assert.match(forcedCheck.heroWordmarkFilter, /invert\(1\)/);
+        assert.match(forcedCheck.navMarkFilter, /invert\(1\)/);
       }
       assert.equal(forcedCheck.underlineColors.length, 2);
       assert.ok(forcedCheck.underlineColors.every((c) => isVisiblyYellow(c)), `Forced theme underlines must stay yellow: ${JSON.stringify(forcedCheck.underlineColors)}`);
@@ -1085,20 +1119,22 @@ for (const colorScheme of ["dark", "light"]) {
         assert.ok(Math.min(seamCheck, 24 - seamCheck) < 0.5);
       }
 
-      // Verify /docs visuals remain completely unchanged (no page-wide dot continuation, footer divider parity, default BrandLogo fit)
+      // Verify /docs visuals keep non-continuous backdrop, footer divider parity, and shared compact navbar mark
       await page.goto(new URL("/docs", origin).href);
       const docsCheck = await page.evaluate(() => ({
         siteBgImage: getComputedStyle(document.querySelector(".public-site")).backgroundImage,
         docsHeaderBgImage: getComputedStyle(document.querySelector(".public-dot-surface")).backgroundImage,
         footerBorderTop: getComputedStyle(document.querySelector("footer")).borderTopWidth,
         footerBorderTopColor: getComputedStyle(document.querySelector("footer")).borderTopColor,
-        headerBrandFit: document.querySelector('header [data-slot="brand-logo"]')?.getAttribute("data-brand-logo-fit"),
+        headerBrandFit: document.querySelector('header [data-slot="brand-mark"]')?.getAttribute("data-brand-mark-fit"),
+        headerHeight: document.querySelector("header")?.getBoundingClientRect().height,
       }));
       assert.equal(docsCheck.siteBgImage, "none");
       assert.match(docsCheck.docsHeaderBgImage, /radial-gradient/);
       assert.equal(docsCheck.footerBorderTop, "1px");
       assert.equal(docsCheck.footerBorderTopColor, backdropAndDividers.footerBorderTopColor);
-      assert.equal(docsCheck.headerBrandFit, "default");
+      assert.equal(docsCheck.headerBrandFit, "tight");
+      assert.equal(docsCheck.headerHeight, 61);
     } finally {
       await context.close();
     }
@@ -3068,10 +3104,10 @@ test("feature demonstrations loop calmly while in view, pause offscreen/hidden/u
         await toggle.click();
       }
 
-      // All 5 refined headings, hero icon, sparse ink underlines + loop, List view mark, and ownership cards stay within viewport bounds without clipping
+      // All 5 refined headings, hero wordmark, sparse ink underlines + loop, List view mark, and ownership cards stay within viewport bounds without clipping
       const headingAndUnderlineBounds = await page.evaluate((vw) => {
         const nodes = [
-          document.querySelector("[data-hero-icon]"),
+          document.querySelector('[data-hero-wordmark] [data-slot="brand-logo"]'),
           document.querySelector("#features-heading"),
           ...document.querySelectorAll("[data-feature-item] h3"),
           document.querySelector("#stack-heading"),

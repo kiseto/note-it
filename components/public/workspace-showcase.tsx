@@ -431,7 +431,7 @@ export function WorkspaceShowcase() {
         >
           <div className="flex min-w-0 items-center gap-2">
             <WorkspaceBrandLogo
-              className="h-5 sm:h-6"
+              className="h-6 sm:h-[26px]"
               imageClassName="invert opacity-95 pointer-events-none"
             />
           </div>

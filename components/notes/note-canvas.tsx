@@ -1060,22 +1060,34 @@ export function NoteCanvas({
             e.preventDefault();
           }
         }}
-        className="sticky top-0 z-30 flex items-center justify-between gap-2 sm:gap-3 border-b px-3 sm:px-4 py-2.5 backdrop-blur-md"
+        className="sticky top-0 z-30 flex items-center justify-between gap-2 sm:gap-3 border-b px-3 sm:px-4 py-2 backdrop-blur-md"
         style={{
           backgroundColor: "var(--workspace-chrome)",
           borderColor: "var(--workspace-chrome-border)",
         }}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-4">
           <h1 className="flex items-center shrink-0">
             <WorkspaceBrandLogo
-              className="h-7 sm:h-8"
+              className="h-[33px] sm:h-[35px]"
               imageClassName="invert opacity-95 pointer-events-none"
             />
           </h1>
 
+          <span
+            aria-hidden="true"
+            data-testid="workspace-navbar-divider"
+            className={cn(
+              "h-5 sm:h-[22px] w-px shrink-0 bg-border",
+              deletingCount === 0 &&
+                workspaceSaveStatus === "idle" &&
+                !deleteConfirmedNotice &&
+                "hidden sm:block"
+            )}
+          />
+
           <div
-            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground"
+            className="flex min-w-0 flex-wrap items-center gap-x-2 sm:gap-x-3 gap-y-0.5 text-xs text-muted-foreground"
             data-testid="navbar-save-status"
           >
             <span className="sr-only shrink-0 sm:not-sr-only">
