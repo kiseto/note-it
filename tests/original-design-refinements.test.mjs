@@ -447,8 +447,13 @@ test("branding logo: optical alignment, native aspect ratio, focus, navigation, 
       );
       assert.ok(headerLogo.rightOverflow <= 1.5, `${viewport.label} public header visible logo clipped on right`);
       assert.ok(headerLogo.containerLeft >= 0, `${viewport.label} public header link clipped on left`);
-      assert.ok(Math.abs(headerLogo.containerWidth - headerLogo.imgWidth) <= 1);
-      assert.ok(Math.abs(headerLogo.containerHeight - headerLogo.imgHeight - 8) <= 1);
+      const headerCrop = await headerLink.locator('[data-brand-logo-fit="tight"]').boundingBox();
+      assert.ok(headerCrop);
+      assert.equal(headerCrop.height, viewport.width === 320 ? 25 : 33);
+      assert.ok(Math.abs(headerLogo.containerWidth - headerCrop.width) <= 1);
+      assert.ok(Math.abs(headerLogo.containerHeight - headerCrop.height - 8) <= 1);
+      assert.ok(Math.abs(headerLogo.containerRight - headerLogo.visibleRight) <= 1.5);
+      assert.ok(headerLogo.imgHeight > headerCrop.height);
       assert.ok(headerLogo.bothEdgesClickable);
 
       // Verify focus & last nav link fit inside viewport
@@ -487,7 +492,11 @@ test("branding logo: optical alignment, native aspect ratio, focus, navigation, 
       // Navigate to /docs and click logo link back to /
       await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: "Docs", exact: true }).click();
       await page.waitForURL(new URL("/docs", origin).href);
-      await page.locator("header").getByRole("link", { name: "Note It! home" }).click();
+      const docsLogoLink = page.locator("header").getByRole("link", { name: "Note It! home" });
+      const docsLogo = await measureLogoAlignment(docsLogoLink);
+      assert.ok(Math.abs(docsLogo.containerWidth - docsLogo.imgWidth) <= 1);
+      assert.ok(Math.abs(docsLogo.containerHeight - docsLogo.imgHeight - 8) <= 1);
+      await docsLogoLink.click();
       await page.waitForURL(origin.href);
 
       // Workspace wordmark alignment & aspect ratio
