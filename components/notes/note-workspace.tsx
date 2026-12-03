@@ -18,9 +18,17 @@ import {
   observeIndexedDbNotes,
 } from "@/lib/notes-indexeddb";
 import { NotesStore } from "@/lib/notes-store";
+import {
+  applyThemePreferenceToDocument,
+  getExplicitThemePreferenceServerSnapshot,
+  getExplicitThemePreferenceSnapshot,
+  subscribeThemePreference,
+} from "@/lib/theme-preference";
+import { ToastProvider } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { NoteCanvas } from "./note-canvas";
 import type { BackupRestoreRefreshResult } from "./notes-backup-dialog";
+import { WorkspaceLoader } from "./workspace-loader";
 
 export interface NoteWorkspaceProps {
   provider?: NotesStorageProvider;
@@ -52,11 +60,44 @@ export function NoteWorkspace({
   );
   const observeIndexedDb = !storage && provider === "indexeddb";
 
+  const explicitThemePreference = React.useSyncExternalStore(
+    subscribeThemePreference,
+    getExplicitThemePreferenceSnapshot,
+    getExplicitThemePreferenceServerSnapshot
+  );
+
+  React.useLayoutEffect(() => {
+    applyThemePreferenceToDocument(getExplicitThemePreferenceSnapshot());
+  }, [explicitThemePreference]);
+
   const snapshot = React.useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,
     store.getSnapshot
   );
+
+  // Separate initial workspace mount loading from subsequent manual/background refreshes
+  // so the branded full-viewport loader appears only until the first load settles.
+  const [hasSettledInitialLoad, setHasSettledInitialLoad] = React.useState(
+    () => snapshot.boardStatus !== "loading"
+  );
+  const [lastSettledBoardStatus, setLastSettledBoardStatus] = React.useState<
+    "ready" | "unavailable"
+  >(() => (snapshot.boardStatus === "unavailable" ? "unavailable" : "ready"));
+
+  if (snapshot.boardStatus !== "loading") {
+    if (!hasSettledInitialLoad) {
+      setHasSettledInitialLoad(true);
+    }
+    if (lastSettledBoardStatus !== snapshot.boardStatus) {
+      setLastSettledBoardStatus(snapshot.boardStatus);
+    }
+  }
+
+  const isInitialLoading =
+    !hasSettledInitialLoad &&
+    snapshot.boardStatus === "loading" &&
+    snapshot.notes.length === 0;
 
   React.useEffect(() => {
     const unsubscribeIndexedDb = observeIndexedDb
@@ -155,24 +196,31 @@ export function NoteWorkspace({
     [store]
   );
 
+  if (isInitialLoading) {
+    return <WorkspaceLoader />;
+  }
+
   return (
-    <TooltipProvider>
-      <NoteCanvas
-        snapshot={snapshot}
-        provider={provider}
-        backupService={resolvedBackupService}
-        onAfterRestore={handleAfterRestore}
-        onRefresh={handleRefresh}
-        onCreateNote={handleCreateNote}
-        onFocusNote={handleFocusNote}
-        onUpdateNote={handleUpdateNote}
-        onMoveEnd={handleMoveEnd}
-        onBringToFront={handleBringToFront}
-        onRetryNote={handleRetryNote}
-        onDeleteNote={handleDeleteNote}
-        onRetryDeleteNote={handleRetryDeleteNote}
-        onDismissDeleteError={handleDismissDeleteError}
-      />
-    </TooltipProvider>
+    <ToastProvider timeout={5000} limit={3}>
+      <TooltipProvider>
+        <NoteCanvas
+          snapshot={snapshot}
+          lastSettledBoardStatus={lastSettledBoardStatus}
+          provider={provider}
+          backupService={resolvedBackupService}
+          onAfterRestore={handleAfterRestore}
+          onRefresh={handleRefresh}
+          onCreateNote={handleCreateNote}
+          onFocusNote={handleFocusNote}
+          onUpdateNote={handleUpdateNote}
+          onMoveEnd={handleMoveEnd}
+          onBringToFront={handleBringToFront}
+          onRetryNote={handleRetryNote}
+          onDeleteNote={handleDeleteNote}
+          onRetryDeleteNote={handleRetryDeleteNote}
+          onDismissDeleteError={handleDismissDeleteError}
+        />
+      </TooltipProvider>
+    </ToastProvider>
   );
 }

@@ -26,6 +26,7 @@ import {
   captureTextSnapshot,
   computeCutSnapshot,
   computePasteSnapshot,
+  getElementMaxCodePoints,
   getSelectedText,
   getTextEditShortcuts,
   isEditableTextElement,
@@ -628,7 +629,7 @@ export function TextEditContextMenu({
     container.addEventListener("focusin", handleFocusIn, { capture: true });
     container.addEventListener("focusout", handleFocusOut, { capture: true });
     container.addEventListener("compositionstart", handleCompositionStart, { capture: true });
-    container.addEventListener("compositionend", handleCompositionEnd, { capture: true });
+    container.addEventListener("compositionend", handleCompositionEnd);
     container.addEventListener("beforeinput", handleBeforeInput, { capture: true });
     container.addEventListener("input", handleInput, { capture: true });
     container.addEventListener("keydown", handleKeyDown, { capture: true });
@@ -639,7 +640,7 @@ export function TextEditContextMenu({
       container.removeEventListener("focusin", handleFocusIn, { capture: true });
       container.removeEventListener("focusout", handleFocusOut, { capture: true });
       container.removeEventListener("compositionstart", handleCompositionStart, { capture: true });
-      container.removeEventListener("compositionend", handleCompositionEnd, { capture: true });
+      container.removeEventListener("compositionend", handleCompositionEnd);
       container.removeEventListener("beforeinput", handleBeforeInput, { capture: true });
       container.removeEventListener("input", handleInput, { capture: true });
       container.removeEventListener("keydown", handleKeyDown, { capture: true });
@@ -796,11 +797,23 @@ export function TextEditContextMenu({
           return;
         }
 
+        const maxCodePoints = getElementMaxCodePoints(target);
         const pasteResult = computePasteSnapshot(
           snapshot,
           result.text,
-          target instanceof HTMLInputElement
+          target instanceof HTMLInputElement,
+          maxCodePoints
         );
+
+        if (pasteResult.noOp) {
+          target.focus({ preventScroll: true });
+          restoreTextSelection(target, snapshot);
+          scheduleSelectionRestore(target, snapshot);
+          if (pasteResult.truncated) {
+            showNotice("Character limit reached.");
+          }
+          return;
+        }
 
         isApplyingProgrammaticRef.current = true;
         try {
@@ -946,7 +959,7 @@ export function TextEditContextMenu({
           data-testid="text-edit-feedback-notice"
           data-canvas-hud={noticePlacement === "workspace" ? "true" : undefined}
           className={cn(
-            "flex items-center justify-between gap-2 rounded-lg border border-white/12 px-3 py-2 text-xs text-foreground shadow-lg",
+            "flex items-center justify-between gap-2 rounded-lg border border-black/10 dark:border-white/12 px-3 py-2 text-xs text-foreground shadow-lg",
             noticePlacement === "workspace"
               ? "fixed bottom-16 left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 backdrop-blur-md"
               : "mx-4 mb-3 sm:mx-5 bg-muted/70"
@@ -965,7 +978,7 @@ export function TextEditContextMenu({
             type="button"
             onClick={clearNotice}
             aria-label="Dismiss clipboard message"
-            className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-white/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-black/6 dark:hover:bg-white/10 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X className="size-3" aria-hidden="true" />
           </button>

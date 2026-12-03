@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import gsap from "gsap";
 import {
-  Check,
+  CheckCheck,
   CheckCircle2,
   DatabaseBackup,
   Download,
@@ -290,7 +290,7 @@ export function AutosaveBackupDemo() {
         saveRestoredIcon.style.display = "none";
         saveStatusText.textContent = "Saving…";
       } else if (status === "saved") {
-        saveStatusPill.style.color = "#6ee7b7";
+        saveStatusPill.style.color = "rgba(255, 255, 255, 0.72)";
         saveSpinnerWrap.style.display = "none";
         saveCheckIcon.style.display = "block";
         saveRestoredIcon.style.display = "none";
@@ -1428,7 +1428,7 @@ export function AutosaveBackupDemo() {
             ref={saveStatusPillRef}
             data-demo-save-status-pill=""
             data-demo-save-status="saved"
-            className="inline-flex min-w-0 items-center gap-1 truncate text-[10px] font-medium text-emerald-300 sm:text-[11px]"
+            className="inline-flex min-w-0 items-center gap-1 truncate text-[10px] font-medium text-white/72 sm:text-[11px]"
           >
             <span
               ref={saveSpinnerWrapRef}
@@ -1438,7 +1438,7 @@ export function AutosaveBackupDemo() {
             >
               <Loader2 className="size-3" />
             </span>
-            <Check
+            <CheckCheck
               ref={saveCheckIconRef}
               data-demo-save-check=""
               className="size-3 shrink-0"

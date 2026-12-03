@@ -9,6 +9,7 @@ import {
 } from "./contracts/notes";
 import { NotesStorageError, type NotesStorage } from "./contracts/notes-storage";
 import { validateNotePatch } from "./contracts/notes-validation";
+import { sanitizeValidationError } from "./note-error-messages";
 
 export type NoteSyncStatus = "idle" | "saving" | "saved" | "error";
 export type NoteDeleteStatus = "idle" | "deleting" | "error";
@@ -20,6 +21,7 @@ export interface NoteErrorState {
   code: string;
   message: string;
   fieldErrors?: Record<string, string[]>;
+  isNetworkError?: boolean;
 }
 
 export interface NoteRecord {
@@ -212,10 +214,17 @@ function applyOverlayToServerNote(
 
 function toNoteError(error: unknown): NoteErrorState {
   if (error instanceof NotesStorageError) {
+    const isNetworkError =
+      "isNetworkError" in error &&
+      (error as { isNetworkError?: unknown }).isNetworkError === true;
+    if (error.code === "VALIDATION_ERROR") {
+      return sanitizeValidationError(error.fieldErrors);
+    }
     return {
       code: error.code,
       message: error.message,
       fieldErrors: error.fieldErrors,
+      ...(isNetworkError ? { isNetworkError: true } : {}),
     };
   }
   if (error instanceof Error) {
@@ -228,6 +237,80 @@ function toNoteError(error: unknown): NoteErrorState {
     code: "INTERNAL_ERROR",
     message: "Could not save your changes.",
   };
+}
+
+function validatePatchFields(
+  patch: UpdateNoteRequest | null
+): { valid: true } | { valid: false; error: NoteErrorState } {
+  if (!patch) return { valid: true };
+  const draftFields: Record<string, unknown> = {};
+  if (patch.title !== undefined) draftFields.title = patch.title;
+  if (patch.content !== undefined) draftFields.content = patch.content;
+  if (patch.color !== undefined) draftFields.color = patch.color;
+  if (patch.status !== undefined) draftFields.status = patch.status;
+  if (patch.x !== undefined) draftFields.x = patch.x;
+  if (patch.y !== undefined) draftFields.y = patch.y;
+
+  const result = validateNotePatch(draftFields);
+  if (result.valid) return { valid: true };
+  return {
+    valid: false,
+    error: sanitizeValidationError(result.fieldErrors, {
+      title: typeof draftFields.title === "string" ? draftFields.title : undefined,
+      content: typeof draftFields.content === "string" ? draftFields.content : undefined,
+    }),
+  };
+}
+
+function validateEntryWrite(
+  entry: InternalNoteState
+): { valid: true } | { valid: false; error: NoteErrorState } {
+  if (!entry.isPersisted) {
+    const result = validateNotePatch({
+      title: entry.note.title,
+      content: entry.note.content,
+      color: entry.note.color,
+      status: entry.note.status,
+      x: entry.note.x,
+      y: entry.note.y,
+    });
+    if (result.valid) return { valid: true };
+    return {
+      valid: false,
+      error: sanitizeValidationError(result.fieldErrors, {
+        title: entry.note.title,
+        content: entry.note.content,
+      }),
+    };
+  }
+
+  return validatePatchFields(entry.pendingPatch);
+}
+
+function isObsoleteValidationFailure(
+  error: unknown,
+  entry: InternalNoteState,
+  sentRevisions: Record<EditableField, number>
+): boolean {
+  if (!(error instanceof NotesStorageError) || error.code !== "VALIDATION_ERROR") {
+    return false;
+  }
+
+  const fields = Object.keys(error.fieldErrors ?? {});
+  return fields.length > 0 && fields.every((field) => {
+    switch (field) {
+      case "title":
+      case "content":
+      case "color":
+      case "status":
+        return entry.fieldRevisions[field] > sentRevisions[field];
+      case "x":
+      case "y":
+        return entry.fieldRevisions.position > sentRevisions.position;
+      default:
+        return false;
+    }
+  });
 }
 
 export function getCascadePosition(
@@ -643,11 +726,10 @@ export class NotesStore {
       syncStatus: validation.valid ? "saving" : "error",
       error: validation.valid
         ? null
-        : {
-            code: "VALIDATION_ERROR",
-            message: validation.message ?? "Invalid note values.",
-            fieldErrors: validation.fieldErrors,
-          },
+        : sanitizeValidationError(validation.fieldErrors, {
+            title: draft.title,
+            content: draft.content,
+          }),
       deleteStatus: "idle",
       deleteError: null,
       inFlight: false,
@@ -731,27 +813,18 @@ export class NotesStore {
     entry.note = nextNote;
     entry.lastWriteActivityEpoch = ++this.writeEpoch;
 
-    // Validate full current note state before queueing a server write
-    const validation = validateNotePatch({
-      title: entry.note.title,
-      content: entry.note.content,
-      color: entry.note.color,
-      status: entry.note.status,
-      x: entry.note.x,
-      y: entry.note.y,
-    });
-
     // Always track outstanding field intent, including before create confirmation
     // so same-UUID POST replays can reconcile and serialize a follow-up PATCH.
     entry.pendingPatch = mergePatches(entry.pendingPatch, normalizedPatch);
 
+    // Validate only the fields that will actually be written (full create payload for
+    // unpersisted drafts, or pendingPatch fields only for persisted notes so untouched
+    // legacy over-limit fields never block unrelated edits).
+    const validation = validateEntryWrite(entry);
+
     if (!validation.valid) {
       entry.syncStatus = "error";
-      entry.error = {
-        code: "VALIDATION_ERROR",
-        message: validation.message ?? "Please fix the highlighted fields.",
-        fieldErrors: validation.fieldErrors,
-      };
+      entry.error = validation.error;
       this.emit();
       return;
     }
@@ -830,22 +903,11 @@ export class NotesStore {
       return;
     }
 
-    const validation = validateNotePatch({
-      title: entry.note.title,
-      content: entry.note.content,
-      color: entry.note.color,
-      status: entry.note.status,
-      x: entry.note.x,
-      y: entry.note.y,
-    });
+    const validation = validateEntryWrite(entry);
 
     if (!validation.valid) {
       entry.syncStatus = "error";
-      entry.error = {
-        code: "VALIDATION_ERROR",
-        message: validation.message ?? "Please fix the highlighted fields.",
-        fieldErrors: validation.fieldErrors,
-      };
+      entry.error = validation.error;
       this.emit();
       return;
     }
@@ -967,23 +1029,12 @@ export class NotesStore {
         }
       }
 
-      // Re-validate before sending anything
-      const validation = validateNotePatch({
-        title: entry.note.title,
-        content: entry.note.content,
-        color: entry.note.color,
-        status: entry.note.status,
-        x: entry.note.x,
-        y: entry.note.y,
-      });
+      // Re-validate only the write scope before sending anything
+      const validation = validateEntryWrite(entry);
       if (!validation.valid) {
         entry.inFlight = false;
         entry.syncStatus = "error";
-        entry.error = {
-          code: "VALIDATION_ERROR",
-          message: validation.message ?? "Invalid note fields.",
-          fieldErrors: validation.fieldErrors,
-        };
+        entry.error = validation.error;
         this.emit();
         return;
       }
@@ -999,6 +1050,7 @@ export class NotesStore {
           x: clampCoordinate(entry.note.x),
           y: clampCoordinate(entry.note.y),
         };
+        const sentRevisions = { ...entry.fieldRevisions };
 
         entry.inFlight = true;
         entry.inFlightPatch = null;
@@ -1030,13 +1082,25 @@ export class NotesStore {
           );
 
           const hasMoreEdits = hasPatchFields(remainingPatch);
-          entry.syncStatus = hasMoreEdits ? "saving" : "saved";
-          entry.error = null;
+          if (hasMoreEdits) {
+            const nextValidation = validatePatchFields(remainingPatch);
+            if (!nextValidation.valid) {
+              entry.syncStatus = "error";
+              entry.error = nextValidation.error;
+            } else {
+              entry.syncStatus = "saving";
+              entry.error = null;
+            }
+          } else {
+            entry.syncStatus = "saved";
+            entry.error = null;
+          }
+
           if ((entry.deleteStatus as NoteDeleteStatus) === "deleting") {
             continue;
           }
           this.emit();
-          if (hasMoreEdits) continue;
+          if (hasMoreEdits && entry.syncStatus === "saving") continue;
           return;
         } catch (error) {
           entry.inFlight = false;
@@ -1047,12 +1111,28 @@ export class NotesStore {
             this.retireNote(id, { broadcast: true });
             return;
           }
-          entry.syncStatus = "error";
-          entry.error = toNoteError(error);
           entry.lastWriteActivityEpoch = ++this.writeEpoch;
           if ((entry.deleteStatus as NoteDeleteStatus) === "deleting") {
             continue;
           }
+
+          const currentValidation = validateEntryWrite(entry);
+          if (isObsoleteValidationFailure(error, entry, sentRevisions)) {
+            if (currentValidation.valid) {
+              entry.syncStatus = "saving";
+              entry.error = null;
+              continue;
+            }
+            entry.syncStatus = "error";
+            entry.error = currentValidation.error;
+            this.emit();
+            return;
+          }
+
+          entry.syncStatus = "error";
+          entry.error = !currentValidation.valid
+            ? currentValidation.error
+            : toNoteError(error);
           this.emit();
           return;
         }
@@ -1115,13 +1195,25 @@ export class NotesStore {
         entry.note = merged;
 
         const hasMoreEdits = hasPatchFields(pendingAfterAwait);
-        entry.syncStatus = hasMoreEdits ? "saving" : "saved";
-        entry.error = null;
+        if (hasMoreEdits) {
+          const nextValidation = validatePatchFields(pendingAfterAwait);
+          if (!nextValidation.valid) {
+            entry.syncStatus = "error";
+            entry.error = nextValidation.error;
+          } else {
+            entry.syncStatus = "saving";
+            entry.error = null;
+          }
+        } else {
+          entry.syncStatus = "saved";
+          entry.error = null;
+        }
+
         if ((entry.deleteStatus as NoteDeleteStatus) === "deleting") {
           continue;
         }
         this.emit();
-        if (hasMoreEdits) continue;
+        if (hasMoreEdits && entry.syncStatus === "saving") continue;
         return;
       } catch (error) {
         entry.inFlight = false;
@@ -1135,12 +1227,28 @@ export class NotesStore {
         }
         // Retain failed fields underneath any newer pending edits so retry never loses edits
         entry.pendingPatch = mergePatches(payload, entry.pendingPatch ?? {});
-        entry.syncStatus = "error";
-        entry.error = toNoteError(error);
         entry.lastWriteActivityEpoch = ++this.writeEpoch;
         if ((entry.deleteStatus as NoteDeleteStatus) === "deleting") {
           continue;
         }
+
+        const currentValidation = validateEntryWrite(entry);
+        if (isObsoleteValidationFailure(error, entry, sentRevisions)) {
+          if (currentValidation.valid) {
+            entry.syncStatus = "saving";
+            entry.error = null;
+            continue;
+          }
+          entry.syncStatus = "error";
+          entry.error = currentValidation.error;
+          this.emit();
+          return;
+        }
+
+        entry.syncStatus = "error";
+        entry.error = !currentValidation.valid
+          ? currentValidation.error
+          : toNoteError(error);
         this.emit();
         return;
       }

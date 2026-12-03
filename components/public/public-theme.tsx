@@ -3,9 +3,18 @@
 import * as React from "react";
 import { usePathname } from "next/navigation";
 import { Monitor, Moon, Sun } from "lucide-react";
+import {
+  applyThemePreferenceToDocument,
+  getExplicitThemePreferenceServerSnapshot,
+  getExplicitThemePreferenceSnapshot,
+  resolvePublicTheme,
+  subscribeThemePreference,
+  writeExplicitThemePreference,
+  type PublicThemePreference,
+} from "@/lib/theme-preference";
 import { cn } from "@/lib/utils";
 
-export type PublicThemePreference = "system" | "light" | "dark";
+export type { PublicThemePreference };
 
 interface PublicThemeContextValue {
   theme: PublicThemePreference;
@@ -23,10 +32,22 @@ export function PublicThemeProvider({
 }) {
   const pathname = usePathname();
   const isLanding = pathname === "/";
-  // Intentionally transient in-memory state: public pages stay storage-free.
-  const [theme, setTheme] = React.useState<PublicThemePreference>("system");
+  const explicitPreference = React.useSyncExternalStore(
+    subscribeThemePreference,
+    getExplicitThemePreferenceSnapshot,
+    getExplicitThemePreferenceServerSnapshot
+  );
+  const theme = resolvePublicTheme(explicitPreference);
 
-  const value = React.useMemo(() => ({ theme, setTheme }), [theme]);
+  React.useLayoutEffect(() => {
+    applyThemePreferenceToDocument(getExplicitThemePreferenceSnapshot());
+  }, [explicitPreference]);
+
+  const setTheme = React.useCallback((next: PublicThemePreference) => {
+    writeExplicitThemePreference(next === "system" ? null : next);
+  }, []);
+
+  const value = React.useMemo(() => ({ theme, setTheme }), [theme, setTheme]);
 
   return (
     <PublicThemeContext.Provider value={value}>

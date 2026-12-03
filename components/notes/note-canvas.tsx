@@ -9,21 +9,25 @@ import {
   Compass,
   DatabaseBackup,
   Home,
+  Info,
   Layers,
   LayoutGrid,
   List,
   Loader2,
   LocateFixed,
   Minus,
+  Moon,
   Palette,
   Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
   Settings,
+  Sun,
   Tag,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import {
   NOTE_COLORS,
@@ -86,11 +90,42 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLinkItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuSwitchItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  ToastAction,
+  ToastClose,
+  ToastContent,
+  ToastDescription,
+  ToastPortal,
+  ToastRoot,
+  ToastTitle,
+  ToastViewport,
+  useToastManager,
+} from "@/components/ui/toast";
+import {
+  getExplicitThemePreferenceServerSnapshot,
+  getExplicitThemePreferenceSnapshot,
+  resolveWorkspaceTheme,
+  subscribeThemePreference,
+  writeExplicitThemePreference,
+} from "@/lib/theme-preference";
+import {
+  getOffscreenAlertsEnabledServerSnapshot,
+  getOffscreenAlertsEnabledSnapshot,
+  subscribeOffscreenAlertsEnabled,
+  writeOffscreenAlertsEnabled,
+} from "@/lib/workspace-preferences";
+import {
+  formatAggregateSaveErrorMessage,
+  SAFE_VALIDATION_MESSAGES,
+} from "@/lib/note-error-messages";
 import { SaveStatus } from "@/components/shared/save-status";
-import { StickyNote } from "./sticky-note";
+import { StickyNote, type InlineDraftStatus } from "./sticky-note";
 import { NoteCreationToolbar } from "./note-creation-toolbar";
 import { shouldSuppressChromeContextMenu } from "./note-creation-toolbar-state";
 import { NoteDeleteDialog } from "./note-delete-dialog";
@@ -107,6 +142,7 @@ import { cn } from "@/lib/utils";
 
 export interface NoteCanvasProps {
   snapshot: NotesWorkspaceSnapshot;
+  lastSettledBoardStatus?: "ready" | "unavailable";
   provider?: NotesStorageProvider;
   backupService?: NotesBackupService;
   onAfterRestore?: () => Promise<BackupRestoreRefreshResult>;
@@ -213,6 +249,7 @@ function isEditableContextTarget(target: EventTarget | null): boolean {
 
 export function NoteCanvas({
   snapshot,
+  lastSettledBoardStatus = "ready",
   provider = "indexeddb",
   backupService,
   onAfterRestore,
@@ -260,8 +297,41 @@ export function NoteCanvas({
   const settingsTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const suppressSettingsReturnFocusRef = React.useRef(false);
   const backupReturnFocusRef = React.useRef<HTMLElement | null>(null);
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const focusOffscreenPrefOnOpenRef = React.useRef(false);
+  const openedSettingsFromToastRef = React.useRef(false);
+  const [highlightOffscreenPref, setHighlightOffscreenPref] = React.useState(false);
+  const highlightOffscreenPrefTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const offscreenAlertsItemRef = React.useRef<HTMLDivElement | null>(null);
+  const appearanceLabelId = React.useId();
+
+  const explicitThemePreference = React.useSyncExternalStore(
+    subscribeThemePreference,
+    getExplicitThemePreferenceSnapshot,
+    getExplicitThemePreferenceServerSnapshot
+  );
+  const workspaceTheme = resolveWorkspaceTheme(explicitThemePreference);
+
+  const offscreenAlertsEnabled = React.useSyncExternalStore(
+    subscribeOffscreenAlertsEnabled,
+    getOffscreenAlertsEnabledSnapshot,
+    getOffscreenAlertsEnabledServerSnapshot
+  );
+  const [offscreenAlertDismissed, setOffscreenAlertDismissed] = React.useState(false);
+  const [previousAlertsEnabled, setPreviousAlertsEnabled] = React.useState(offscreenAlertsEnabled);
+  if (previousAlertsEnabled !== offscreenAlertsEnabled) {
+    setPreviousAlertsEnabled(offscreenAlertsEnabled);
+    if (offscreenAlertsEnabled) setOffscreenAlertDismissed(false);
+  }
+  const hasShownOffscreenDismissToastRef = React.useRef(false);
+  const offscreenDismissToastIdRef = React.useRef<string | null>(null);
+  const toastManager = useToastManager();
+
   const [deleteConfirmNoteId, setDeleteConfirmNoteId] = React.useState<string | null>(null);
   const [deleteConfirmedNotice, setDeleteConfirmedNotice] = React.useState<string | null>(null);
+  const [inlineDraftStates, setInlineDraftStates] = React.useState<
+    Record<string, Exclude<InlineDraftStatus, "idle">>
+  >({});
   const deleteNoticeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const isMountedRef = React.useRef(true);
 
@@ -273,8 +343,76 @@ export function NoteCanvas({
         clearTimeout(deleteNoticeTimerRef.current);
         deleteNoticeTimerRef.current = null;
       }
+      if (highlightOffscreenPrefTimerRef.current) {
+        clearTimeout(highlightOffscreenPrefTimerRef.current);
+        highlightOffscreenPrefTimerRef.current = null;
+      }
     };
   }, []);
+
+  React.useEffect(() => {
+    if (!settingsOpen || !focusOffscreenPrefOnOpenRef.current) return;
+    focusOffscreenPrefOnOpenRef.current = false;
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        offscreenAlertsItemRef.current?.focus({ preventScroll: true });
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [settingsOpen]);
+
+  const handleOpenSettingsToOffscreenPref = React.useCallback(() => {
+    if (offscreenDismissToastIdRef.current) {
+      toastManager.close(offscreenDismissToastIdRef.current);
+      offscreenDismissToastIdRef.current = null;
+    }
+    focusOffscreenPrefOnOpenRef.current = true;
+    openedSettingsFromToastRef.current = true;
+    setHighlightOffscreenPref(true);
+    if (highlightOffscreenPrefTimerRef.current) {
+      clearTimeout(highlightOffscreenPrefTimerRef.current);
+    }
+    highlightOffscreenPrefTimerRef.current = setTimeout(() => {
+      highlightOffscreenPrefTimerRef.current = null;
+      if (isMountedRef.current) {
+        setHighlightOffscreenPref(false);
+      }
+    }, 2200);
+    setSettingsOpen(true);
+  }, [toastManager]);
+
+  const handleDismissOffscreenAlert = React.useCallback(() => {
+    setOffscreenAlertDismissed(true);
+    if (!hasShownOffscreenDismissToastRef.current) {
+      hasShownOffscreenDismissToastRef.current = true;
+      offscreenDismissToastIdRef.current = toastManager.add({
+        type: "info",
+        title: "Alert dismissed",
+        description: "You can turn off these alerts in Settings.",
+        timeout: 5000,
+        priority: "low",
+        onRemove: () => {
+          offscreenDismissToastIdRef.current = null;
+        },
+      });
+    }
+  }, [toastManager]);
+
+  const handleToggleOffscreenAlerts = React.useCallback(
+    (nextEnabled: boolean) => {
+      writeOffscreenAlertsEnabled(nextEnabled);
+      if (!nextEnabled && offscreenDismissToastIdRef.current) {
+        toastManager.close(offscreenDismissToastIdRef.current);
+        offscreenDismissToastIdRef.current = null;
+      }
+    },
+    [toastManager]
+  );
 
   const registerDraftFlush = React.useCallback(
     (id: string, flush: (() => void) | null) => {
@@ -283,6 +421,23 @@ export function NoteCanvas({
       } else {
         draftFlushMapRef.current.delete(id);
       }
+    },
+    []
+  );
+
+  const handleDraftPendingChange = React.useCallback(
+    (id: string, status: InlineDraftStatus) => {
+      setInlineDraftStates((prev) => {
+        const current = prev[id];
+        if (status === "idle") {
+          if (current === undefined) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        }
+        if (current === status) return prev;
+        return { ...prev, [id]: status };
+      });
     },
     []
   );
@@ -1026,11 +1181,25 @@ export function NoteCanvas({
     };
   }, [contextMenu]);
 
-  const savingCount = snapshot.notes.filter((r) => r.syncStatus === "saving").length;
+  const savingCount = snapshot.notes.filter(
+    (r) =>
+      r.deleteStatus !== "deleting" &&
+      (r.syncStatus === "saving" || inlineDraftStates[r.note.id] === "saving")
+  ).length;
   const deletingCount = snapshot.notes.filter((r) => r.deleteStatus === "deleting").length;
-  const errorRecords = snapshot.notes.filter((r) => r.syncStatus === "error");
+  const errorRecords = snapshot.notes.filter(
+    (r) =>
+      r.deleteStatus !== "deleting" &&
+      ((r.syncStatus === "error" && inlineDraftStates[r.note.id] !== "saving") ||
+        inlineDraftStates[r.note.id] === "invalid")
+  );
   const errorCount = errorRecords.length;
-  const savedCount = snapshot.notes.filter((r) => r.syncStatus === "saved").length;
+  const savedCount = snapshot.notes.filter(
+    (r) =>
+      r.deleteStatus !== "deleting" &&
+      r.syncStatus === "saved" &&
+      !inlineDraftStates[r.note.id]
+  ).length;
 
   const workspaceSaveStatus =
     savingCount > 0
@@ -1041,17 +1210,50 @@ export function NoteCanvas({
           ? "saved"
           : "idle";
 
+  const hasRetryableErrors = errorRecords.some(
+    (record) => inlineDraftStates[record.note.id] !== "invalid"
+  );
+
+  const navbarErrorMessage = React.useMemo(() => {
+    if (errorRecords.length === 0) return null;
+    const normalized = errorRecords.map((record) =>
+      inlineDraftStates[record.note.id] === "invalid" && !record.error
+        ? {
+            ...record,
+            error: {
+              code: "VALIDATION_ERROR",
+              message: SAFE_VALIDATION_MESSAGES.generic,
+            },
+          }
+        : record
+    );
+    return formatAggregateSaveErrorMessage(normalized, provider);
+  }, [errorRecords, inlineDraftStates, provider]);
+
   const handleRetryFailedNotes = () => {
     for (const record of errorRecords) {
+      draftFlushMapRef.current.get(record.note.id)?.();
       onRetryNote(record.note.id);
     }
   };
+
+  const showOffscreenAlert =
+    viewMode === "canvas" &&
+    offscreenNoteIds.length > 0 &&
+    offscreenAlertsEnabled &&
+    !offscreenAlertDismissed;
+  const effectiveEmptyBoardStatus =
+    snapshot.boardStatus === "loading" ? lastSettledBoardStatus : snapshot.boardStatus;
+  const isRefreshingBoard = snapshot.boardStatus === "loading";
 
   const worldCenter = getViewportWorldCenter(camera, viewport);
   const zoomPercent = Math.round(camera.zoom * 100);
 
   return (
-    <div className="relative flex h-dvh flex-col overflow-clip bg-[var(--workspace-bg)] text-foreground">
+    <div
+      data-workspace-theme={workspaceTheme}
+      className="relative flex h-dvh flex-col overflow-clip bg-[var(--workspace-bg)] text-foreground"
+    >
       {/* Top workspace bar */}
       <header
         data-testid="workspace-navbar"
@@ -1070,7 +1272,7 @@ export function NoteCanvas({
           <h1 className="flex min-h-7 shrink-0 items-center sm:min-h-8">
             <WorkspaceBrandLogo
               className="h-[21px] sm:h-[23px]"
-              imageClassName="invert opacity-95 pointer-events-none"
+              imageClassName="workspace-brand-logo-img opacity-95 pointer-events-none"
             />
           </h1>
 
@@ -1080,6 +1282,7 @@ export function NoteCanvas({
             className={cn(
               "h-5 sm:h-[22px] w-px shrink-0 bg-border",
               deletingCount === 0 &&
+                !isRefreshingBoard &&
                 workspaceSaveStatus === "idle" &&
                 !deleteConfirmedNotice &&
                 "hidden sm:block"
@@ -1106,24 +1309,47 @@ export function NoteCanvas({
                 />
                 <span>Deleting…</span>
               </span>
+            ) : isRefreshingBoard ? (
+              <span
+                role="status"
+                aria-live="polite"
+                data-testid="navbar-refreshing-status"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground"
+              >
+                <Loader2
+                  className="size-3 shrink-0 animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+                <span>Refreshing…</span>
+              </span>
             ) : (
               workspaceSaveStatus !== "idle" && (
                 <SaveStatus
                   status={workspaceSaveStatus}
-                  errorMessage={errorRecords[0]?.error?.message}
-                  onRetry={errorCount > 0 ? handleRetryFailedNotes : undefined}
+                  errorMessage={navbarErrorMessage}
+                  errorInfoLabel={
+                    errorCount === 1 ? "Why saving failed" : "Why notes failed to save"
+                  }
+                  onRetry={
+                    errorCount > 0 && hasRetryableErrors
+                      ? handleRetryFailedNotes
+                      : undefined
+                  }
                   tone="surface"
-                  className="max-sm:flex-wrap max-sm:gap-0.5 max-sm:[&>button]:whitespace-nowrap"
+                  className="max-sm:flex-wrap max-sm:gap-1"
                 />
               )
             )}
-            {savingCount > 0 && errorCount > 0 && deletingCount === 0 && (
+            {savingCount > 0 && errorCount > 0 && deletingCount === 0 && !isRefreshingBoard && (
               <SaveStatus
                 status="error"
-                errorMessage={errorRecords[0]?.error?.message}
-                onRetry={handleRetryFailedNotes}
+                errorMessage={navbarErrorMessage}
+                errorInfoLabel={
+                  errorCount === 1 ? "Why saving failed" : "Why notes failed to save"
+                }
+                onRetry={hasRetryableErrors ? handleRetryFailedNotes : undefined}
                 tone="surface"
-                className="max-sm:flex-wrap max-sm:gap-0.5 max-sm:[&>button]:whitespace-nowrap"
+                className="max-sm:flex-wrap max-sm:gap-1"
               />
             )}
             {deleteConfirmedNotice && deletingCount === 0 && (
@@ -1131,7 +1357,7 @@ export function NoteCanvas({
                 role="status"
                 aria-live="polite"
                 data-testid="delete-confirmed-status"
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400"
               >
                 <Check className="size-3 shrink-0" aria-hidden="true" />
                 <span>{deleteConfirmedNotice}</span>
@@ -1143,7 +1369,7 @@ export function NoteCanvas({
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {/* View switcher: Canvas vs Stack */}
           <div
-            className="inline-flex items-center rounded-lg border border-white/10 bg-black/25 p-0.5"
+            className="inline-flex items-center rounded-lg border border-black/10 bg-black/[0.04] p-0.5 dark:border-white/10 dark:bg-black/25"
             role="group"
             aria-label="Workspace layout"
           >
@@ -1155,7 +1381,7 @@ export function NoteCanvas({
               className={cn(
                 "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 viewMode === "canvas"
-                  ? "bg-white/14 text-foreground"
+                  ? "bg-white text-foreground shadow-xs dark:bg-white/14 dark:shadow-none"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >
@@ -1170,7 +1396,7 @@ export function NoteCanvas({
               className={cn(
                 "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 viewMode === "stack"
-                  ? "bg-white/14 text-foreground"
+                  ? "bg-white text-foreground shadow-xs dark:bg-white/14 dark:shadow-none"
                   : "text-muted-foreground hover:text-foreground"
               )}
             >
@@ -1180,7 +1406,20 @@ export function NoteCanvas({
           </div>
 
           {/* Workspace settings dropdown */}
-          <DropdownMenu>
+          <DropdownMenu
+            open={settingsOpen}
+            onOpenChange={(nextOpen) => {
+              setSettingsOpen(nextOpen);
+              if (!nextOpen) {
+                focusOffscreenPrefOnOpenRef.current = false;
+                setHighlightOffscreenPref(false);
+                if (highlightOffscreenPrefTimerRef.current) {
+                  clearTimeout(highlightOffscreenPrefTimerRef.current);
+                  highlightOffscreenPrefTimerRef.current = null;
+                }
+              }
+            }}
+          >
             <DropdownMenuTrigger
               render={
                 <Button
@@ -1201,12 +1440,26 @@ export function NoteCanvas({
               side="bottom"
               sideOffset={6}
               collisionPadding={8}
-              className="w-52"
+              className="w-60"
               data-testid="workspace-settings-menu"
               finalFocus={() => {
                 if (suppressSettingsReturnFocusRef.current) {
                   suppressSettingsReturnFocusRef.current = false;
+                  openedSettingsFromToastRef.current = false;
                   return false;
+                }
+                const active = document.activeElement;
+                if (
+                  active &&
+                  active !== document.body &&
+                  !active.closest('[data-testid="workspace-settings-menu"]')
+                ) {
+                  openedSettingsFromToastRef.current = false;
+                  return false;
+                }
+                if (openedSettingsFromToastRef.current) {
+                  openedSettingsFromToastRef.current = false;
+                  return settingsTriggerRef.current ?? true;
                 }
                 return true;
               }}
@@ -1237,6 +1490,65 @@ export function NoteCanvas({
                     Backup &amp; restore
                   </DropdownMenuItem>
                 )}
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup data-testid="workspace-settings-preferences-group">
+                <div
+                  data-testid="settings-appearance-control"
+                  className="flex items-center justify-between gap-2 px-1.5 py-1.5"
+                >
+                  <span
+                    id={appearanceLabelId}
+                    className="text-xs font-medium text-muted-foreground select-none"
+                  >
+                    Appearance
+                  </span>
+                  <DropdownMenuRadioGroup
+                    aria-labelledby={appearanceLabelId}
+                    value={workspaceTheme}
+                    onValueChange={(value) => {
+                      if (value === "light" || value === "dark") {
+                        writeExplicitThemePreference(value);
+                      }
+                    }}
+                    className="inline-flex items-center rounded-md border border-border bg-muted/70 p-0.5 dark:border-white/10 dark:bg-black/25"
+                  >
+                    {([
+                      { value: "light", label: "Light", Icon: Sun },
+                      { value: "dark", label: "Dark", Icon: Moon },
+                    ] as const).map(({ value, label, Icon }) => (
+                      <DropdownMenuRadioItem
+                        key={value}
+                        value={value}
+                        closeOnClick={false}
+                        data-testid={`settings-theme-${value}`}
+                        className={cn(
+                          "gap-1 rounded-[5px] px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring [&>[data-slot=dropdown-menu-radio-item-indicator]]:hidden",
+                          workspaceTheme === value
+                            ? "bg-background text-foreground shadow-xs dark:bg-white/14"
+                            : "text-muted-foreground hover:text-foreground"
+                        )}
+                      >
+                        <Icon className="size-3 shrink-0" aria-hidden="true" />
+                        <span>{label}</span>
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </div>
+                <DropdownMenuSwitchItem
+                  ref={offscreenAlertsItemRef}
+                  data-testid="settings-offscreen-alerts-toggle"
+                  data-highlighted-discovery={highlightOffscreenPref ? "true" : undefined}
+                  checked={offscreenAlertsEnabled}
+                  onCheckedChange={handleToggleOffscreenAlerts}
+                  closeOnClick={false}
+                  className={cn(
+                    "text-xs font-medium",
+                    highlightOffscreenPref && "bg-accent text-accent-foreground ring-1 ring-ring/70"
+                  )}
+                >
+                  Off-screen note alerts
+                </DropdownMenuSwitchItem>
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
@@ -1290,7 +1602,7 @@ export function NoteCanvas({
       >
         {/* Floating status & recovery banners (never shift canvas layout or block notes underneath) */}
         {((snapshot.boardStatus === "unavailable" && snapshot.notes.length > 0) ||
-          (viewMode === "canvas" && offscreenNoteIds.length > 0)) && (
+          showOffscreenAlert) && (
           <div
             data-canvas-hud="true"
             className={cn(
@@ -1304,10 +1616,13 @@ export function NoteCanvas({
               <div
                 role="alert"
                 data-canvas-hud="true"
-                className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-400/25 bg-[#261517]/94 px-3 py-2 text-xs text-red-100 shadow-lg backdrop-blur-md"
+                className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-600/25 bg-red-50/95 px-3 py-2 text-xs text-red-950 shadow-sm backdrop-blur-md dark:border-red-400/25 dark:bg-[#261517]/94 dark:text-red-100"
               >
                 <span className="inline-flex min-w-0 items-center gap-1.5">
-                  <AlertTriangle className="size-3.5 shrink-0 text-red-300" aria-hidden="true" />
+                  <AlertTriangle
+                    className="size-3.5 shrink-0 text-red-600 dark:text-red-300"
+                    aria-hidden="true"
+                  />
                   <span className="min-w-0 break-words">
                     {snapshot.boardError ??
                       "Could not refresh your notes. Showing your current workspace."}
@@ -1325,14 +1640,19 @@ export function NoteCanvas({
               </div>
             )}
 
-            {viewMode === "canvas" && offscreenNoteIds.length > 0 && (
+            {showOffscreenAlert && (
               <div
                 role="status"
                 data-canvas-hud="true"
-                className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/20 bg-[#231f14]/92 px-3 py-1.5 text-xs text-amber-100 shadow-lg backdrop-blur-md"
+                data-testid="offscreen-notes-alert"
+                className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-xl border border-black/10 px-3 py-1.5 text-xs text-foreground shadow-sm backdrop-blur-md dark:border-white/12"
+                style={{ backgroundColor: "var(--workspace-chrome)" }}
               >
                 <span className="inline-flex items-center gap-1.5">
-                  <Compass className="size-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                  <Compass
+                    className="size-3.5 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
                   {offscreenNoteIds.length === 1
                     ? "1 note is outside the current view."
                     : `${offscreenNoteIds.length} notes are outside the current view.`}
@@ -1354,6 +1674,16 @@ export function NoteCanvas({
                   >
                     Switch to list
                   </Button>
+                  <button
+                    type="button"
+                    onClick={handleDismissOffscreenAlert}
+                    aria-label="Dismiss off-screen note alert"
+                    title="Dismiss alert"
+                    data-testid="offscreen-alert-dismiss"
+                    className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-black/6 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-white/10"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
                 </div>
               </div>
             )}
@@ -1364,7 +1694,7 @@ export function NoteCanvas({
           <div
             data-testid="note-canvas-surface"
             onFocusCapture={handleSurfaceFocusCapture}
-            className="note-canvas-surface absolute top-0 left-0 border border-white/10"
+            className="note-canvas-surface absolute top-0 left-0 border border-black/10 dark:border-white/10"
             style={{
               width: `${WORLD_WIDTH}px`,
               height: `${WORLD_HEIGHT}px`,
@@ -1377,6 +1707,7 @@ export function NoteCanvas({
               <StickyNote
                 key={record.note.id}
                 record={record}
+                provider={provider}
                 mode="canvas"
                 isActive={snapshot.activeNoteId === record.note.id}
                 reducedMotion={reducedMotion}
@@ -1390,6 +1721,7 @@ export function NoteCanvas({
                 onRetryDelete={onRetryDeleteNote ? handleRetryDelete : undefined}
                 onDismissDeleteError={onDismissDeleteError}
                 onRegisterDraftFlush={registerDraftFlush}
+                onDraftPendingChange={handleDraftPendingChange}
                 onClaimNoteGesture={claimNoteGesture}
                 onReleaseNoteGesture={releaseNoteGesture}
                 isBackgroundGestureActive={isBackgroundGestureActive}
@@ -1398,31 +1730,8 @@ export function NoteCanvas({
           </div>
         )}
 
-        {/* Loading state overlay */}
-        {snapshot.boardStatus === "loading" && snapshot.notes.length === 0 && (
-          <div
-            role="status"
-            aria-live="polite"
-            className={cn(
-              "mx-auto flex max-w-4xl flex-col gap-6 p-6 sm:p-10",
-              viewMode === "canvas" &&
-                "pointer-events-none absolute inset-0 z-10 overflow-hidden"
-            )}
-          >
-            <p className="text-sm text-muted-foreground">Loading your workspace…</p>
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {[0, 1, 2].map((index) => (
-                <div
-                  key={index}
-                  className="h-52 rounded-xl border border-white/8 bg-white/[0.04] animate-pulse motion-reduce:animate-none"
-                />
-              ))}
-            </div>
-          </div>
-        )}
-
         {/* Unavailable / backend error state (empty board only; populated boards use the non-blocking alert banner above) */}
-        {snapshot.boardStatus === "unavailable" && snapshot.notes.length === 0 && (
+        {effectiveEmptyBoardStatus === "unavailable" && snapshot.notes.length === 0 && (
           <div
             className={cn(
               "mx-auto flex max-w-md flex-col items-center justify-center gap-4 p-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] text-center",
@@ -1431,7 +1740,7 @@ export function NoteCanvas({
                 : "min-h-full pt-8"
             )}
           >
-            <div className="inline-flex size-12 items-center justify-center rounded-2xl border border-red-400/25 bg-red-500/10 text-red-300 [@media(max-height:420px)]:hidden">
+            <div className="inline-flex size-12 items-center justify-center rounded-2xl border border-red-600/25 bg-red-500/10 text-red-600 dark:border-red-400/25 dark:text-red-300 [@media(max-height:420px)]:hidden">
               <AlertTriangle className="size-6" aria-hidden="true" />
             </div>
             <div className="grid gap-1.5">
@@ -1444,8 +1753,18 @@ export function NoteCanvas({
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button type="button" onClick={onRefresh}>
-                <RefreshCw className="size-3.5" aria-hidden="true" />
+              <Button
+                type="button"
+                onClick={onRefresh}
+                disabled={isRefreshingBoard}
+              >
+                <RefreshCw
+                  className={cn(
+                    "size-3.5",
+                    isRefreshingBoard && "animate-spin motion-reduce:animate-none"
+                  )}
+                  aria-hidden="true"
+                />
                 Try again
               </Button>
               <Button
@@ -1461,7 +1780,7 @@ export function NoteCanvas({
         )}
 
         {/* Empty workspace state */}
-        {snapshot.boardStatus === "ready" && snapshot.notes.length === 0 && (
+        {effectiveEmptyBoardStatus === "ready" && snapshot.notes.length === 0 && (
           <div
             className={cn(
               "mx-auto flex max-w-md flex-col items-center justify-center gap-5 p-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] text-center",
@@ -1525,6 +1844,7 @@ export function NoteCanvas({
               <StickyNote
                 key={record.note.id}
                 record={record}
+                provider={provider}
                 mode="stack"
                 isActive={snapshot.activeNoteId === record.note.id}
                 reducedMotion={reducedMotion}
@@ -1538,6 +1858,7 @@ export function NoteCanvas({
                 onRetryDelete={onRetryDeleteNote ? handleRetryDelete : undefined}
                 onDismissDeleteError={onDismissDeleteError}
                 onRegisterDraftFlush={registerDraftFlush}
+                onDraftPendingChange={handleDraftPendingChange}
               />
             ))}
           </div>
@@ -1550,12 +1871,12 @@ export function NoteCanvas({
             data-canvas-hud="true"
             data-testid="canvas-coords-indicator"
             aria-label="Canvas coordinates"
-            className="pointer-events-none absolute left-3 bottom-[calc(3.75rem+env(safe-area-inset-bottom,0px))] sm:left-4 md:bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] z-20 inline-flex items-center gap-1.5 rounded-xl border border-white/12 px-2.5 py-1.5 font-mono text-[11px] font-medium tabular-nums text-foreground/90 shadow-sm backdrop-blur-md select-none"
+            className="pointer-events-none absolute left-3 bottom-[calc(3.75rem+env(safe-area-inset-bottom,0px))] sm:left-4 md:bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] z-20 inline-flex items-center gap-1.5 rounded-xl border border-black/10 px-2.5 py-1.5 font-mono text-[11px] font-medium tabular-nums text-foreground/90 shadow-sm backdrop-blur-md select-none dark:border-white/12"
             style={{ backgroundColor: "var(--workspace-chrome)" }}
           >
             <span className="text-muted-foreground">X</span>
             <span ref={coordXRef} suppressHydrationWarning />
-            <span className="text-white/25" aria-hidden="true">
+            <span className="text-black/25 dark:text-white/25" aria-hidden="true">
               ·
             </span>
             <span className="text-muted-foreground">Y</span>
@@ -1569,7 +1890,7 @@ export function NoteCanvas({
             data-canvas-hud="true"
             role="toolbar"
             aria-label="Canvas zoom and navigation controls"
-            className="absolute right-3 bottom-[calc(3.75rem+env(safe-area-inset-bottom,0px))] sm:right-4 md:bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] z-20 inline-flex items-center gap-1 rounded-xl border border-white/12 px-1.5 py-1 shadow-sm backdrop-blur-md"
+            className="absolute right-3 bottom-[calc(3.75rem+env(safe-area-inset-bottom,0px))] sm:right-4 md:bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] z-20 inline-flex items-center gap-1 rounded-xl border border-black/10 px-1.5 py-1 shadow-sm backdrop-blur-md dark:border-white/12"
             style={{ backgroundColor: "var(--workspace-chrome)" }}
           >
             <Button
@@ -1588,7 +1909,7 @@ export function NoteCanvas({
               onClick={handleResetZoom}
               aria-label={`Reset zoom to 100% (currently ${zoomPercent}%)`}
               title="Reset zoom to 100% (0)"
-              className="min-w-[3rem] rounded-md px-1.5 py-1 text-center text-xs font-medium tabular-nums text-foreground hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="min-w-[3rem] rounded-md px-1.5 py-1 text-center text-xs font-medium tabular-nums text-foreground hover:bg-black/6 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-white/10"
             >
               {zoomPercent}%
             </button>
@@ -1603,7 +1924,10 @@ export function NoteCanvas({
             >
               <Plus className="size-3.5" aria-hidden="true" />
             </Button>
-            <span className="mx-0.5 -my-1 w-px self-stretch bg-white/12" aria-hidden="true" />
+            <span
+              className="mx-0.5 -my-1 w-px self-stretch bg-black/10 dark:bg-white/12"
+              aria-hidden="true"
+            />
             <Button
               type="button"
               size="icon-xs"
@@ -1837,7 +2161,7 @@ export function NoteCanvas({
                           disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
                         >
                           <span
-                            className="size-3 rounded-full border border-white/20"
+                            className="size-3 rounded-full border border-black/20 dark:border-white/20"
                             style={{
                               backgroundColor: NOTE_COLOR_THEMES[colorId].swatch,
                             }}
@@ -1883,7 +2207,16 @@ export function NoteCanvas({
 
       {/* Permanent deletion confirmation dialog */}
       <NoteDeleteDialog
-        record={deleteConfirmRecord}
+        record={
+          deleteConfirmRecord
+            ? {
+                ...deleteConfirmRecord,
+                hasUnsavedChanges:
+                  deleteConfirmRecord.hasUnsavedChanges ||
+                  Boolean(inlineDraftStates[deleteConfirmRecord.note.id]),
+              }
+            : null
+        }
         open={Boolean(deleteConfirmRecord)}
         onOpenChange={(open) => {
           if (!open) setDeleteConfirmNoteId(null);
@@ -1894,6 +2227,7 @@ export function NoteCanvas({
       {/* Full accessible editor & non-drag position dialog */}
       <NoteEditorDialog
         record={editingRecord}
+        provider={provider}
         open={Boolean(editingRecord)}
         onOpenChange={(open) => {
           if (!open) setEditingNoteId(null);
@@ -1902,6 +2236,66 @@ export function NoteCanvas({
         onRetry={onRetryNote}
         onBringToFront={onBringToFront}
       />
+
+      {/* Bottom-left workspace info toasts (portal-rendered via @base-ui/react/toast) */}
+      <ToastPortal>
+        <ToastViewport
+          data-canvas-hud="true"
+          data-testid="workspace-toast-viewport"
+          className={cn(
+            "pointer-events-none left-3 sm:left-4 w-[min(20.5rem,calc(100vw-1.5rem))] sm:w-[min(21rem,calc(100vw-2rem))] max-h-[calc(100dvh-6rem)]",
+            viewMode === "canvas"
+              ? "bottom-[calc(6.5rem+env(safe-area-inset-bottom,0px))] md:bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))]"
+              : "bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] md:bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))]"
+          )}
+        >
+          {toastManager.toasts.map((toast) => (
+            <ToastRoot
+              key={toast.id}
+              toast={toast}
+              swipeDirection={["down", "left"]}
+              data-canvas-hud="true"
+              data-testid="workspace-info-toast"
+            >
+              <ToastContent className="items-start gap-2.5 p-3 [@media(max-height:460px)]:p-2.5">
+                <span
+                  className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
+                  aria-hidden="true"
+                >
+                  <Info className="size-3.5" />
+                </span>
+                <div className="grid min-w-0 flex-1 gap-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="grid min-w-0 gap-0.5">
+                      {toast.title && <ToastTitle>{toast.title}</ToastTitle>}
+                      {toast.description && (
+                        <ToastDescription>{toast.description}</ToastDescription>
+                      )}
+                    </div>
+                    <ToastClose
+                      aria-label="Close notification"
+                      data-testid="workspace-toast-close"
+                      className="-mt-0.5 -mr-1"
+                    >
+                      <X className="size-3.5" aria-hidden="true" />
+                    </ToastClose>
+                  </div>
+                  <div className="mt-1 flex items-center">
+                    <ToastAction
+                      type="button"
+                      data-testid="workspace-toast-open-settings"
+                      onClick={handleOpenSettingsToOffscreenPref}
+                    >
+                      <Settings className="size-3" aria-hidden="true" />
+                      <span>Open Settings</span>
+                    </ToastAction>
+                  </div>
+                </div>
+              </ToastContent>
+            </ToastRoot>
+          ))}
+        </ToastViewport>
+      </ToastPortal>
 
       {/* Backup download & restore dialog */}
       {backupService && (

@@ -298,7 +298,7 @@ test("the default workspace uses IndexedDB to create, edit, drag, restack, and r
     const confirmed = (await readerStorage.listNotes()).find((note) => note.id === firstId);
     assert.equal(confirmed.content, "First edit");
 
-    await card.getByRole("button", { name: "Try again" }).click();
+    await card.getByRole("button", { name: "Retry" }).click();
     await card.getByText("Saved", { exact: true }).waitFor();
     await secondWorkspace.waitForFunction((id) =>
       document.querySelector(`article[data-note-id="${id}"] textarea[aria-label="Note content"]`)?.value === "Retry this edit",

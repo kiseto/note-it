@@ -55,7 +55,12 @@ for (const { provider, origin } of providerOrigins) {
           if (new URL(request.url()).pathname === "/api/notes/backup") requests.push(request);
         });
         await page.goto(new URL("/workspace", origin).href);
-        await page.getByRole("button", { name: "Restore backup", exact: true }).click();
+        if (provider === "IndexedDB") {
+          await page.getByRole("button", { name: "Restore backup", exact: true }).click();
+        } else {
+          // PostgreSQL browser contexts share a workspace, including earlier restores.
+          await openBackupDialog(page);
+        }
         const dialog = page.getByRole("dialog", { name: "Backup & restore" });
         await dialog.waitFor();
         assert.ok(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth));

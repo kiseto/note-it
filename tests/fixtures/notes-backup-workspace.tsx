@@ -21,8 +21,10 @@ import {
 import {
   NotesStorageError,
   type NotesStorage,
+  type NotesStorageErrorCode,
   type NotesStorageProvider,
 } from "@/lib/contracts/notes-storage";
+import { NotesApiError } from "@/lib/notes-client";
 import { NoteWorkspace } from "@/components/notes/note-workspace";
 
 interface PendingGate {
@@ -43,8 +45,24 @@ export interface FixtureBackupControl {
   getExportCallCount: () => number;
   getDeleteCalls: () => string[];
   setFailNextCreate: (message: string | null) => void;
+  setNextCreateError: (
+    error: {
+      code: NotesStorageErrorCode;
+      message: string;
+      fieldErrors?: Record<string, string[]>;
+      isNetworkError?: boolean;
+    } | null
+  ) => void;
   setFailAfterCreateCommit: (message: string | null) => void;
   setFailNextUpdate: (message: string | null) => void;
+  setNextUpdateError: (
+    error: {
+      code: NotesStorageErrorCode;
+      message: string;
+      fieldErrors?: Record<string, string[]>;
+      isNetworkError?: boolean;
+    } | null
+  ) => void;
   setFailNextDelete: (message: string | null) => void;
   setFailAfterDeleteCommit: (message: string | null) => void;
   setFailNextList: (message: string | null) => void;
@@ -64,9 +82,16 @@ export interface FixtureBackupControl {
   getRenderCount: () => number;
 }
 
+export interface FixtureInitOptions {
+  holdInitialList?: boolean;
+  failInitialList?: string;
+  seedNotes?: NoteDTO[];
+}
+
 declare global {
   interface Window {
     fixtureBackupControl?: FixtureBackupControl;
+    __fixtureInitOptions?: FixtureInitOptions;
   }
 }
 
@@ -225,15 +250,36 @@ function analyzeFixturePreview(
 }
 
 function createFixtureHarness() {
+  const initOptions =
+    typeof window !== "undefined" ? window.__fixtureInitOptions : undefined;
   const stored = new Map<string, NoteDTO>();
   const retired = new Set<string>();
   let nextZ = 1;
+  if (initOptions?.seedNotes) {
+    for (const note of initOptions.seedNotes) {
+      const id = note.id.toLowerCase();
+      stored.set(id, { ...note, id });
+      nextZ = Math.max(nextZ, note.zIndex + 1);
+    }
+  }
   let failNextCreate: string | null = null;
+  let nextCreateError: {
+    code: NotesStorageErrorCode;
+    message: string;
+    fieldErrors?: Record<string, string[]>;
+    isNetworkError?: boolean;
+  } | null = null;
   let failAfterCreateCommit: string | null = null;
   let failNextUpdate: string | null = null;
+  let nextUpdateError: {
+    code: NotesStorageErrorCode;
+    message: string;
+    fieldErrors?: Record<string, string[]>;
+    isNetworkError?: boolean;
+  } | null = null;
   let failNextDelete: string | null = null;
   let failAfterDeleteCommit: string | null = null;
-  let failNextList: string | null = null;
+  let failNextList: string | null = initOptions?.failInitialList ?? null;
   let nextExportError: { code: NotesBackupErrorCode; message: string } | null = null;
   let nextPreviewError: { code: NotesBackupErrorCode; message: string } | null = null;
   let nextRestoreError: { code: NotesBackupErrorCode; message: string } | null = null;
@@ -252,6 +298,9 @@ function createFixtureHarness() {
   const queuedListGateIds: number[] = [];
   const queuedUpdateGateIds: number[] = [];
   const queuedCreateGateIds: number[] = [];
+  if (initOptions?.holdInitialList) {
+    queuedListGateIds.push(++gateSeq);
+  }
   const waitingGates = new Map<number, PendingGate>();
 
   const urlLifecycle = {
@@ -291,6 +340,20 @@ function createFixtureHarness() {
       if (gateId !== undefined) {
         await waitOnGate(gateId, "create");
       }
+      if (nextCreateError) {
+        const err = nextCreateError;
+        nextCreateError = null;
+        if (err.isNetworkError) {
+          throw new NotesApiError({
+            status: 0,
+            code: "DATABASE_UNAVAILABLE",
+            message: err.message,
+            fieldErrors: err.fieldErrors,
+            isNetworkError: true,
+          });
+        }
+        throw new NotesStorageError(err.message, err.code, err.fieldErrors);
+      }
       if (failNextCreate) {
         const message = failNextCreate;
         failNextCreate = null;
@@ -327,6 +390,20 @@ function createFixtureHarness() {
       const gateId = queuedUpdateGateIds.shift();
       if (gateId !== undefined) {
         await waitOnGate(gateId, "update");
+      }
+      if (nextUpdateError) {
+        const err = nextUpdateError;
+        nextUpdateError = null;
+        if (err.isNetworkError) {
+          throw new NotesApiError({
+            status: 0,
+            code: "DATABASE_UNAVAILABLE",
+            message: err.message,
+            fieldErrors: err.fieldErrors,
+            isNetworkError: true,
+          });
+        }
+        throw new NotesStorageError(err.message, err.code, err.fieldErrors);
       }
       if (failNextUpdate) {
         const message = failNextUpdate;
@@ -486,11 +563,17 @@ function createFixtureHarness() {
     setFailNextCreate: (message) => {
       failNextCreate = message;
     },
+    setNextCreateError: (error) => {
+      nextCreateError = error;
+    },
     setFailAfterCreateCommit: (message) => {
       failAfterCreateCommit = message;
     },
     setFailNextUpdate: (message) => {
       failNextUpdate = message;
+    },
+    setNextUpdateError: (error) => {
+      nextUpdateError = error;
     },
     setFailNextDelete: (message) => {
       failNextDelete = message;

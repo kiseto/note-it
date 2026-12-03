@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 
 import { NoteWorkspace } from "@/components/notes/note-workspace";
+import { WorkspaceLoader } from "@/components/notes/workspace-loader";
 import { getNotesStorageProvider } from "@/lib/notes-storage-provider";
 
 export const metadata: Metadata = {
@@ -19,11 +20,7 @@ async function ConfiguredWorkspace() {
 
 export default function WorkspacePage() {
   return (
-    <Suspense
-      fallback={
-        <main className="p-6 text-muted-foreground">Loading workspace…</main>
-      }
-    >
+    <Suspense fallback={<WorkspaceLoader />}>
       <ConfiguredWorkspace />
     </Suspense>
   );

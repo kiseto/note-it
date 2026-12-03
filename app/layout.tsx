@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { Geist } from "next/font/google";
+import { THEME_PREHYDRATION_SCRIPT } from "@/lib/theme-preference";
 import { cn } from "@/lib/utils";
 
 const geist = Geist({ subsets: ["latin"], variable: "--font-sans" });
@@ -52,7 +53,17 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={cn("dark font-sans", geist.variable)}>
+    <html
+      lang="en"
+      data-workspace-theme="dark"
+      className={cn("dark font-sans", geist.variable)}
+      suppressHydrationWarning
+    >
+      <head>
+        <script
+          dangerouslySetInnerHTML={{ __html: THEME_PREHYDRATION_SCRIPT }}
+        />
+      </head>
       <body className="min-h-dvh overflow-x-hidden">{children}</body>
     </html>
   );

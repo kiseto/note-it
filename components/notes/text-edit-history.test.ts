@@ -147,3 +147,25 @@ test("moving the caret separates otherwise contiguous typing history", () => {
   assert.deepEqual(history.undo(field, snap("ba", 1)), snap("a", 0));
   assert.deepEqual(history.undo(field, snap("a", 0)), snap(""));
 });
+
+test("computePasteSnapshot enforces code-point caps, surrogate boundaries, and preserves selection when full", () => {
+  const truncated = computePasteSnapshot(snap("a".repeat(118), 118, 118), "😀😁😂", true, 120);
+  assert.equal(truncated.truncated, true);
+  assert.equal(truncated.noOp, false);
+  assert.equal(truncated.insertedText, "😀😁");
+  assert.equal(truncated.snapshot.value, "a".repeat(118) + "😀😁");
+  assert.equal(truncated.snapshot.selectionStart, 118 + 4);
+  assert.equal(truncated.snapshot.value.isWellFormed(), true);
+
+  const atLimit = computePasteSnapshot(snap("a".repeat(120), 10, 10), "extra", true, 120);
+  assert.equal(atLimit.noOp, true);
+  assert.equal(atLimit.truncated, true);
+  assert.equal(atLimit.snapshot.value, "a".repeat(120));
+  assert.equal(atLimit.snapshot.selectionStart, 10);
+
+  const legacyFull = computePasteSnapshot(snap("a".repeat(130), 2, 5), "xyz", true, 120);
+  assert.equal(legacyFull.noOp, true);
+  assert.equal(legacyFull.snapshot.value, "a".repeat(130));
+  assert.equal(legacyFull.snapshot.selectionStart, 2);
+  assert.equal(legacyFull.snapshot.selectionEnd, 5);
+});

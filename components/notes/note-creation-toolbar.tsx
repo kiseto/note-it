@@ -202,7 +202,7 @@ export function NoteCreationToolbar({
         data-canvas-hud="true"
         data-toolbar-state={isCollapsed ? "collapsed" : "expanded"}
         onContextMenu={handleToolbarContextMenu}
-        className="pointer-events-auto inline-flex h-10 max-w-full items-stretch overflow-hidden rounded-xl border border-white/12 shadow-sm backdrop-blur-md select-none"
+        className="pointer-events-auto inline-flex h-10 max-w-full items-stretch overflow-hidden rounded-xl border border-black/10 dark:border-white/12 shadow-sm backdrop-blur-md select-none"
         style={{ backgroundColor: "var(--workspace-chrome)" }}
       >
         <Tooltip disabled={!isCollapsed}>
@@ -214,7 +214,7 @@ export function NoteCreationToolbar({
                 data-testid="creation-toolbar-new-note"
                 onClick={() => onCreateNote()}
                 aria-label="New note"
-                className="inline-flex h-full shrink-0 items-center justify-center px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-white/10 active:bg-white/14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                className="inline-flex h-full shrink-0 items-center justify-center px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-black/6 active:bg-black/10 dark:hover:bg-white/10 dark:active:bg-white/14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               />
             }
           >
@@ -238,7 +238,7 @@ export function NoteCreationToolbar({
         <span
           aria-hidden="true"
           data-toolbar-divider="primary"
-          className="w-px shrink-0 self-stretch bg-white/12"
+          className="w-px shrink-0 self-stretch bg-black/10 dark:bg-white/12"
         />
 
         <div
@@ -290,7 +290,7 @@ export function NoteCreationToolbar({
             <span
               aria-hidden="true"
               data-toolbar-divider="secondary"
-              className="w-px shrink-0 self-stretch bg-white/12"
+              className="w-px shrink-0 self-stretch bg-black/10 dark:bg-white/12"
             />
           </div>
         </div>
@@ -305,7 +305,7 @@ export function NoteCreationToolbar({
                 onClick={handleToggle}
                 aria-expanded={!isCollapsed}
                 aria-label={toggleLabel}
-                className="inline-flex h-full w-9 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:bg-white/10 hover:text-foreground active:bg-white/14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                className="inline-flex h-full w-9 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:bg-black/6 hover:text-foreground active:bg-black/10 dark:hover:bg-white/10 dark:active:bg-white/14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               />
             }
           >

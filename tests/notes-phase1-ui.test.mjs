@@ -211,15 +211,23 @@ test("desktop & mobile: enlarged cropped workspace logo without navbar growth, t
           { text: "Refresh notes", tag: "div", href: null, disabled: false },
           { text: "Backup & restore", tag: "div", href: null, disabled: false },
         ],
+        [],
         [
           { text: "Help & guide", tag: "a", href: "/docs", disabled: false },
           { text: "Back to home", tag: "a", href: "/", disabled: false },
         ],
       ]);
-      assert.equal(structure.separators.length, 1);
-      assert.ok(
-        structure.separators[0].leftGap <= 2 && structure.separators[0].rightGap <= 2,
-        `${vp.name}: settings separator not edge-to-edge (${JSON.stringify(structure.separators[0])})`
+      assert.equal(structure.separators.length, 2);
+      for (const sep of structure.separators) {
+        assert.ok(
+          sep.leftGap <= 2 && sep.rightGap <= 2,
+          `${vp.name}: settings separator not edge-to-edge (${JSON.stringify(sep)})`
+        );
+      }
+      assert.equal(await settingsMenu.getByTestId("settings-appearance-control").isVisible(), true);
+      assert.equal(
+        await settingsMenu.getByRole("menuitemcheckbox", { name: "Off-screen note alerts" }).getAttribute("aria-checked"),
+        "true"
       );
 
       // Verify native link context menu is NOT suppressed on Settings links
@@ -700,7 +708,7 @@ test("320px navbar: a failed create leaves retry and both workspace views usable
     await page.getByTestId("creation-toolbar-new-note").tap();
     const status = page.getByTestId("navbar-save-status");
     await status.getByText("Not saved", { exact: true }).waitFor();
-    const retry = status.getByRole("button", { name: "Try again" });
+    const retry = status.getByRole("button", { name: "Retry" });
     const switcher = page.getByRole("group", { name: "Workspace layout" });
     const retryBox = await retry.boundingBox();
     const switcherBox = await switcher.boundingBox();

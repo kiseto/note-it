@@ -30,14 +30,39 @@ async function requireActiveId(tombstones: ReturnType<typeof tombstonesTable>, i
   }
 }
 
+function resolveBrowserErrorName(error: unknown): string | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current instanceof Error; depth += 1) {
+    if (
+      current.name === "QuotaExceededError" ||
+      current.name === "VersionError" ||
+      current.name === "SecurityError"
+    ) {
+      return current.name;
+    }
+    const inner = (current as { inner?: unknown }).inner;
+    if (!inner || inner === current) {
+      return current.name;
+    }
+    current = inner;
+  }
+  return error instanceof Error ? error.name : undefined;
+}
+
 function browserStorageError(error: unknown): NotesStorageError {
   if (error instanceof NotesStorageError) return error;
-  const name = error instanceof Error ? error.name : undefined;
+  const name = resolveBrowserErrorName(error);
   if (name === "QuotaExceededError") {
     return new NotesStorageError("Browser storage is full. Free up space and try again.", "STORAGE_UNAVAILABLE");
   }
   if (name === "VersionError") {
     return new NotesStorageError("This version of Note It! cannot open your stored notes. Open a newer version and try again.", "STORAGE_UNAVAILABLE");
+  }
+  if (name === "SecurityError") {
+    return new NotesStorageError(
+      "Browser storage is unavailable in this window. Check site storage settings and try again.",
+      "STORAGE_UNAVAILABLE",
+    );
   }
   return new NotesStorageError("Browser storage could not complete the operation. Try again.", "STORAGE_UNAVAILABLE");
 }

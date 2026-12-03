@@ -25,6 +25,7 @@ import {
   type NoteStatus,
   type UpdateNoteRequest,
 } from "@/lib/contracts/notes";
+import type { NotesStorageProvider } from "@/lib/contracts/notes-storage";
 import {
   WORLD_CENTER_X,
   WORLD_CENTER_Y,
@@ -33,6 +34,15 @@ import {
   clampNoteToWorldBounds,
 } from "@/lib/canvas-viewport";
 import { formatManilaTimestamp } from "@/lib/notes-client";
+import {
+  getSafeFieldErrorMessage,
+  getSafeSaveErrorMessage,
+  SAFE_VALIDATION_MESSAGES,
+} from "@/lib/note-error-messages";
+import {
+  countCodePoints,
+  getSafeNativeMaxLength,
+} from "@/lib/note-text-limits";
 import {
   NOTE_CARD_ESTIMATED_HEIGHT,
   NOTE_CARD_WIDTH,
@@ -61,6 +71,9 @@ import {
   NOTE_STATUS_META,
   nextNoteStatus,
 } from "./note-theme";
+import { useCodePointInput } from "./use-code-point-input";
+
+export type InlineDraftStatus = "idle" | "saving" | "invalid";
 
 if (typeof window !== "undefined") {
   gsap.registerPlugin(Draggable, useGSAP);
@@ -68,6 +81,7 @@ if (typeof window !== "undefined") {
 
 export interface StickyNoteProps {
   record: NoteRecord;
+  provider?: NotesStorageProvider;
   mode: "canvas" | "stack";
   isActive: boolean;
   reducedMotion: boolean;
@@ -81,6 +95,7 @@ export interface StickyNoteProps {
   onRetryDelete?: (id: string) => void;
   onDismissDeleteError?: (id: string) => void;
   onRegisterDraftFlush?: (id: string, flush: (() => void) | null) => void;
+  onDraftPendingChange?: (id: string, status: InlineDraftStatus) => void;
   onClaimNoteGesture?: (id: string) => boolean;
   onReleaseNoteGesture?: (id: string) => void;
   isBackgroundGestureActive?: () => boolean;
@@ -98,6 +113,7 @@ function isClickableHeaderTarget(target: EventTarget | null): boolean {
 
 export function StickyNote({
   record,
+  provider,
   mode,
   isActive,
   reducedMotion,
@@ -111,6 +127,7 @@ export function StickyNote({
   onRetryDelete,
   onDismissDeleteError,
   onRegisterDraftFlush,
+  onDraftPendingChange,
   onClaimNoteGesture,
   onReleaseNoteGesture,
   isBackgroundGestureActive,
@@ -126,6 +143,8 @@ export function StickyNote({
   const cardRef = React.useRef<HTMLElement | null>(null);
   const innerRef = React.useRef<HTMLDivElement | null>(null);
   const handleRef = React.useRef<HTMLDivElement | null>(null);
+  const titleInputRef = React.useRef<HTMLInputElement | null>(null);
+  const contentTextareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const draggableRef = React.useRef<Draggable | null>(null);
   const isDraggingRef = React.useRef(false);
   const claimedGestureRef = React.useRef(false);
@@ -139,8 +158,6 @@ export function StickyNote({
   const contentDraftRef = React.useRef(note.content);
   const titleTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const contentTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isEditingTitleRef = React.useRef(false);
-  const isEditingContentRef = React.useRef(false);
 
   const latestNoteRef = React.useRef({
     id: note.id,
@@ -195,21 +212,6 @@ export function StickyNote({
     onReleaseNoteGesture,
     isBackgroundGestureActive,
   ]);
-
-  // Sync from store when not actively editing that input (e.g. edited via dialog or refreshed)
-  React.useEffect(() => {
-    if (!isEditingTitleRef.current && !titleTimerRef.current) {
-      setTitleDraft(note.title);
-      titleDraftRef.current = note.title;
-    }
-  }, [note.title]);
-
-  React.useEffect(() => {
-    if (!isEditingContentRef.current && !contentTimerRef.current) {
-      setContentDraft(note.content);
-      contentDraftRef.current = note.content;
-    }
-  }, [note.content]);
 
   // Flush any pending pre-queue debounced edits so remounts (e.g. Canvas<->List)
   // or opening the editor dialog never drop typed text.
@@ -475,53 +477,80 @@ export function StickyNote({
     { scope: cardRef, dependencies: [mode, note.id] }
   );
 
-  const commitTitle = React.useCallback(
-    (nextValue: string) => {
-      if (titleTimerRef.current) {
-        clearTimeout(titleTimerRef.current);
-        titleTimerRef.current = null;
-      }
-      if (nextValue !== note.title) {
-        onUpdate(note.id, { title: nextValue });
-      }
-    },
-    [note.id, note.title, onUpdate]
-  );
-
-  const commitContent = React.useCallback(
-    (nextValue: string) => {
-      if (contentTimerRef.current) {
-        clearTimeout(contentTimerRef.current);
-        contentTimerRef.current = null;
-      }
-      if (nextValue !== note.content) {
-        onUpdate(note.id, { content: nextValue });
-      }
-    },
-    [note.id, note.content, onUpdate]
-  );
-
-  const handleTitleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const next = e.target.value;
+  const applyTitleDraftChange = React.useCallback((next: string, composing: boolean) => {
     setTitleDraft(next);
     titleDraftRef.current = next;
-    if (titleTimerRef.current) clearTimeout(titleTimerRef.current);
+    if (titleTimerRef.current) {
+      clearTimeout(titleTimerRef.current);
+      titleTimerRef.current = null;
+    }
+    if (composing || next === latestNoteRef.current.title) {
+      return;
+    }
     titleTimerRef.current = setTimeout(() => {
       titleTimerRef.current = null;
-      callbacksRef.current.onUpdate(latestNoteRef.current.id, { title: next });
+      if (titleDraftRef.current !== latestNoteRef.current.title) {
+        callbacksRef.current.onUpdate(latestNoteRef.current.id, {
+          title: titleDraftRef.current,
+        });
+      }
     }, DEBOUNCE_MS);
-  };
+  }, []);
 
-  const handleContentChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const next = e.target.value;
+  const applyContentDraftChange = React.useCallback((next: string, composing: boolean) => {
     setContentDraft(next);
     contentDraftRef.current = next;
-    if (contentTimerRef.current) clearTimeout(contentTimerRef.current);
+    if (contentTimerRef.current) {
+      clearTimeout(contentTimerRef.current);
+      contentTimerRef.current = null;
+    }
+    if (composing || next === latestNoteRef.current.content) {
+      return;
+    }
     contentTimerRef.current = setTimeout(() => {
       contentTimerRef.current = null;
-      callbacksRef.current.onUpdate(latestNoteRef.current.id, { content: next });
+      if (contentDraftRef.current !== latestNoteRef.current.content) {
+        callbacksRef.current.onUpdate(latestNoteRef.current.id, {
+          content: contentDraftRef.current,
+        });
+      }
     }, DEBOUNCE_MS);
-  };
+  }, []);
+
+  const titleInputHandlers = useCodePointInput({
+    ref: titleInputRef,
+    value: titleDraft,
+    maxCodePoints: NOTE_LIMITS.titleLength,
+    singleLine: true,
+    onValueChange: applyTitleDraftChange,
+  });
+
+  const contentTextareaHandlers = useCodePointInput({
+    ref: contentTextareaRef,
+    value: contentDraft,
+    maxCodePoints: NOTE_LIMITS.contentLength,
+    singleLine: false,
+    onValueChange: applyContentDraftChange,
+  });
+
+  const composingTitle = titleInputHandlers.isComposingRef;
+  const composingContent = contentTextareaHandlers.isComposingRef;
+
+  // Focus alone is not a local edit. Follow confirmed cross-tab changes unless
+  // this field has a queued draft or an active composition.
+  React.useLayoutEffect(() => {
+    if (!composingTitle.current && !titleTimerRef.current) {
+      titleDraftRef.current = note.title;
+      setTitleDraft(note.title);
+    }
+  }, [composingTitle, note.title]);
+
+  React.useLayoutEffect(() => {
+    if (!composingContent.current && !contentTimerRef.current) {
+      contentDraftRef.current = note.content;
+      setContentDraft(note.content);
+    }
+  }, [composingContent, note.content]);
 
   const getActualDimensions = () => ({
     width: cardRef.current?.offsetWidth || NOTE_CARD_WIDTH,
@@ -608,14 +637,72 @@ export function StickyNote({
     }
   };
 
-  const titleTooLong = titleDraft.length > NOTE_LIMITS.titleLength;
-  const contentTooLong = contentDraft.length > NOTE_LIMITS.contentLength;
-  const validationMessage =
-    (titleTooLong
-      ? `Title must be ${NOTE_LIMITS.titleLength} characters or fewer.`
-      : contentTooLong
-        ? `Note must be ${NOTE_LIMITS.contentLength.toLocaleString()} characters or fewer.`
-        : error?.message) ?? null;
+  const titleEdited = titleDraft !== note.title;
+  const contentEdited = contentDraft !== note.content;
+  const hasPendingDraft = !isDeleting && (titleEdited || contentEdited);
+
+  const titleTooLong = countCodePoints(titleDraft) > NOTE_LIMITS.titleLength;
+  const contentTooLong = countCodePoints(contentDraft) > NOTE_LIMITS.contentLength;
+  const titleInvalidChars = !titleDraft.isWellFormed() || titleDraft.includes("\0");
+  const contentInvalidChars = !contentDraft.isWellFormed() || contentDraft.includes("\0");
+
+  const titleDraftInvalid =
+    (titleTooLong || titleInvalidChars) && (!record.isPersisted || titleEdited);
+  const contentDraftInvalid =
+    (contentTooLong || contentInvalidChars) && (!record.isPersisted || contentEdited);
+
+  const titleFieldError = titleDraftInvalid
+    ? titleInvalidChars
+      ? SAFE_VALIDATION_MESSAGES.titleInvalidText
+      : SAFE_VALIDATION_MESSAGES.titleLength
+    : !titleEdited
+      ? getSafeFieldErrorMessage("title", error, titleDraft)
+      : null;
+
+  const contentFieldError = contentDraftInvalid
+    ? contentInvalidChars
+      ? SAFE_VALIDATION_MESSAGES.contentInvalidText
+      : SAFE_VALIDATION_MESSAGES.contentLength
+    : !contentEdited
+      ? getSafeFieldErrorMessage("content", error, contentDraft)
+      : null;
+
+  const fieldCorrectionMessage = titleFieldError ?? contentFieldError ?? null;
+
+  const draftPendingStatus: InlineDraftStatus = isDeleting
+    ? "idle"
+    : titleDraftInvalid || contentDraftInvalid
+      ? "invalid"
+      : hasPendingDraft
+        ? "saving"
+        : "idle";
+
+  React.useLayoutEffect(() => {
+    onDraftPendingChange?.(note.id, draftPendingStatus);
+  }, [draftPendingStatus, note.id, onDraftPendingChange]);
+
+  React.useEffect(() => {
+    return () => {
+      onDraftPendingChange?.(note.id, "idle");
+    };
+  }, [note.id, onDraftPendingChange]);
+
+  const effectiveSyncStatus =
+    draftPendingStatus === "invalid"
+      ? "error"
+      : draftPendingStatus === "saving"
+        ? "saving"
+        : syncStatus;
+
+  const footerErrorMessage =
+    draftPendingStatus === "invalid"
+      ? (fieldCorrectionMessage ?? SAFE_VALIDATION_MESSAGES.generic)
+      : getSafeSaveErrorMessage(error, provider);
+
+  const handleFooterRetry = React.useCallback(() => {
+    flushPendingDrafts();
+    onRetry(latestNoteRef.current.id);
+  }, [flushPendingDrafts, onRetry]);
 
   return (
     <article
@@ -645,8 +732,8 @@ export function StickyNote({
           "flex flex-col rounded-xl border transition-shadow",
           isDeleting && "opacity-75",
           isActive
-            ? "ring-2 ring-white/55 ring-offset-2 ring-offset-[var(--workspace-bg)]"
-            : "hover:ring-1 hover:ring-white/25"
+            ? "ring-2 ring-zinc-900/35 dark:ring-white/55 ring-offset-2 ring-offset-[var(--workspace-bg)]"
+            : "hover:ring-1 hover:ring-zinc-900/18 dark:hover:ring-white/25"
         )}
         style={{
           backgroundColor: theme.bgVar,
@@ -843,7 +930,7 @@ export function StickyNote({
                       }}
                     >
                       <span
-                        className="size-3 rounded-full border border-white/20"
+                        className="size-3 rounded-full border border-black/20 dark:border-white/20"
                         style={{ backgroundColor: NOTE_COLOR_THEMES[colorId].swatch }}
                         aria-hidden="true"
                       />
@@ -880,21 +967,21 @@ export function StickyNote({
           className="flex flex-1 flex-col gap-1.5 px-3 pt-2.5 pb-2 select-text"
         >
           <input
+            ref={titleInputRef}
             type="text"
             value={titleDraft}
+            maxLength={getSafeNativeMaxLength(NOTE_LIMITS.titleLength)}
+            data-max-code-points={NOTE_LIMITS.titleLength}
             disabled={isDeleting}
-            onChange={handleTitleChange}
-            onFocus={() => {
-              isEditingTitleRef.current = true;
-              onFocusNote(note.id);
-            }}
-            onBlur={() => {
-              isEditingTitleRef.current = false;
-              commitTitle(titleDraft);
-            }}
+            onChange={titleInputHandlers.handleChange}
+            onPaste={titleInputHandlers.handlePaste}
+            onCompositionStart={titleInputHandlers.handleCompositionStart}
+            onCompositionEnd={titleInputHandlers.handleCompositionEnd}
+            onFocus={() => onFocusNote(note.id)}
+            onBlur={flushPendingDrafts}
             placeholder="Untitled note"
             aria-label="Note title"
-            aria-invalid={titleTooLong || Boolean(error?.fieldErrors?.title)}
+            aria-invalid={Boolean(titleFieldError)}
             className={cn(
               "w-full bg-transparent text-sm font-semibold tracking-[-0.01em] placeholder:text-black/38 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5 disabled:opacity-60",
               note.status === "done" && "line-through opacity-70"
@@ -903,20 +990,20 @@ export function StickyNote({
           />
 
           <textarea
+            ref={contentTextareaRef}
             value={contentDraft}
+            maxLength={getSafeNativeMaxLength(NOTE_LIMITS.contentLength)}
+            data-max-code-points={NOTE_LIMITS.contentLength}
             disabled={isDeleting}
-            onChange={handleContentChange}
-            onFocus={() => {
-              isEditingContentRef.current = true;
-              onFocusNote(note.id);
-            }}
-            onBlur={() => {
-              isEditingContentRef.current = false;
-              commitContent(contentDraft);
-            }}
+            onChange={contentTextareaHandlers.handleChange}
+            onPaste={contentTextareaHandlers.handlePaste}
+            onCompositionStart={contentTextareaHandlers.handleCompositionStart}
+            onCompositionEnd={contentTextareaHandlers.handleCompositionEnd}
+            onFocus={() => onFocusNote(note.id)}
+            onBlur={flushPendingDrafts}
             placeholder="Jot down a task or thought…"
             aria-label="Note content"
-            aria-invalid={contentTooLong || Boolean(error?.fieldErrors?.content)}
+            aria-invalid={Boolean(contentFieldError)}
             rows={4}
             className="note-scrollbar w-full min-h-[96px] resize-none overflow-y-auto overscroll-contain touch-pan-y break-words bg-transparent text-[13px] leading-relaxed placeholder:text-[var(--note-muted)] placeholder:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5 disabled:opacity-60"
             style={
@@ -974,12 +1061,13 @@ export function StickyNote({
             </div>
           )}
 
-          {validationMessage && syncStatus === "error" && (
+          {fieldCorrectionMessage && (
             <p
               role="alert"
-              className="rounded-md bg-red-950/10 px-2 py-1 text-[11px] font-medium text-red-950"
+              data-testid="note-field-validation"
+              className="rounded-md bg-[#8C2626]/10 px-2 py-1 text-[11px] font-medium text-[#7F2121]"
             >
-              {validationMessage}
+              {fieldCorrectionMessage}
             </p>
           )}
         </div>
@@ -994,7 +1082,7 @@ export function StickyNote({
               <span
                 role="status"
                 aria-live="polite"
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-red-950/80"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7F2121]"
               >
                 <Loader2
                   className="size-3 shrink-0 animate-spin motion-reduce:animate-none"
@@ -1002,11 +1090,15 @@ export function StickyNote({
                 />
                 <span>Deleting…</span>
               </span>
-            ) : syncStatus !== "idle" ? (
+            ) : effectiveSyncStatus !== "idle" ? (
               <SaveStatus
-                status={syncStatus}
-                errorMessage={error?.message}
-                onRetry={() => onRetry(note.id)}
+                status={effectiveSyncStatus}
+                errorMessage={footerErrorMessage}
+                onRetry={
+                  effectiveSyncStatus === "error" && draftPendingStatus !== "invalid"
+                    ? handleFooterRetry
+                    : undefined
+                }
                 tone="note"
               />
             ) : (

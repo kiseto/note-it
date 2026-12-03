@@ -13,7 +13,7 @@ import {
   NotesApiError,
   createHttpNotesApi,
 } from "./notes-client";
-import type { NotesStorage } from "./contracts/notes-storage";
+import { NotesStorageError, type NotesStorage } from "./contracts/notes-storage";
 import {
   NotesStore,
   computeReachablePosition,
@@ -1753,5 +1753,395 @@ describe("HTTP DELETE adapter and NotesStore deletion & reconciliation", () => {
     assert.equal(await store.deleteNote(invalidId), true);
     assert.equal(store.getSnapshot().notes.length, 0);
     assert.equal(backend.retiredIds.has(invalidId), true);
+  });
+});
+
+describe("Manual testing refinements Phase 1: autosave, validation, and legacy records", () => {
+  const baseNote: NoteDTO = {
+    ...NOTE_DEFAULTS,
+    id: "aaaaaaaa-1111-4111-8111-111111111111",
+    title: "Baseline",
+    content: "Body",
+    color: "yellow",
+    status: "todo",
+    x: 40,
+    y: 40,
+    zIndex: 1,
+    createdAt: "2026-11-24T09:00:00.000Z",
+    updatedAt: "2026-11-24T09:00:00.000Z",
+  };
+
+  it("allows partial updates on persisted notes with genuinely over-limit legacy fields without truncating them", async () => {
+    const legacyTitle = "L".repeat(NOTE_LIMITS.titleLength + 15);
+    let currentStored: NoteDTO = { ...baseNote, title: legacyTitle };
+    const patches: UpdateNoteRequest[] = [];
+
+    const store = new NotesStore({
+      async listNotes() {
+        return [currentStored];
+      },
+      async createNote() {
+        throw new Error("unused");
+      },
+      async updateNote(_id, patch) {
+        patches.push(patch);
+        currentStored = { ...currentStored, ...patch };
+        return currentStored;
+      },
+      async deleteNote() {},
+    });
+
+    await store.loadNotes();
+
+    // Unrelated partial writes (color, status, position, content) all succeed while keeping legacyTitle intact
+    store.updateNote(currentStored.id, { color: "sage" });
+    await store.waitForAll();
+    store.updateNote(currentStored.id, { status: "in_progress" });
+    await store.waitForAll();
+    store.moveNote(currentStored.id, 180, 220);
+    await store.waitForAll();
+    store.updateNote(currentStored.id, { content: "Updated body" });
+    await store.waitForAll();
+
+    const record = store.getSnapshot().notes[0];
+    assert.equal(patches.length, 4);
+    assert.equal(record.syncStatus, "saved");
+    assert.equal(record.error, null);
+    assert.equal(record.note.title, legacyTitle);
+    assert.equal(record.note.color, "sage");
+    assert.equal(record.note.content, "Updated body");
+
+    // Editing the over-limit title itself to another over-limit value still triggers authoritative validation
+    store.updateNote(currentStored.id, { title: "L".repeat(NOTE_LIMITS.titleLength + 5) });
+    await store.waitForAll();
+    const afterInvalid = store.getSnapshot().notes[0];
+    assert.equal(patches.length, 4);
+    assert.equal(afterInvalid.syncStatus, "error");
+    assert.equal(afterInvalid.error?.code, "VALIDATION_ERROR");
+    assert.equal(afterInvalid.error?.message.includes("<=120"), false);
+  });
+
+  it("accepts 120 astral emoji (240 UTF-16 code units) and rejects 121 emoji with safe copy", async () => {
+    const emoji120 = "😀".repeat(120);
+    const emoji121 = "😀".repeat(121);
+    const patches: UpdateNoteRequest[] = [];
+
+    const store = new NotesStore({
+      async listNotes() {
+        return [baseNote];
+      },
+      async createNote() {
+        throw new Error("unused");
+      },
+      async updateNote(_id, patch) {
+        patches.push(patch);
+        return { ...baseNote, ...patch };
+      },
+      async deleteNote() {},
+    });
+
+    await store.loadNotes();
+    store.updateNote(baseNote.id, { title: emoji120 });
+    await store.waitForAll();
+    assert.equal(patches.length, 1);
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "saved");
+    assert.equal(store.getSnapshot().notes[0].note.title, emoji120);
+
+    store.updateNote(baseNote.id, { title: emoji121 });
+    await store.waitForAll();
+    assert.equal(patches.length, 1);
+    const invalid = store.getSnapshot().notes[0];
+    assert.equal(invalid.syncStatus, "error");
+    assert.equal(invalid.error?.code, "VALIDATION_ERROR");
+    assert.equal(invalid.error?.message, "Title must be 120 characters or fewer.");
+  });
+
+  it("never lets an older held PATCH or create completion clear a newer invalid edit", async () => {
+    let releasePatch!: () => void;
+    const patchStatuses: Array<{ syncStatus: string; code: string | null }> = [];
+
+    const store = new NotesStore({
+      async listNotes() {
+        return [baseNote];
+      },
+      async createNote() {
+        throw new Error("unused");
+      },
+      async updateNote(_id, patch) {
+        return new Promise<NoteDTO>((resolve) => {
+          releasePatch = () => resolve({ ...baseNote, ...patch });
+        });
+      },
+      async deleteNote() {},
+    });
+
+    await store.loadNotes();
+    store.subscribe(() => {
+      const n = store.getSnapshot().notes[0];
+      if (n) {
+        patchStatuses.push({ syncStatus: n.syncStatus, code: n.error?.code ?? null });
+      }
+    });
+
+    store.updateNote(baseNote.id, { title: "Valid in-flight" });
+    store.updateNote(baseNote.id, { title: "x".repeat(NOTE_LIMITS.titleLength + 1) });
+    releasePatch();
+    await store.waitForAll();
+
+    // After the invalid edit arrived, no snapshot ever cleared it back to saving/saved
+    const firstErrorIdx = patchStatuses.findIndex((s) => s.syncStatus === "error");
+    assert.ok(firstErrorIdx >= 0);
+    for (const later of patchStatuses.slice(firstErrorIdx)) {
+      assert.equal(later.syncStatus, "error");
+      assert.equal(later.code, "VALIDATION_ERROR");
+    }
+
+    // Same guarantee for held createNote completion followed by newer invalid edit
+    let releaseCreate!: () => void;
+    const createStatuses: Array<{ syncStatus: string; code: string | null }> = [];
+    const store2 = new NotesStore({
+      async listNotes() {
+        return [];
+      },
+      async createNote(payload) {
+        return new Promise<NoteDTO>((resolve) => {
+          releaseCreate = () =>
+            resolve({
+              ...baseNote,
+              id: payload.id,
+              title: payload.title ?? "",
+            });
+        });
+      },
+      async updateNote() {
+        throw new Error("should not PATCH invalid edit");
+      },
+      async deleteNote() {},
+    });
+
+    await store2.loadNotes();
+    store2.subscribe(() => {
+      const n = store2.getSnapshot().notes[0];
+      if (n) {
+        createStatuses.push({ syncStatus: n.syncStatus, code: n.error?.code ?? null });
+      }
+    });
+
+    const createdId = store2.createNote({ title: "Created valid" });
+    store2.updateNote(createdId, { title: "y".repeat(NOTE_LIMITS.titleLength + 2) });
+    releaseCreate();
+    await store2.waitForAll();
+
+    const firstCreateErrIdx = createStatuses.findIndex((s) => s.syncStatus === "error");
+    assert.ok(firstCreateErrIdx >= 0);
+    for (const later of createStatuses.slice(firstCreateErrIdx)) {
+      assert.equal(later.syncStatus, "error");
+      assert.equal(later.code, "VALIDATION_ERROR");
+    }
+  });
+
+  it("treats obsolete validation failures separately from real unresolved persistence failures", async () => {
+    // 1. Obsolete PATCH validation failure: newer valid edit on failed field flushes automatically
+    let rejectValidation!: () => void;
+    const sentTitles: string[] = [];
+    const store1 = new NotesStore({
+      async listNotes() {
+        return [baseNote];
+      },
+      async createNote() {
+        throw new Error("unused");
+      },
+      async updateNote(_id, patch) {
+        sentTitles.push(patch.title ?? "");
+        if (sentTitles.length === 1) {
+          return new Promise<NoteDTO>((_resolve, reject) => {
+            rejectValidation = () =>
+              reject(
+                new NotesStorageError("Server validation", "VALIDATION_ERROR", {
+                  title: ["Too big: expected string to have <=120 characters"],
+                })
+              );
+          });
+        }
+        return { ...baseNote, ...patch };
+      },
+      async deleteNote() {},
+    });
+
+    await store1.loadNotes();
+    store1.updateNote(baseNote.id, { title: "bad-on-server" });
+    store1.updateNote(baseNote.id, { title: "Fixed valid title" });
+    rejectValidation();
+    await store1.waitForAll();
+
+    assert.deepEqual(sentTitles, ["bad-on-server", "Fixed valid title"]);
+    assert.equal(store1.getSnapshot().notes[0].syncStatus, "saved");
+    assert.equal(store1.getSnapshot().notes[0].error, null);
+
+    // 2. Non-obsolete validation failure: unrelated color edit does NOT clear title validation failure
+    let rejectUnrelated!: () => void;
+    let patchCalls2 = 0;
+    const store2 = new NotesStore({
+      async listNotes() {
+        return [baseNote];
+      },
+      async createNote() {
+        throw new Error("unused");
+      },
+      async updateNote(_id, patch) {
+        patchCalls2 += 1;
+        if (patchCalls2 === 1) {
+          return new Promise<NoteDTO>((_resolve, reject) => {
+            rejectUnrelated = () =>
+              reject(
+                new NotesStorageError("Server validation", "VALIDATION_ERROR", {
+                  title: ["Too big: expected string to have <=120 characters"],
+                })
+              );
+          });
+        }
+        return { ...baseNote, ...patch };
+      },
+      async deleteNote() {},
+    });
+
+    await store2.loadNotes();
+    store2.updateNote(baseNote.id, { title: "still-bad" });
+    store2.updateNote(baseNote.id, { color: "peach" });
+    rejectUnrelated();
+    await store2.waitForAll();
+
+    assert.equal(patchCalls2, 1);
+    assert.equal(store2.getSnapshot().notes[0].syncStatus, "error");
+    assert.equal(store2.getSnapshot().notes[0].error?.code, "VALIDATION_ERROR");
+
+    // 3. Real unresolved persistence failure (network/storage) is NEVER swallowed by a newer valid edit
+    let rejectNetwork!: () => void;
+    const receivedPatches: UpdateNoteRequest[] = [];
+    const store3 = new NotesStore({
+      async listNotes() {
+        return [baseNote];
+      },
+      async createNote() {
+        throw new Error("unused");
+      },
+      async updateNote(_id, patch) {
+        receivedPatches.push(patch);
+        if (receivedPatches.length === 1) {
+          return new Promise<NoteDTO>((_resolve, reject) => {
+            rejectNetwork = () =>
+              reject(
+                new NotesApiError({
+                  status: 0,
+                  code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+                  message: "Unable to reach the notes service. Check your connection and try again.",
+                  isNetworkError: true,
+                })
+              );
+          });
+        }
+        return { ...baseNote, ...patch };
+      },
+      async deleteNote() {},
+    });
+
+    await store3.loadNotes();
+    store3.updateNote(baseNote.id, { title: "Title edit" });
+    store3.updateNote(baseNote.id, { content: "Newer body edit" });
+    rejectNetwork();
+    await store3.waitForAll();
+
+    const failedRecord = store3.getSnapshot().notes[0];
+    assert.equal(receivedPatches.length, 1);
+    assert.equal(failedRecord.syncStatus, "error");
+    assert.equal(failedRecord.error?.code, "STORAGE_UNAVAILABLE");
+    assert.equal(failedRecord.error?.isNetworkError, true);
+
+    // Explicit retry sends BOTH the failed title and the newer body edit
+    store3.retryNote(baseNote.id);
+    await store3.waitForAll();
+    assert.equal(receivedPatches.length, 2);
+    assert.deepEqual(receivedPatches[1], {
+      title: "Title edit",
+      content: "Newer body edit",
+    });
+    assert.equal(store3.getSnapshot().notes[0].syncStatus, "saved");
+  });
+
+  it("retains mixed field-specific and unscoped validation failures after an edit", async () => {
+    const first = Promise.withResolvers<NoteDTO>();
+    let attempts = 0;
+    const store = new NotesStore({
+      listNotes: async () => [baseNote],
+      createNote: async () => { throw new Error("unused"); },
+      updateNote: async (_id, patch) => {
+        attempts += 1;
+        return attempts === 1 ? first.promise : { ...baseNote, ...patch };
+      },
+      deleteNote: async () => {},
+    });
+
+    await store.loadNotes();
+    store.updateNote(baseNote.id, { title: "First title" });
+    store.updateNote(baseNote.id, { title: "New title" });
+    first.reject(new NotesStorageError("Validation error", "VALIDATION_ERROR", {
+      title: ["Unknown title problem"],
+      _: ["Unknown request problem"],
+    }));
+    await store.waitForAll();
+
+    assert.equal(attempts, 1);
+    const record = store.getSnapshot().notes[0];
+    assert.equal(record.syncStatus, "error");
+    assert.equal(record.note.title, "New title");
+    assert.equal(record.hasUnsavedChanges, true);
+    store.retryNote(baseNote.id);
+    await store.waitForAll();
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "saved");
+  });
+
+  it("retries obsolete createNote validation failure automatically with the same UUID once fixed", async () => {
+    let rejectCreate!: () => void;
+    const createPayloads: CreateNoteRequest[] = [];
+    const store = new NotesStore({
+      async listNotes() {
+        return [];
+      },
+      async createNote(payload) {
+        createPayloads.push(payload);
+        if (createPayloads.length === 1) {
+          return new Promise<NoteDTO>((_resolve, reject) => {
+            rejectCreate = () =>
+              reject(
+                new NotesStorageError("Invalid title", "VALIDATION_ERROR", {
+                  title: ["Too big"],
+                })
+              );
+          });
+        }
+        return {
+          ...baseNote,
+          id: payload.id,
+          title: payload.title ?? "",
+          content: payload.content ?? "",
+        };
+      },
+      async updateNote() {
+        throw new Error("unused");
+      },
+      async deleteNote() {},
+    });
+
+    await store.loadNotes();
+    const id = store.createNote({ title: "bad-initial" });
+    store.updateNote(id, { title: "Fixed initial" });
+    rejectCreate();
+    await store.waitForAll();
+
+    assert.equal(createPayloads.length, 2);
+    assert.equal(createPayloads[0].id, id);
+    assert.equal(createPayloads[1].id, id);
+    assert.equal(createPayloads[1].title, "Fixed initial");
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "saved");
   });
 });

@@ -493,18 +493,18 @@ export function NotesBackupDialog({
       <DialogContent
         showCloseButton={!isRestoring}
         finalFocus={finalFocus}
-        className="workspace-scrollbar sm:max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain border-white/12 bg-popover p-0"
+        className="workspace-scrollbar sm:max-w-lg max-h-[calc(100dvh-2rem)] min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain border-border dark:border-white/12 bg-popover p-0"
       >
         <div
           className="h-1.5 w-full bg-gradient-to-r from-[#FAF0B8] via-[#FAD8C4] to-[#D5ECD7]"
           aria-hidden="true"
         />
 
-        <div className="grid gap-4 p-4 sm:p-5">
-          <DialogHeader>
+        <div className="grid min-w-0 gap-4 p-4 sm:p-5">
+          <DialogHeader className="min-w-0">
             <div className="flex items-center gap-2 pr-8">
               <span
-                className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-white/12 bg-white/6 text-foreground"
+                className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/60 text-foreground dark:border-white/12 dark:bg-white/6"
                 aria-hidden="true"
               >
                 <DatabaseBackup className="size-4" />
@@ -522,17 +522,17 @@ export function NotesBackupDialog({
           {/* Storage scope and saved-notes notice */}
           <section
             aria-label="Storage scope"
-            className="rounded-lg border border-white/10 bg-white/[0.03] p-3 text-xs leading-relaxed text-muted-foreground"
+            className="rounded-lg border border-border bg-muted/45 p-3 text-xs leading-relaxed text-muted-foreground dark:border-white/10 dark:bg-white/[0.03]"
           >
             <div className="flex items-start gap-2.5">
               {provider === "indexeddb" ? (
                 <HardDrive
-                  className="mt-0.5 size-4 shrink-0 text-[#FAF0B8]"
+                  className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-[#FAF0B8]"
                   aria-hidden="true"
                 />
               ) : (
                 <Info
-                  className="mt-0.5 size-4 shrink-0 text-[#FAF0B8]"
+                  className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-[#FAF0B8]"
                   aria-hidden="true"
                 />
               )}
@@ -568,10 +568,10 @@ export function NotesBackupDialog({
             <div
               role="status"
               aria-live="polite"
-              className="flex items-start gap-2 rounded-lg border border-amber-300/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
+              className="flex items-start gap-2 rounded-lg border border-amber-600/25 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-300/25 dark:bg-amber-500/10 dark:text-amber-100"
             >
               <AlertTriangle
-                className="mt-0.5 size-3.5 shrink-0 text-amber-300"
+                className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-300"
                 aria-hidden="true"
               />
               <p className="min-w-0">
@@ -585,7 +585,7 @@ export function NotesBackupDialog({
           {/* Section 1: Download / Export */}
           <section
             aria-labelledby="backup-download-heading"
-            className="grid gap-3 rounded-lg border border-white/10 bg-black/20 p-3.5"
+            className="grid min-w-0 gap-3 rounded-lg border border-border bg-muted/45 p-3.5 dark:border-white/10 dark:bg-black/20"
           >
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div className="grid gap-0.5 min-w-0">
@@ -632,10 +632,10 @@ export function NotesBackupDialog({
               <div
                 role="status"
                 aria-live="polite"
-                className="flex items-start gap-2 rounded-md border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200"
+                className="flex items-start gap-2 rounded-md border border-emerald-600/25 bg-emerald-50 px-3 py-2 text-xs text-emerald-950 dark:border-emerald-400/25 dark:bg-emerald-500/10 dark:text-emerald-200"
               >
                 <CheckCircle2
-                  className="mt-0.5 size-3.5 shrink-0 text-emerald-400"
+                  className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
                   aria-hidden="true"
                 />
                 <span className="min-w-0 break-words">
@@ -652,10 +652,10 @@ export function NotesBackupDialog({
               <div
                 role="alert"
                 aria-live="assertive"
-                className="flex flex-col gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-xs text-red-200 sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-col gap-2 rounded-md border border-destructive/35 bg-destructive/10 px-3 py-2.5 text-xs text-red-800 dark:border-destructive/40 dark:text-red-200 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="grid gap-0.5 min-w-0">
-                  <p className="font-medium text-red-100">
+                  <p className="font-medium text-red-900 dark:text-red-100">
                     {exportState.error.title}
                   </p>
                   <p className="break-words">{exportState.error.message}</p>
@@ -680,7 +680,7 @@ export function NotesBackupDialog({
           {/* Section 2: Restore / Import */}
           <section
             aria-labelledby="backup-restore-heading"
-            className="grid gap-3 rounded-lg border border-white/10 bg-black/20 p-3.5"
+            className="grid min-w-0 gap-3 rounded-lg border border-border bg-muted/45 p-3.5 dark:border-white/10 dark:bg-black/20"
           >
             <div className="grid gap-0.5">
               <h3
@@ -727,11 +727,11 @@ export function NotesBackupDialog({
                 role="status"
                 aria-live="polite"
                 aria-busy="true"
-                className="grid gap-3 rounded-md border border-white/10 bg-white/[0.03] p-3"
+                className="grid gap-3 rounded-md border border-border bg-background/70 p-3 dark:border-white/10 dark:bg-white/[0.03]"
               >
                 <div className="flex items-center gap-2 text-xs text-foreground">
                   <Loader2
-                    className="size-4 shrink-0 animate-spin motion-reduce:animate-none text-[#FAF0B8]"
+                    className="size-4 shrink-0 animate-spin motion-reduce:animate-none text-amber-700 dark:text-[#FAF0B8]"
                     aria-hidden="true"
                   />
                   <span className="min-w-0 break-all">
@@ -756,11 +756,11 @@ export function NotesBackupDialog({
             {/* Phase: preview_ready */}
             {restoreState.phase === "preview_ready" && (
               <div
-                className="grid gap-3 rounded-md border border-white/12 bg-white/[0.03] p-3"
+                className="grid gap-3 rounded-md border border-border bg-background/70 p-3 dark:border-white/12 dark:bg-white/[0.03]"
                 data-testid="backup-preview-panel"
               >
                 <div className="flex items-center gap-2 text-xs text-muted-foreground min-w-0">
-                  <FileJson className="size-4 shrink-0 text-[#FAF0B8]" aria-hidden="true" />
+                  <FileJson className="size-4 shrink-0 text-amber-700 dark:text-[#FAF0B8]" aria-hidden="true" />
                   <span className="truncate font-medium text-foreground" title={restoreState.fileName}>
                     {restoreState.fileName}
                   </span>
@@ -820,12 +820,12 @@ export function NotesBackupDialog({
             {/* Phase: conflict (from preview or rechecked during restore) */}
             {restoreState.phase === "conflict" && conflictSummary && (
               <div
-                className="grid gap-3 rounded-md border border-destructive/40 bg-destructive/10 p-3"
+                className="grid min-w-0 gap-3 rounded-md border border-destructive/35 bg-destructive/10 p-3 dark:border-destructive/40"
                 data-testid="backup-conflict-panel"
               >
-                <div className="flex items-center gap-2 text-xs text-red-200/90 min-w-0">
-                  <FileJson className="size-4 shrink-0 text-red-300" aria-hidden="true" />
-                  <span className="truncate font-medium text-red-100" title={restoreState.fileName}>
+                <div className="flex items-center gap-2 text-xs text-red-800 dark:text-red-200/90 min-w-0">
+                  <FileJson className="size-4 shrink-0 text-red-600 dark:text-red-300" aria-hidden="true" />
+                  <span className="truncate font-medium text-red-950 dark:text-red-100" title={restoreState.fileName}>
                     {restoreState.fileName}
                   </span>
                   <span className="shrink-0 tabular-nums">
@@ -836,10 +836,10 @@ export function NotesBackupDialog({
                 <div
                   role="alert"
                   aria-live="assertive"
-                  className="flex items-start gap-2 text-xs text-red-100"
+                  className="flex items-start gap-2 text-xs text-red-950 dark:text-red-100"
                 >
                   <ShieldAlert
-                    className="mt-0.5 size-4 shrink-0 text-red-300"
+                    className="mt-0.5 size-4 shrink-0 text-red-600 dark:text-red-300"
                     aria-hidden="true"
                   />
                   <div className="grid gap-1 min-w-0">
@@ -848,7 +848,7 @@ export function NotesBackupDialog({
                         ? "Restore cancelled — workspace changed"
                         : "Restore blocked — conflicts found"}
                     </p>
-                    <p className="leading-relaxed text-red-200">
+                    <p className="leading-relaxed text-red-800 dark:text-red-200">
                       {restoreState.source === "restore_recheck"
                         ? "Your saved notes changed since the preview, so no notes were added or modified. Review the updated conflicts below."
                         : "Restore was refused to protect existing saved notes, permanently reserved IDs from deleted notes, and stacking order. No notes were added or modified."}
@@ -871,7 +871,7 @@ export function NotesBackupDialog({
                 </dl>
 
                 <div className="grid gap-1.5">
-                  <p className="text-xs font-medium text-red-100">
+                  <p className="text-xs font-medium text-red-950 dark:text-red-100">
                     {conflictSummary.total}{" "}
                     {conflictSummary.total === 1 ? "conflict" : "conflicts"}
                     {" ("}
@@ -899,17 +899,17 @@ export function NotesBackupDialog({
                       {renderedConflicts.map((item) => (
                         <li
                           key={item.key}
-                          className="rounded-md border border-red-400/20 bg-black/30 p-2 text-red-100"
+                          className="rounded-md border border-red-600/20 bg-white/80 p-2 text-red-950 dark:border-red-400/20 dark:bg-black/30 dark:text-red-100"
                         >
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="inline-flex rounded bg-red-500/25 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-100">
+                            <span className="inline-flex rounded bg-red-600/12 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-900 dark:bg-red-500/25 dark:text-red-100">
                               {item.badge}
                             </span>
                             <span className="min-w-0 break-words">
                               {item.summary}
                             </span>
                           </div>
-                          <div className="mt-1 grid gap-0.5 font-mono text-[11px] text-red-200/80">
+                          <div className="mt-1 grid gap-0.5 font-mono text-[11px] text-red-900/80 dark:text-red-200/80">
                             {item.details.map((detail) => (
                               <span key={detail} className="break-all">
                                 {detail}
@@ -921,7 +921,7 @@ export function NotesBackupDialog({
                     </ul>
                   </ScrollArea>
                   {hiddenConflictCount > 0 && (
-                    <p className="text-[11px] text-red-200/80">
+                    <p className="text-[11px] text-red-800/80 dark:text-red-200/80">
                       And {hiddenConflictCount} more{" "}
                       {hiddenConflictCount === 1 ? "conflict" : "conflicts"}.
                     </p>
@@ -959,11 +959,11 @@ export function NotesBackupDialog({
                 role="status"
                 aria-live="polite"
                 aria-busy="true"
-                className="grid gap-1.5 rounded-md border border-white/12 bg-white/[0.03] p-3 text-xs"
+                className="grid gap-1.5 rounded-md border border-border bg-background/70 p-3 text-xs dark:border-white/12 dark:bg-white/[0.03]"
               >
                 <div className="flex items-center gap-2 font-medium text-foreground">
                   <Loader2
-                    className="size-4 shrink-0 animate-spin motion-reduce:animate-none text-[#FAF0B8]"
+                    className="size-4 shrink-0 animate-spin motion-reduce:animate-none text-amber-700 dark:text-[#FAF0B8]"
                     aria-hidden="true"
                   />
                   <span className="min-w-0 break-all">
@@ -982,13 +982,13 @@ export function NotesBackupDialog({
             {/* Phase: error */}
             {restoreState.phase === "error" && (
               <div
-                className="grid gap-3 rounded-md border border-destructive/40 bg-destructive/10 p-3"
+                className="grid gap-3 rounded-md border border-destructive/35 bg-destructive/10 p-3 dark:border-destructive/40"
                 data-testid="backup-error-panel"
               >
                 {restoreState.fileName && (
-                  <div className="flex items-center gap-2 text-xs text-red-200/90 min-w-0">
-                    <FileJson className="size-4 shrink-0 text-red-300" aria-hidden="true" />
-                    <span className="truncate font-medium text-red-100" title={restoreState.fileName}>
+                  <div className="flex items-center gap-2 text-xs text-red-800 dark:text-red-200/90 min-w-0">
+                    <FileJson className="size-4 shrink-0 text-red-600 dark:text-red-300" aria-hidden="true" />
+                    <span className="truncate font-medium text-red-950 dark:text-red-100" title={restoreState.fileName}>
                       {restoreState.fileName}
                     </span>
                     {restoreState.fileSize !== null && (
@@ -1002,18 +1002,18 @@ export function NotesBackupDialog({
                 <div
                   role="alert"
                   aria-live="assertive"
-                  className="flex items-start gap-2 text-xs text-red-100"
+                  className="flex items-start gap-2 text-xs text-red-950 dark:text-red-100"
                 >
                   <AlertTriangle
-                    className="mt-0.5 size-4 shrink-0 text-red-300"
+                    className="mt-0.5 size-4 shrink-0 text-red-600 dark:text-red-300"
                     aria-hidden="true"
                   />
                   <div className="grid gap-1 min-w-0">
                     <p className="font-semibold">{restoreState.error.title}</p>
-                    <p className="leading-relaxed text-red-200 break-words">
+                    <p className="leading-relaxed text-red-800 dark:text-red-200 break-words">
                       {restoreState.error.message}
                     </p>
-                    <p className="text-red-200/80">
+                    <p className="text-red-800/80 dark:text-red-200/80">
                       No notes were added or modified.
                     </p>
                   </div>
@@ -1052,21 +1052,21 @@ export function NotesBackupDialog({
             {/* Phase: restored */}
             {restoreState.phase === "restored" && (
               <div
-                className="grid gap-3 rounded-md border border-emerald-400/25 bg-emerald-500/10 p-3"
+                className="grid gap-3 rounded-md border border-emerald-600/25 bg-emerald-50 p-3 dark:border-emerald-400/25 dark:bg-emerald-500/10"
                 data-testid="backup-restored-panel"
               >
                 <div
                   role="status"
                   aria-live="polite"
-                  className="flex items-start gap-2 text-xs text-emerald-100"
+                  className="flex items-start gap-2 text-xs text-emerald-950 dark:text-emerald-100"
                 >
                   <CheckCircle2
-                    className="mt-0.5 size-4 shrink-0 text-emerald-400"
+                    className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400"
                     aria-hidden="true"
                   />
                   <div className="grid gap-1 min-w-0">
                     <p className="font-semibold">Backup restored</p>
-                    <p className="leading-relaxed text-emerald-200">
+                    <p className="leading-relaxed text-emerald-800 dark:text-emerald-200">
                       {describeRestoreSuccess(
                         restoreState.added,
                         restoreState.unchanged
@@ -1079,7 +1079,7 @@ export function NotesBackupDialog({
                   <div
                     role="alert"
                     aria-live="assertive"
-                    className="flex flex-col gap-2 rounded-md border border-amber-300/30 bg-amber-500/15 px-3 py-2 text-xs text-amber-100 sm:flex-row sm:items-center sm:justify-between"
+                    className="flex flex-col gap-2 rounded-md border border-amber-600/30 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-300/30 dark:bg-amber-500/15 dark:text-amber-100 sm:flex-row sm:items-center sm:justify-between"
                   >
                     <span className="min-w-0 break-words">
                       Notes were saved to storage, but refreshing the workspace
@@ -1146,13 +1146,13 @@ interface PreviewStatProps {
 function PreviewStat({ label, value, tone = "neutral" }: PreviewStatProps) {
   const valueClass =
     tone === "positive"
-      ? "text-emerald-300"
+      ? "text-emerald-700 dark:text-emerald-300"
       : tone === "danger"
-        ? "text-red-300"
+        ? "text-red-700 dark:text-red-300"
         : "text-foreground";
 
   return (
-    <div className="rounded-md border border-white/10 bg-black/25 px-2.5 py-2">
+    <div className="rounded-md border border-border bg-background/80 px-2.5 py-2 dark:border-white/10 dark:bg-black/25">
       <dt className="text-[11px] text-muted-foreground">{label}</dt>
       <dd className={`mt-0.5 text-base font-semibold tabular-nums ${valueClass}`}>
         {value}

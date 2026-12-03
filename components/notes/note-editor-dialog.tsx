@@ -10,6 +10,7 @@ import {
   type NoteStatus,
   type UpdateNoteRequest,
 } from "@/lib/contracts/notes";
+import type { NotesStorageProvider } from "@/lib/contracts/notes-storage";
 import { validateNotePatch } from "@/lib/contracts/notes-validation";
 import {
   WORLD_CENTER_X,
@@ -17,6 +18,15 @@ import {
   clampNoteToWorldBounds,
 } from "@/lib/canvas-viewport";
 import { formatManilaTimestamp } from "@/lib/notes-client";
+import {
+  getSafeFieldErrorMessage,
+  getSafeSaveErrorMessage,
+  SAFE_VALIDATION_MESSAGES,
+} from "@/lib/note-error-messages";
+import {
+  countCodePoints,
+  getSafeNativeMaxLength,
+} from "@/lib/note-text-limits";
 import {
   NOTE_CARD_ESTIMATED_HEIGHT,
   NOTE_CARD_WIDTH,
@@ -39,10 +49,12 @@ import { resolveNoteEditorDraft, type NoteEditorDraft } from "./note-editor-draf
 import { NoteStatusIcon } from "./note-status-icon";
 import { NOTE_COLOR_THEMES, NOTE_STATUS_META } from "./note-theme";
 import { TextEditContextMenu } from "./text-edit-context-menu";
+import { useCodePointInput } from "./use-code-point-input";
 import { cn } from "@/lib/utils";
 
 export interface NoteEditorDialogProps {
   record: NoteRecord | null;
+  provider?: NotesStorageProvider;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onUpdate: (id: string, patch: UpdateNoteRequest) => void;
@@ -52,6 +64,7 @@ export interface NoteEditorDialogProps {
 
 export function NoteEditorDialog({
   record,
+  provider,
   open,
   onOpenChange,
   onUpdate,
@@ -67,6 +80,7 @@ export function NoteEditorDialog({
       <NoteEditorDialogBody
         key={`${record.note.id}-${open ? "open" : "closed"}`}
         record={record}
+        provider={provider}
         onOpenChange={onOpenChange}
         onUpdate={onUpdate}
         onRetry={onRetry}
@@ -78,6 +92,7 @@ export function NoteEditorDialog({
 
 interface NoteEditorDialogBodyProps {
   record: NoteRecord;
+  provider?: NotesStorageProvider;
   onOpenChange: (open: boolean) => void;
   onUpdate: (id: string, patch: UpdateNoteRequest) => void;
   onRetry: (id: string) => void;
@@ -86,6 +101,7 @@ interface NoteEditorDialogBodyProps {
 
 function NoteEditorDialogBody({
   record,
+  provider,
   onOpenChange,
   onUpdate,
   onRetry,
@@ -93,21 +109,83 @@ function NoteEditorDialogBody({
 }: NoteEditorDialogBodyProps) {
   const [draft, setDraft] = React.useState<NoteEditorDraft>({});
   const formRef = React.useRef<HTMLFormElement | null>(null);
+  const titleInputRef = React.useRef<HTMLInputElement | null>(null);
+  const contentTextareaRef = React.useRef<HTMLTextAreaElement | null>(null);
 
   const { note, syncStatus, error } = record;
   const { title, content, xInput, yInput, positionValid, patch } = resolveNoteEditorDraft(note, draft);
   const colorTheme = NOTE_COLOR_THEMES[note.color];
-  const titleRemaining = NOTE_LIMITS.titleLength - title.length;
-  const contentRemaining = NOTE_LIMITS.contentLength - content.length;
-  const titleTooLong = titleRemaining < 0;
-  const contentTooLong = contentRemaining < 0;
+  const titleCount = countCodePoints(title);
+  const contentCount = countCodePoints(content);
+  const titleTooLong = titleCount > NOTE_LIMITS.titleLength;
+  const contentTooLong = contentCount > NOTE_LIMITS.contentLength;
+  const titleEdited = draft.title !== undefined && title !== note.title;
+  const contentEdited = draft.content !== undefined && content !== note.content;
+  const hasDraftChanges = titleEdited || contentEdited ||
+    xInput !== String(note.x) || yInput !== String(note.y);
+  const titleInvalidChars = !title.isWellFormed() || title.includes("\0");
+  const contentInvalidChars = !content.isWellFormed() || content.includes("\0");
+
+  const titleBlocksSave =
+    (titleTooLong || titleInvalidChars) && (!record.isPersisted || titleEdited);
+  const contentBlocksSave =
+    (contentTooLong || contentInvalidChars) && (!record.isPersisted || contentEdited);
+
+  const titleFieldError = titleBlocksSave
+    ? titleInvalidChars
+      ? SAFE_VALIDATION_MESSAGES.titleInvalidText
+      : SAFE_VALIDATION_MESSAGES.titleLength
+    : !titleEdited
+      ? getSafeFieldErrorMessage("title", error, title)
+      : null;
+
+  const contentFieldError = contentBlocksSave
+    ? contentInvalidChars
+      ? SAFE_VALIDATION_MESSAGES.contentInvalidText
+      : SAFE_VALIDATION_MESSAGES.contentLength
+    : !contentEdited
+      ? getSafeFieldErrorMessage("content", error, content)
+      : null;
+
+  const safeErrorMessage = error ? getSafeSaveErrorMessage(error, provider) : null;
+
+  const handleTitleDraftChange = React.useCallback((value: string) => {
+    setDraft((current) => ({ ...current, title: value }));
+  }, []);
+
+  const handleContentDraftChange = React.useCallback((value: string) => {
+    setDraft((current) => ({ ...current, content: value }));
+  }, []);
+
+  const titleInputHandlers = useCodePointInput({
+    ref: titleInputRef,
+    value: title,
+    maxCodePoints: NOTE_LIMITS.titleLength,
+    singleLine: true,
+    onValueChange: handleTitleDraftChange,
+  });
+
+  const contentTextareaHandlers = useCodePointInput({
+    ref: contentTextareaRef,
+    value: content,
+    maxCodePoints: NOTE_LIMITS.contentLength,
+    singleLine: false,
+    onValueChange: handleContentDraftChange,
+  });
 
   const handleSaveText = (e: React.FormEvent) => {
     e.preventDefault();
+    if (
+      titleInputHandlers.isComposingRef.current ||
+      contentTextareaHandlers.isComposingRef.current ||
+      titleBlocksSave || contentBlocksSave || !positionValid
+    ) {
+      return;
+    }
     if (Object.keys(patch).length > 0) {
       onUpdate(note.id, patch);
     }
-    if (!titleTooLong && !contentTooLong && positionValid && validateNotePatch(patch).valid) {
+    if (validateNotePatch(patch).valid) {
       onOpenChange(false);
     }
   };
@@ -141,7 +219,7 @@ function NoteEditorDialogBody({
   };
 
   return (
-    <DialogContent className="workspace-scrollbar sm:max-w-lg max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto overscroll-contain border-white/12 bg-popover p-0">
+    <DialogContent className="workspace-scrollbar sm:max-w-lg max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto overscroll-contain border-border dark:border-white/12 bg-popover p-0">
         <div
           className="h-2 w-full shrink-0"
           style={{ backgroundColor: colorTheme.swatch }}
@@ -154,8 +232,8 @@ function NoteEditorDialogBody({
               <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
                 <DialogTitle className="text-base font-semibold">Edit note</DialogTitle>
                 <SaveStatus
-                  status={syncStatus}
-                  errorMessage={error?.message}
+                  status={hasDraftChanges && syncStatus === "saved" ? "idle" : syncStatus}
+                  errorMessage={safeErrorMessage}
                   onRetry={() => onRetry(note.id)}
                   tone="surface"
                 />
@@ -166,12 +244,13 @@ function NoteEditorDialogBody({
               </DialogDescription>
             </DialogHeader>
 
-            {error && (
+            {safeErrorMessage && syncStatus === "error" && (
               <div
                 role="alert"
-                className="min-w-0 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-red-200"
+                data-testid="editor-error-banner"
+                className="min-w-0 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs text-red-700 dark:border-destructive/40 dark:text-red-200"
               >
-                {error.message}
+                {safeErrorMessage}
               </div>
             )}
 
@@ -180,30 +259,35 @@ function NoteEditorDialogBody({
                 <label htmlFor="editor-note-title" className="text-xs font-medium text-foreground">
                   Title
                 </label>
-                <span
-                  className={cn(
-                    "text-[11px] tabular-nums",
-                    titleTooLong ? "text-red-400 font-medium" : "text-muted-foreground"
-                  )}
-                >
-                  {title.length}/{NOTE_LIMITS.titleLength}
-                </span>
+                {titleCount >= NOTE_LIMITS.titleLength * 0.9 && (
+                  <span
+                    data-testid="editor-title-count"
+                    className={cn(
+                      "text-[11px] tabular-nums",
+                      titleTooLong ? "text-red-600 dark:text-red-400 font-medium" : "text-muted-foreground"
+                    )}
+                  >
+                    {titleCount}/{NOTE_LIMITS.titleLength}
+                  </span>
+                )}
               </div>
               <Input
+                ref={titleInputRef}
                 id="editor-note-title"
                 value={title}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  setDraft((current) => ({ ...current, title: value }));
-                }}
+                maxLength={getSafeNativeMaxLength(NOTE_LIMITS.titleLength)}
+                data-max-code-points={NOTE_LIMITS.titleLength}
+                onChange={titleInputHandlers.handleChange}
+                onPaste={titleInputHandlers.handlePaste}
+                onCompositionStart={titleInputHandlers.handleCompositionStart}
+                onCompositionEnd={titleInputHandlers.handleCompositionEnd}
                 placeholder="Short heading (optional)"
-                aria-invalid={titleTooLong || Boolean(error?.fieldErrors?.title)}
+                aria-invalid={Boolean(titleFieldError)}
                 className="h-9 min-w-0"
               />
-              {(titleTooLong || error?.fieldErrors?.title) && (
-                <p className="text-xs text-red-400">
-                  {error?.fieldErrors?.title?.[0] ??
-                    `Title must be ${NOTE_LIMITS.titleLength} characters or fewer.`}
+              {titleFieldError && (
+                <p className="text-xs text-red-600 dark:text-red-400">
+                  {titleFieldError}
                 </p>
               )}
             </div>
@@ -213,31 +297,36 @@ function NoteEditorDialogBody({
                 <label htmlFor="editor-note-content" className="text-xs font-medium text-foreground">
                   Note
                 </label>
-                <span
-                  className={cn(
-                    "text-[11px] tabular-nums",
-                    contentTooLong ? "text-red-400 font-medium" : "text-muted-foreground"
-                  )}
-                >
-                  {content.length.toLocaleString()}/{NOTE_LIMITS.contentLength.toLocaleString()}
-                </span>
+                {contentCount >= NOTE_LIMITS.contentLength * 0.9 && (
+                  <span
+                    data-testid="editor-content-count"
+                    className={cn(
+                      "text-[11px] tabular-nums",
+                      contentTooLong ? "text-red-600 dark:text-red-400 font-medium" : "text-muted-foreground"
+                    )}
+                  >
+                    {contentCount.toLocaleString()}/{NOTE_LIMITS.contentLength.toLocaleString()}
+                  </span>
+                )}
               </div>
               <Textarea
+                ref={contentTextareaRef}
                 id="editor-note-content"
                 value={content}
-                onChange={(e) => {
-                  const value = e.target.value;
-                  setDraft((current) => ({ ...current, content: value }));
-                }}
+                maxLength={getSafeNativeMaxLength(NOTE_LIMITS.contentLength)}
+                data-max-code-points={NOTE_LIMITS.contentLength}
+                onChange={contentTextareaHandlers.handleChange}
+                onPaste={contentTextareaHandlers.handlePaste}
+                onCompositionStart={contentTextareaHandlers.handleCompositionStart}
+                onCompositionEnd={contentTextareaHandlers.handleCompositionEnd}
                 placeholder="Write a reminder, checklist, or quick thought…"
                 rows={5}
-                aria-invalid={contentTooLong || Boolean(error?.fieldErrors?.content)}
+                aria-invalid={Boolean(contentFieldError)}
                 className="workspace-scrollbar min-h-28 max-h-60 min-w-0 resize-y overflow-y-auto overscroll-contain break-words"
               />
-              {(contentTooLong || error?.fieldErrors?.content) && (
-                <p className="text-xs text-red-400">
-                  {error?.fieldErrors?.content?.[0] ??
-                    `Content must be ${NOTE_LIMITS.contentLength.toLocaleString()} characters or fewer.`}
+              {contentFieldError && (
+                <p className="text-xs text-red-600 dark:text-red-400">
+                  {contentFieldError}
                 </p>
               )}
             </div>
@@ -281,7 +370,7 @@ function NoteEditorDialogBody({
               </div>
             </div>
 
-            <div className="grid min-w-0 gap-2.5 rounded-lg border border-white/10 bg-black/20 p-3">
+            <div className="grid min-w-0 gap-2.5 rounded-lg border border-border bg-muted/45 dark:border-white/10 dark:bg-black/20 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium text-foreground">
                   Canvas position (0–{NOTE_LIMITS.coordinateMax})
@@ -390,7 +479,7 @@ function NoteEditorDialogBody({
                 </div>
               </div>
               {!positionValid && (
-                <p className="text-xs text-red-400">
+                <p className="text-xs text-red-600 dark:text-red-400">
                   Enter whole numbers between {NOTE_LIMITS.coordinateMin} and{" "}
                   {NOTE_LIMITS.coordinateMax}.
                 </p>
@@ -413,7 +502,7 @@ function NoteEditorDialogBody({
             </Button>
             <Button
               type="submit"
-              disabled={titleTooLong || contentTooLong || !positionValid}
+              disabled={titleBlocksSave || contentBlocksSave || !positionValid}
             >
               Save changes
             </Button>

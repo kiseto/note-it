@@ -86,6 +86,11 @@
     --workspace-dot: rgba(255, 255, 255, 0.065);
     --workspace-chrome: rgba(28, 30, 35, 0.88);
     --workspace-chrome-border: rgba(255, 255, 255, 0.09);
+    --workspace-logo-filter: invert(1);
+    --workspace-loader-stroke: #f5d66c;
+    --save-error-fg: #f0a19c;
+    --save-error-border: rgba(240, 161, 156, 0.34);
+    --save-error-hover-bg: rgba(240, 161, 156, 0.13);
 
     --note-yellow-bg: #FAF0B8;
     --note-yellow-header: #F2E398;
@@ -138,6 +143,51 @@
     --ring: oklch(0.84 0.07 95);
 }
 
+:root[data-workspace-theme="light"] {
+    --background: #faf8f4;
+    --foreground: #18181b;
+    --card: #ffffff;
+    --card-foreground: #18181b;
+    --popover: #ffffff;
+    --popover-foreground: #18181b;
+    --primary: #1c1d21;
+    --primary-foreground: #faf8f4;
+    --secondary: #efece5;
+    --secondary-foreground: #18181b;
+    --muted: #f1eee7;
+    --muted-foreground: #52525b;
+    --accent: #ece8df;
+    --accent-foreground: #18181b;
+    --destructive: #dc2626;
+    --border: rgba(24, 24, 27, 0.12);
+    --input: rgba(24, 24, 27, 0.16);
+    --ring: #78716c;
+    --sidebar: #f6f4ef;
+    --sidebar-foreground: #18181b;
+    --sidebar-primary: #1c1d21;
+    --sidebar-primary-foreground: #faf8f4;
+    --sidebar-accent: #ece8df;
+    --sidebar-accent-foreground: #18181b;
+    --sidebar-border: rgba(24, 24, 27, 0.12);
+    --sidebar-ring: #78716c;
+
+    --workspace-bg: #f6f4ef;
+    --workspace-dot: rgba(24, 24, 27, 0.095);
+    --workspace-chrome: rgba(255, 255, 255, 0.9);
+    --workspace-chrome-border: rgba(24, 24, 27, 0.11);
+    --workspace-logo-filter: none;
+    --workspace-loader-stroke: #d4a11e;
+    --save-error-fg: #9f2d2d;
+    --save-error-border: rgba(159, 45, 45, 0.30);
+    --save-error-hover-bg: rgba(159, 45, 45, 0.08);
+
+    --note-shadow: 0 8px 20px -8px rgba(24, 24, 27, 0.14), 0 2px 6px -2px rgba(24, 24, 27, 0.08);
+    --note-shadow-active: 0 14px 28px -10px rgba(24, 24, 27, 0.22), 0 4px 10px -2px rgba(24, 24, 27, 0.11);
+    --note-shadow-dragging: 0 22px 38px -12px rgba(24, 24, 27, 0.26), 0 6px 14px -4px rgba(24, 24, 27, 0.14);
+
+    color-scheme: light;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -167,12 +217,22 @@
   display: none;
 }
 
+.workspace-brand-logo-img {
+  filter: var(--workspace-logo-filter);
+}
+
 /* Scoped workspace & note scrollbar treatments (never affects .public-site shell) */
 .workspace-scrollbar {
   --scrollbar-thumb: rgba(255, 255, 255, 0.24);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.40);
   --scrollbar-thumb-active: rgba(255, 255, 255, 0.54);
   --scrollbar-track: transparent;
+}
+
+:root[data-workspace-theme="light"] .workspace-scrollbar {
+  --scrollbar-thumb: rgba(24, 24, 27, 0.22);
+  --scrollbar-thumb-hover: rgba(24, 24, 27, 0.38);
+  --scrollbar-thumb-active: rgba(24, 24, 27, 0.52);
 }
 
 .workspace-scrollbar::-webkit-scrollbar {
@@ -291,6 +351,11 @@
    ========================================================================== */
 
 .public-site {
+  /* Preserve dark mini-stage note shadows inside public demos regardless of root workspace theme */
+  --note-shadow: 0 10px 24px -8px rgba(0, 0, 0, 0.45), 0 2px 6px -1px rgba(0, 0, 0, 0.3);
+  --note-shadow-active: 0 18px 36px -10px rgba(0, 0, 0, 0.62), 0 4px 12px -2px rgba(0, 0, 0, 0.4);
+  --note-shadow-dragging: 0 28px 48px -12px rgba(0, 0, 0, 0.72), 0 8px 18px -4px rgba(0, 0, 0, 0.48);
+
   /* Default dark palette matching the Note It! charcoal workspace */
   --pub-bg: #151619;
   --pub-surface: #1c1e23;
@@ -337,8 +402,9 @@
   color: var(--pub-fg);
 }
 
-/* Explicit light theme OR system light preference when theme is "system" */
-.public-site[data-public-theme="light"] {
+/* Explicit light theme OR pre-hydration saved light preference */
+.public-site[data-public-theme="light"],
+html[data-theme-preference="light"] .public-site:not([data-public-theme="dark"]) {
   --pub-bg: #faf8f4;
   --pub-surface: #ffffff;
   --pub-surface-elevated: #f4f1ea;
@@ -397,12 +463,15 @@
   --border: rgba(24, 24, 27, 0.12);
   --input: rgba(24, 24, 27, 0.16);
   --ring: #78716c;
+  --save-error-fg: #9f2d2d;
+  --save-error-border: rgba(159, 45, 45, 0.30);
+  --save-error-hover-bg: rgba(159, 45, 45, 0.08);
 
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: light) {
-  .public-site:not([data-public-theme="dark"]) {
+  html:not([data-theme-preference="dark"]) .public-site:not([data-public-theme="dark"]) {
     --pub-bg: #faf8f4;
     --pub-surface: #ffffff;
     --pub-surface-elevated: #f4f1ea;
@@ -460,26 +529,31 @@
     --border: rgba(24, 24, 27, 0.12);
     --input: rgba(24, 24, 27, 0.16);
     --ring: #78716c;
+    --save-error-fg: #9f2d2d;
+    --save-error-border: rgba(159, 45, 45, 0.30);
+    --save-error-hover-bg: rgba(159, 45, 45, 0.08);
 
     color-scheme: light;
   }
 
-  body:has(.public-site:not([data-public-theme="dark"])) {
+  html:not([data-theme-preference="dark"]) body:has(.public-site:not([data-public-theme="dark"])) {
     background-color: #faf8f4;
     color: #18181b;
   }
 
-  html:has(.public-site:not([data-public-theme="dark"])) {
+  html:not([data-theme-preference="dark"]):has(.public-site:not([data-public-theme="dark"])) {
     color-scheme: light;
   }
 }
 
-body:has(.public-site[data-public-theme="light"]) {
+body:has(.public-site[data-public-theme="light"]),
+html[data-theme-preference="light"] body:has(.public-site:not([data-public-theme="dark"])) {
   background-color: #faf8f4;
   color: #18181b;
 }
 
-html:has(.public-site[data-public-theme="light"]) {
+html:has(.public-site[data-public-theme="light"]),
+html[data-theme-preference="light"]:has(.public-site:not([data-public-theme="dark"])) {
   color-scheme: light;
 }
 

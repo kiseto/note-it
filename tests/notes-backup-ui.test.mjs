@@ -168,10 +168,10 @@ test("desktop: explains scope, downloads compact JSON with clean URL cleanup, pr
       NOTE_B.title
     );
 
-    // Dirty NOTE_A still shows unsaved local edit + Not saved + Try again, and retry succeeds
+    // Dirty NOTE_A still shows unsaved local edit + Not saved + Retry, and retry succeeds
     assert.equal(await titleInput.inputValue(), "Unsaved alpha edit");
     await alphaCard.getByText("Not saved", { exact: true }).waitFor();
-    await alphaCard.getByRole("button", { name: "Try again" }).click();
+    await alphaCard.getByRole("button", { name: "Retry" }).click();
     await alphaCard.getByText("Saved", { exact: true }).waitFor();
     const storedAfterRetry = await page.evaluate(() =>
       window.fixtureBackupControl.getStoredNotes()

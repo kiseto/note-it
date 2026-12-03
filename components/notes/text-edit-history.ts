@@ -1,3 +1,5 @@
+import { clampInsertionToCodePointLimit } from "../../lib/note-text-limits";
+
 export type EditableTextElement = HTMLInputElement | HTMLTextAreaElement;
 
 export type TextSelectionDirection = "forward" | "backward" | "none";
@@ -130,11 +132,41 @@ export function computeCutSnapshot(snapshot: TextEditSnapshot): TextEditSnapshot
   };
 }
 
+export function getElementMaxCodePoints(el: EditableTextElement): number | undefined {
+  const raw = el.dataset?.maxCodePoints;
+  if (!raw) return undefined;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
 export function computePasteSnapshot(
   snapshot: TextEditSnapshot,
   rawText: string,
-  singleLine: boolean
-): { snapshot: TextEditSnapshot; insertedText: string } {
+  singleLine: boolean,
+  maxCodePoints?: number
+): { snapshot: TextEditSnapshot; insertedText: string; truncated: boolean; noOp: boolean } {
+  if (maxCodePoints !== undefined) {
+    const result = clampInsertionToCodePointLimit(
+      snapshot.value,
+      snapshot.selectionStart,
+      snapshot.selectionEnd,
+      rawText,
+      maxCodePoints,
+      singleLine
+    );
+    return {
+      snapshot: {
+        value: result.nextValue,
+        selectionStart: result.nextSelectionStart,
+        selectionEnd: result.nextSelectionEnd,
+        selectionDirection: result.noOp ? snapshot.selectionDirection : "none",
+      },
+      insertedText: result.insertedText,
+      truncated: result.truncated,
+      noOp: result.noOp,
+    };
+  }
+
   const insertedText = normalizeTextForTarget(rawText, singleLine);
   const { value, selectionStart, selectionEnd } = snapshot;
   const nextCaret = selectionStart + insertedText.length;
@@ -147,13 +179,15 @@ export function computePasteSnapshot(
       selectionDirection: "none",
     },
     insertedText,
+    truncated: false,
+    noOp: false,
   };
 }
 
 export function applyEditableValueChange(
   el: EditableTextElement,
   next: TextEditSnapshot,
-  inputType: "historyUndo" | "historyRedo" | "deleteByCut" | "insertFromPaste",
+  inputType: "historyUndo" | "historyRedo" | "deleteByCut" | "insertFromPaste" | "insertText",
   data: string | null = null
 ): void {
   const proto =

@@ -200,6 +200,46 @@ function DropdownMenuCheckboxItem({
   )
 }
 
+function DropdownMenuSwitchItem({
+  className,
+  children,
+  checked,
+  ...props
+}: MenuPrimitive.CheckboxItem.Props) {
+  return (
+    <MenuPrimitive.CheckboxItem
+      data-slot="dropdown-menu-switch-item"
+      className={cn(
+        "relative flex cursor-default items-center justify-between gap-2 rounded-md px-1.5 py-1.5 text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground focus:**:text-accent-foreground data-disabled:pointer-events-none data-disabled:opacity-50",
+        className
+      )}
+      checked={checked}
+      {...props}
+    >
+      <span className="min-w-0 truncate">{children}</span>
+      <span
+        aria-hidden="true"
+        data-slot="dropdown-menu-switch-track"
+        className={cn(
+          "relative inline-flex h-4 w-7 shrink-0 items-center rounded-full border transition-colors",
+          checked
+            ? "border-primary/80 bg-primary"
+            : "border-border bg-muted dark:border-white/15 dark:bg-white/12"
+        )}
+      >
+        <span
+          className={cn(
+            "block size-3 rounded-full shadow-xs transition-transform",
+            checked
+              ? "translate-x-3.5 bg-primary-foreground"
+              : "translate-x-0.5 bg-muted-foreground/80 dark:bg-white/70"
+          )}
+        />
+      </span>
+    </MenuPrimitive.CheckboxItem>
+  )
+}
+
 function DropdownMenuRadioGroup({ ...props }: MenuPrimitive.RadioGroup.Props) {
   return (
     <MenuPrimitive.RadioGroup
@@ -280,6 +320,7 @@ export {
   DropdownMenuItem,
   DropdownMenuLinkItem,
   DropdownMenuCheckboxItem,
+  DropdownMenuSwitchItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
