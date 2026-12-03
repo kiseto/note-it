@@ -149,8 +149,8 @@ test("desktop & mobile: enlarged cropped workspace logo without navbar growth, t
       );
       assert.equal(headerMetrics.headerHeight, vp.isMobile ? 49 : 53, `${vp.name}: navbar height changed`);
       assert.ok(
-        headerMetrics.visibleWidth >= 32 && headerMetrics.visibleWidth <= 36,
-        `${vp.name}: visible compact logo outside 32-36px target (${headerMetrics.visibleWidth.toFixed(2)}px)`
+        headerMetrics.visibleWidth >= 24 && headerMetrics.visibleWidth <= 27,
+        `${vp.name}: visible compact logo outside 24-27px target (${headerMetrics.visibleWidth.toFixed(2)}px)`
       );
       assert.ok(Math.abs(headerMetrics.leftError) <= 1.5);
       assert.ok(headerMetrics.rightOverflow <= 1.5);

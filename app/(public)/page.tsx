@@ -156,7 +156,7 @@ export default function LandingPage() {
               >
                 <BrandLogo
                   fit="tight"
-                  className="h-[64px] sm:h-[88px] md:h-[104px]"
+                  className="h-12 sm:h-[66px] md:h-[78px]"
                   imageClassName="public-logo opacity-95"
                   preload
                 />

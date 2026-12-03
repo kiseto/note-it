@@ -501,10 +501,10 @@ test("branding logo: optical alignment, native aspect ratio, focus, navigation, 
       assert.ok(headerLogo.containerLeft >= 0, `${viewport.label} public header link clipped on left`);
       const headerCrop = await headerLink.locator('[data-slot="brand-mark"][data-brand-mark-fit="tight"]').boundingBox();
       assert.ok(headerCrop);
-      assert.equal(headerCrop.height, viewport.width === 320 ? 28 : 34);
-      assert.ok(Math.abs(headerLogo.containerWidth - headerCrop.width) <= 1);
-      assert.ok(Math.abs(headerLogo.containerHeight - headerCrop.height - 8) <= 1);
-      assert.ok(Math.abs(headerLogo.containerRight - headerLogo.visibleRight) <= 1.5);
+      assert.equal(headerCrop.height, viewport.width === 320 ? 21 : 26);
+      assert.equal(headerLogo.containerWidth, viewport.width === 320 ? 34 : 41);
+      assert.equal(headerLogo.containerHeight, viewport.width === 320 ? 36 : 42);
+      assert.ok(headerLogo.containerRight >= headerLogo.visibleRight);
       assert.ok(headerLogo.imgHeight > headerCrop.height);
       assert.ok(headerLogo.bothEdgesClickable);
 
@@ -555,9 +555,9 @@ test("branding logo: optical alignment, native aspect ratio, focus, navigation, 
       assert.ok(Math.abs(docsLogo.naturalWidth / docsLogo.naturalHeight - compactRatio) < 0.02);
       const docsCrop = await docsLogoLink.locator('[data-slot="brand-mark"][data-brand-mark-fit="tight"]').boundingBox();
       assert.ok(docsCrop);
-      assert.equal(docsCrop.height, viewport.width === 320 ? 28 : 34);
-      assert.ok(Math.abs(docsLogo.containerWidth - docsCrop.width) <= 1);
-      assert.ok(Math.abs(docsLogo.containerHeight - docsCrop.height - 8) <= 1);
+      assert.equal(docsCrop.height, viewport.width === 320 ? 21 : 26);
+      assert.equal(docsLogo.containerWidth, viewport.width === 320 ? 34 : 41);
+      assert.equal(docsLogo.containerHeight, viewport.width === 320 ? 36 : 42);
       assert.ok(docsLogo.bothEdgesClickable);
       await docsLogoLink.click();
       await page.waitForURL(origin.href);

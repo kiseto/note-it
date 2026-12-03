@@ -25,10 +25,10 @@ export function PublicHeader() {
         <Link
           href="/"
           aria-label="Note It! home"
-          className="inline-flex shrink-0 items-center rounded-md py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex min-h-9 min-w-[34px] shrink-0 items-center rounded-md py-1 sm:min-h-[42px] sm:min-w-[41px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <BrandMark
-            className="h-[28px] sm:h-[34px]"
+            className="h-[21px] sm:h-[26px]"
             imageClassName="public-logo opacity-95"
           />
         </Link>

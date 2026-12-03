@@ -1067,9 +1067,9 @@ export function NoteCanvas({
         }}
       >
         <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-4">
-          <h1 className="flex shrink-0 items-center sm:min-h-8">
+          <h1 className="flex min-h-7 shrink-0 items-center sm:min-h-8">
             <WorkspaceBrandLogo
-              className="h-7 sm:h-[31px]"
+              className="h-[21px] sm:h-[23px]"
               imageClassName="invert opacity-95 pointer-events-none"
             />
           </h1>

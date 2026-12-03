@@ -382,6 +382,7 @@ for (const width of [320, 800]) {
           headerHeight: headerEl.getBoundingClientRect().height,
           brandFit: brandFrame?.getAttribute("data-brand-mark-fit"),
           brandFrameHeight: brandFrame?.getBoundingClientRect().height ?? 0,
+          heroFrameHeight: hero.querySelector('[data-hero-wordmark] [data-slot="brand-logo"]')?.getBoundingClientRect().height ?? 0,
           siteBgSize: siteStyle.backgroundSize,
           phaseDeltaY: ((heroOffset - bgPosY) % 24 + 24) % 24,
           footerBorderTop: getComputedStyle(footer).borderTopWidth,
@@ -391,7 +392,8 @@ for (const width of [320, 800]) {
       });
       assert.equal(landingLayout.headerHeight, 61);
       assert.equal(landingLayout.brandFit, "tight");
-      assert.ok(landingLayout.brandFrameHeight >= (width === 320 ? 28 : 34));
+      assert.equal(landingLayout.brandFrameHeight, width === 320 ? 21 : 26);
+      assert.equal(landingLayout.heroFrameHeight, width === 320 ? 48 : 78);
       assert.equal(landingLayout.siteBgSize, "24px 24px");
       assert.ok(Math.min(landingLayout.phaseDeltaY, 24 - landingLayout.phaseDeltaY) < 0.5);
       assert.equal(landingLayout.footerBorderTop, "1px");
@@ -873,7 +875,7 @@ for (const colorScheme of ["dark", "light"]) {
       assert.equal(brandAndHeroCheck.navFit, "tight");
       assert.equal(brandAndHeroCheck.navSrc, "/note-it-favicon.svg");
       assert.equal(brandAndHeroCheck.navComplete, true);
-      assert.ok(brandAndHeroCheck.navFrameHeight >= 32, `Expected desktop compact mark frame >= 32px, got ${brandAndHeroCheck.navFrameHeight}`);
+      assert.equal(brandAndHeroCheck.navFrameHeight, 26);
       assert.ok(
         Math.abs(brandAndHeroCheck.navImgRatio - brandAndHeroCheck.navNaturalRatio) < 0.05,
         `Landing navbar mark proportions distorted: ${brandAndHeroCheck.navImgRatio} vs ${brandAndHeroCheck.navNaturalRatio}`
@@ -889,8 +891,8 @@ for (const colorScheme of ["dark", "light"]) {
         `Landing hero wordmark proportions distorted: ${brandAndHeroCheck.heroImgRatio} vs ${brandAndHeroCheck.heroNaturalRatio}`
       );
       assert.ok(
-        brandAndHeroCheck.heroFrameHeight >= 96 && brandAndHeroCheck.heroFrameWidth >= 260,
-        `Expected prominent hero wordmark on desktop, got ${brandAndHeroCheck.heroFrameWidth}x${brandAndHeroCheck.heroFrameHeight}`
+        brandAndHeroCheck.heroFrameHeight === 78 && brandAndHeroCheck.heroFrameWidth >= 215 && brandAndHeroCheck.heroFrameWidth <= 220,
+        `Unexpected desktop hero wordmark dimensions, got ${brandAndHeroCheck.heroFrameWidth}x${brandAndHeroCheck.heroFrameHeight}`
       );
       assert.ok(
         brandAndHeroCheck.heroGapToH1 >= 24,
