@@ -101,6 +101,7 @@ import {
   NotesBackupDialog,
   type BackupRestoreRefreshResult,
 } from "./notes-backup-dialog";
+import { NoteStatusIcon } from "./note-status-icon";
 import { NOTE_COLOR_THEMES, NOTE_STATUS_META } from "./note-theme";
 import { cn } from "@/lib/utils";
 
@@ -192,9 +193,14 @@ function isInteractiveGestureTarget(target: EventTarget | null): boolean {
   );
 }
 
-function isScrollableTextarea(target: EventTarget | null): boolean {
+function shouldDeferWheelToTextarea(event: WheelEvent): boolean {
+  if (event.ctrlKey || event.metaKey) return false;
+  const target = event.target;
   if (!(target instanceof HTMLTextAreaElement)) return false;
-  return target.scrollHeight > target.clientHeight;
+  return (
+    target.scrollHeight > target.clientHeight + 1 ||
+    target.scrollWidth > target.clientWidth + 1
+  );
 }
 
 function isEditableContextTarget(target: EventTarget | null): boolean {
@@ -442,7 +448,7 @@ export function NoteCanvas({
     if (!el || viewMode !== "canvas") return;
 
     const handleWheel = (event: WheelEvent) => {
-      if (isScrollableTextarea(event.target)) return;
+      if (shouldDeferWheelToTextarea(event)) return;
       event.preventDefault();
       if (gestureOwnerRef.current.kind === "note") return;
 
@@ -1267,7 +1273,7 @@ export function NoteCanvas({
                 "overflow-clip touch-none select-none bg-[var(--workspace-bg)]",
                 isCanvasPanning ? "cursor-grabbing" : "cursor-grab"
               )
-            : "note-canvas-surface overflow-y-auto overflow-x-hidden scrollbar-hidden"
+            : "note-canvas-surface workspace-scrollbar overflow-y-auto overflow-x-hidden overscroll-contain"
         )}
       >
         {/* Floating status & recovery banners (never shift canvas layout or block notes underneath) */}
@@ -1532,7 +1538,7 @@ export function NoteCanvas({
             data-canvas-hud="true"
             data-testid="canvas-coords-indicator"
             aria-label="Canvas coordinates"
-            className="pointer-events-none absolute left-3 bottom-[calc(3.75rem+env(safe-area-inset-bottom,0px))] sm:left-4 md:bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] z-20 inline-flex items-center gap-1.5 rounded-xl border border-white/12 px-2.5 py-1.5 font-mono text-[11px] font-medium tabular-nums text-foreground/90 shadow-lg backdrop-blur-md select-none"
+            className="pointer-events-none absolute left-3 bottom-[calc(3.75rem+env(safe-area-inset-bottom,0px))] sm:left-4 md:bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] z-20 inline-flex items-center gap-1.5 rounded-xl border border-white/12 px-2.5 py-1.5 font-mono text-[11px] font-medium tabular-nums text-foreground/90 shadow-sm backdrop-blur-md select-none"
             style={{ backgroundColor: "var(--workspace-chrome)" }}
           >
             <span className="text-muted-foreground">X</span>
@@ -1551,7 +1557,7 @@ export function NoteCanvas({
             data-canvas-hud="true"
             role="toolbar"
             aria-label="Canvas zoom and navigation controls"
-            className="absolute right-3 bottom-[calc(3.75rem+env(safe-area-inset-bottom,0px))] sm:right-4 md:bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] z-20 inline-flex items-center gap-1 rounded-xl border border-white/12 px-1.5 py-1 shadow-lg backdrop-blur-md"
+            className="absolute right-3 bottom-[calc(3.75rem+env(safe-area-inset-bottom,0px))] sm:right-4 md:bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] z-20 inline-flex items-center gap-1 rounded-xl border border-white/12 px-1.5 py-1 shadow-sm backdrop-blur-md"
             style={{ backgroundColor: "var(--workspace-chrome)" }}
           >
             <Button
@@ -1775,7 +1781,12 @@ export function NoteCanvas({
                           closeOnClick
                           disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
                         >
-                          {NOTE_STATUS_META[statusId].label}
+                          <NoteStatusIcon
+                            status={statusId}
+                            className="size-3.5"
+                            checkColor="var(--popover)"
+                          />
+                          <span>{NOTE_STATUS_META[statusId].label}</span>
                         </ContextMenuRadioItem>
                       ))}
                     </ContextMenuRadioGroup>

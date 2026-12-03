@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import {
+  ChevronDown,
   GripHorizontal,
   LayoutGrid,
   List,
@@ -17,11 +18,13 @@ import {
   type NoteColor,
   type NoteStatus,
 } from "@/lib/contracts/notes";
+import { NoteStatusIcon } from "@/components/notes/note-status-icon";
 import {
   NOTE_COLOR_THEMES,
   NOTE_STATUS_META,
   nextNoteStatus,
 } from "@/components/notes/note-theme";
+import { WorkspaceBrandLogo } from "@/components/notes/workspace-brand-logo";
 import { ClickSpark, type ClickSparkHandle } from "@/components/public/click-spark";
 import { cn } from "@/lib/utils";
 
@@ -112,6 +115,7 @@ export function WorkspaceShowcase() {
     null
   );
   const [zoom, setZoom] = React.useState(1);
+  const [toolbarCollapsed, setToolbarCollapsed] = React.useState(false);
   const [pointerWorld, setPointerWorld] = React.useState<{ x: number; y: number }>({
     x: WORLD_OFFSET_X + 460,
     y: WORLD_OFFSET_Y + 220,
@@ -168,8 +172,8 @@ export function WorkspaceShowcase() {
   ));
   const maxXForStage = Math.max(12, Math.floor(stageWidth / zoom - noteWidth - 12));
   const maxYForStage = Math.max(
-    24,
-    Math.floor(DEMO_STAGE_HEIGHT / zoom - DEMO_NOTE_MIN_HEIGHT - 12)
+    16,
+    Math.floor(DEMO_STAGE_HEIGHT / zoom - DEMO_NOTE_MIN_HEIGHT - 56)
   );
 
   const bringToFront = React.useCallback((id: string) => {
@@ -306,7 +310,7 @@ export function WorkspaceShowcase() {
 
     const dx = (e.clientX - drag.startClientX) / zoom;
     const dy = (e.clientY - drag.startClientY) / zoom;
-    const maxY = Math.max(12, Math.floor(DEMO_STAGE_HEIGHT / zoom - drag.noteHeight - 12));
+    const maxY = Math.max(12, Math.floor(DEMO_STAGE_HEIGHT / zoom - drag.noteHeight - 52));
     const nextX = Math.round(clamp(drag.originX + dx, 12, maxXForStage));
     const nextY = Math.round(clamp(drag.originY + dy, 12, maxY));
 
@@ -416,7 +420,7 @@ export function WorkspaceShowcase() {
             color: "#f4f4f6",
           }}
         >
-        {/* Mock workspace chrome mirroring real NoteCanvas header */}
+        {/* Mock workspace chrome mirroring revised NoteCanvas header */}
         <div
           data-preview-toolbar=""
           className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2.5 sm:px-4"
@@ -425,39 +429,14 @@ export function WorkspaceShowcase() {
             borderColor: "rgba(255, 255, 255, 0.09)",
           }}
         >
-          <div className="flex items-center gap-1.5" aria-hidden="true">
-            <span className="size-2.5 rounded-full bg-white/15" />
-            <span className="size-2.5 rounded-full bg-white/15" />
-            <span className="size-2.5 rounded-full bg-white/15" />
+          <div className="flex min-w-0 items-center gap-2">
+            <WorkspaceBrandLogo
+              className="h-5 sm:h-6"
+              imageClassName="invert opacity-95 pointer-events-none"
+            />
           </div>
 
-          <div className="flex flex-wrap items-center gap-1 sm:flex-nowrap sm:gap-2">
-            {/* Quick color dots */}
-            <div
-              className="hidden items-center gap-1 rounded-lg border border-white/10 bg-black/25 px-1.5 py-1 md:flex"
-              aria-label="Add demo note by color"
-            >
-              {NOTE_COLORS.map((color) => {
-                const theme = NOTE_COLOR_THEMES[color];
-                return (
-                  <button
-                    key={color}
-                    type="button"
-                    disabled={!canAddMore}
-                    onClick={(event) => handleAddNote(color, event)}
-                    title={
-                      canAddMore
-                        ? `Add ${theme.label.toLowerCase()} demo note`
-                        : `Preview limit (${MAX_DEMO_NOTES} notes)`
-                    }
-                    aria-label={`Add ${theme.label.toLowerCase()} demo note`}
-                    className="size-4.5 rounded-full border border-black/30 transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF0B8] disabled:cursor-not-allowed disabled:opacity-40"
-                    style={{ backgroundColor: theme.swatch }}
-                  />
-                );
-              })}
-            </div>
-
+          <div className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2">
             {/* Canvas / List toggle */}
             <div
               role="group"
@@ -504,16 +483,6 @@ export function WorkspaceShowcase() {
               <RotateCcw className="size-3" aria-hidden="true" />
               <span className="hidden sm:inline">Reset</span>
             </button>
-
-            <button
-              type="button"
-              disabled={!canAddMore}
-              onClick={(event) => handleAddNote(undefined, event)}
-              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-[#F5E9B8] px-2 text-xs whitespace-nowrap sm:px-2.5 font-medium text-[#1c1a12] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF0B8] disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              <Plus className="size-3.5" aria-hidden="true" />
-              <span>New note</span>
-            </button>
           </div>
         </div>
 
@@ -530,7 +499,7 @@ export function WorkspaceShowcase() {
             "note-canvas-surface relative w-full",
             viewMode === "canvas"
               ? "overflow-hidden select-none"
-              : "min-h-[340px] p-4 sm:p-6"
+              : "min-h-[340px] p-4 pb-16 sm:p-6 sm:pb-16"
           )}
           style={{
             height: viewMode === "canvas" ? `${DEMO_STAGE_HEIGHT}px` : undefined,
@@ -655,6 +624,7 @@ export function WorkspaceShowcase() {
                           <button
                             type="button"
                             data-clickable="true"
+                            data-note-status={note.status}
                             onClick={(e) => {
                               e.stopPropagation();
                               updateNote(note.id, {
@@ -662,17 +632,13 @@ export function WorkspaceShowcase() {
                               });
                             }}
                             aria-label={`Status: ${statusMeta.label}. Click to cycle status.`}
-                            className={cn(
-                              "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50",
-                              statusMeta.badgeClass
-                            )}
+                            className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors hover:bg-black/8 active:bg-black/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50"
+                            style={{ color: theme.inkVar }}
                           >
-                            <span
-                              className={cn(
-                                "size-1.5 shrink-0 rounded-full",
-                                statusMeta.dotClass
-                              )}
-                              aria-hidden="true"
+                            <NoteStatusIcon
+                              status={note.status}
+                              className="size-3.5"
+                              checkColor={theme.headerVar}
                             />
                             <span>{statusMeta.label}</span>
                           </button>
@@ -780,11 +746,12 @@ export function WorkspaceShowcase() {
                           placeholder="Jot down a task or thought…"
                           aria-label="Preview note content"
                           rows={3}
-                          className="-mx-1 w-full resize-none rounded bg-transparent px-1 py-0.5 text-xs leading-relaxed placeholder:text-[var(--note-muted)] placeholder:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35"
+                          className="note-scrollbar -mx-1 w-full resize-none overflow-y-auto overscroll-contain touch-pan-y break-words rounded bg-transparent px-1 py-0.5 text-xs leading-relaxed placeholder:text-[var(--note-muted)] placeholder:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35"
                           style={
                             {
                               color: theme.inkVar,
                               "--note-muted": theme.mutedVar,
+                              "--note-scrollbar-ink": theme.inkVar,
                             } as React.CSSProperties
                           }
                         />
@@ -796,9 +763,6 @@ export function WorkspaceShowcase() {
                         style={{ color: theme.mutedVar }}
                       >
                         <span>Preview only</span>
-                        <span className="tabular-nums">
-                          {WORLD_OFFSET_X + pos.x}, {WORLD_OFFSET_Y + pos.y}
-                        </span>
                       </div>
                     </div>
                   </article>
@@ -837,23 +801,20 @@ export function WorkspaceShowcase() {
                     >
                       <button
                         type="button"
+                        data-note-status={note.status}
                         onClick={() =>
                           updateNote(note.id, {
                             status: nextNoteStatus(note.status),
                           })
                         }
                         aria-label={`Status: ${statusMeta.label}. Click to cycle status.`}
-                        className={cn(
-                          "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50",
-                          statusMeta.badgeClass
-                        )}
+                        className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors hover:bg-black/8 active:bg-black/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50"
+                        style={{ color: theme.inkVar }}
                       >
-                        <span
-                          className={cn(
-                            "size-1.5 shrink-0 rounded-full",
-                            statusMeta.dotClass
-                          )}
-                          aria-hidden="true"
+                        <NoteStatusIcon
+                          status={note.status}
+                          className="size-3.5"
+                          checkColor={theme.headerVar}
                         />
                         <span>{statusMeta.label}</span>
                       </button>
@@ -948,11 +909,12 @@ export function WorkspaceShowcase() {
                         placeholder="Jot down a task or thought…"
                         aria-label="Preview note content"
                         rows={3}
-                        className="-mx-1 w-full resize-none rounded bg-transparent px-1 py-0.5 text-xs leading-relaxed placeholder:text-[var(--note-muted)] placeholder:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35"
+                        className="note-scrollbar -mx-1 w-full resize-none overflow-y-auto overscroll-contain touch-pan-y break-words rounded bg-transparent px-1 py-0.5 text-xs leading-relaxed placeholder:text-[var(--note-muted)] placeholder:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35"
                         style={
                           {
                             color: theme.inkVar,
                             "--note-muted": theme.mutedVar,
+                            "--note-scrollbar-ink": theme.inkVar,
                           } as React.CSSProperties
                         }
                       />
@@ -967,7 +929,7 @@ export function WorkspaceShowcase() {
           {viewMode === "canvas" && (
             <div
               aria-label="Preview canvas coordinates"
-              className="pointer-events-none absolute bottom-3 left-3 z-20 inline-flex items-center gap-1.5 rounded-xl border border-white/12 px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-white/85 shadow-lg backdrop-blur-md"
+              className="pointer-events-none absolute bottom-14 left-3 z-20 inline-flex items-center gap-1.5 rounded-xl border border-white/12 px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-white/85 shadow-sm backdrop-blur-md md:bottom-3"
               style={{ backgroundColor: "var(--pub-stage-chrome)" }}
             >
               <span className="text-white/50">X</span>
@@ -980,12 +942,118 @@ export function WorkspaceShowcase() {
             </div>
           )}
 
+          {/* Bottom-centered viewport-relative preview creation toolbar (expanded / compact) */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3">
+            <div
+              role="toolbar"
+              aria-label="Preview note creation toolbar"
+              data-preview-creation-toolbar=""
+              data-toolbar-state={toolbarCollapsed ? "collapsed" : "expanded"}
+              className="pointer-events-auto inline-flex h-9 max-w-full items-stretch overflow-hidden rounded-xl border border-white/12 shadow-sm backdrop-blur-md select-none"
+              style={{ backgroundColor: "var(--pub-stage-chrome)" }}
+            >
+              <button
+                type="button"
+                disabled={!canAddMore}
+                onClick={(event) => handleAddNote(undefined, event)}
+                aria-label="New note"
+                title={
+                  canAddMore
+                    ? "New note"
+                    : `Preview limit (${MAX_DEMO_NOTES} notes)`
+                }
+                className="inline-flex h-full shrink-0 items-center justify-center px-2.5 text-xs font-medium text-white transition-colors hover:bg-white/10 active:bg-white/14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#FAF0B8] disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Plus className="size-3.5 shrink-0" aria-hidden="true" />
+                {!toolbarCollapsed && (
+                  <span className="whitespace-nowrap pl-1.5 pr-0.5">
+                    New note
+                  </span>
+                )}
+              </button>
+
+              <span
+                aria-hidden="true"
+                data-preview-toolbar-divider="primary"
+                className="w-px shrink-0 self-stretch bg-white/12"
+              />
+
+              {!toolbarCollapsed && (
+                <>
+                  <div
+                    role="group"
+                    aria-label="Add demo note by color"
+                    className="flex h-full shrink-0 items-center gap-1.5 px-2.5"
+                  >
+                    {NOTE_COLORS.map((color) => {
+                      const theme = NOTE_COLOR_THEMES[color];
+                      return (
+                        <button
+                          key={color}
+                          type="button"
+                          disabled={!canAddMore}
+                          onClick={(event) => handleAddNote(color, event)}
+                          title={
+                            canAddMore
+                              ? `Add ${theme.label.toLowerCase()} demo note`
+                              : `Preview limit (${MAX_DEMO_NOTES} notes)`
+                          }
+                          aria-label={`Add ${theme.label.toLowerCase()} demo note`}
+                          data-preview-color-preset={color}
+                          className="inline-flex size-5.5 items-center justify-center rounded-full transition-transform hover:scale-110 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF0B8] disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <span
+                            className="size-4 rounded-full border border-black/30"
+                            style={{ backgroundColor: theme.swatch }}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <span
+                    aria-hidden="true"
+                    data-preview-toolbar-divider="secondary"
+                    className="w-px shrink-0 self-stretch bg-white/12"
+                  />
+                </>
+              )}
+
+              <button
+                type="button"
+                data-preview-toolbar-toggle=""
+                aria-expanded={!toolbarCollapsed}
+                aria-label={
+                  toolbarCollapsed
+                    ? "Expand preview toolbar"
+                    : "Collapse preview toolbar"
+                }
+                title={
+                  toolbarCollapsed
+                    ? "Expand preview toolbar"
+                    : "Collapse preview toolbar"
+                }
+                onClick={() => setToolbarCollapsed((prev) => !prev)}
+                className="inline-flex h-full w-8 shrink-0 items-center justify-center text-white/65 transition-colors hover:bg-white/10 hover:text-white active:bg-white/14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#FAF0B8]"
+              >
+                <ChevronDown
+                  className={cn(
+                    "size-3.5 shrink-0 transition-transform duration-200 motion-reduce:transition-none",
+                    toolbarCollapsed && "rotate-180"
+                  )}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
+          </div>
+
           {/* Bottom-right zoom & reset HUD (Canvas mode) */}
           {viewMode === "canvas" && (
             <div
               role="toolbar"
               aria-label="Preview zoom controls"
-              className="absolute right-3 bottom-3 z-20 inline-flex items-center gap-1 rounded-xl border border-white/12 px-1.5 py-1 shadow-lg backdrop-blur-md"
+              className="absolute right-3 bottom-14 z-20 inline-flex items-center gap-1 rounded-xl border border-white/12 px-1.5 py-1 shadow-sm backdrop-blur-md md:bottom-3"
               style={{ backgroundColor: "var(--pub-stage-chrome)" }}
             >
               <button
@@ -1014,7 +1082,7 @@ export function WorkspaceShowcase() {
               >
                 <Plus className="size-3.5" aria-hidden="true" />
               </button>
-              <span className="mx-0.5 h-3.5 w-px bg-white/12" aria-hidden="true" />
+              <span className="mx-0.5 -my-1 w-px self-stretch bg-white/12" aria-hidden="true" />
               <button
                 type="button"
                 aria-label="Reset preview layout"

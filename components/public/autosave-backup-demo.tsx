@@ -13,10 +13,12 @@ import {
   RotateCw,
   Upload,
 } from "lucide-react";
+import { NoteStatusIcon } from "@/components/notes/note-status-icon";
 import {
   NOTE_COLOR_THEMES,
   NOTE_STATUS_META,
 } from "@/components/notes/note-theme";
+import { WorkspaceBrandLogo } from "@/components/notes/workspace-brand-logo";
 import { useFeatureDemoPlayback } from "./feature-demo-showcase";
 import {
   AUTOSAVE_BACKUP_BEATS,
@@ -1411,6 +1413,10 @@ export function AutosaveBackupDemo() {
         style={{ backgroundColor: "var(--pub-stage-chrome)" }}
       >
         <div className="flex min-w-0 items-center gap-2">
+          <WorkspaceBrandLogo
+            className="h-3.5 sm:h-4"
+            imageClassName="invert opacity-95 pointer-events-none"
+          />
           <span
             ref={noteCountLabelRef}
             data-demo-note-count-label=""
@@ -1418,7 +1424,6 @@ export function AutosaveBackupDemo() {
           >
             3 notes
           </span>
-          <span className="h-3 w-px shrink-0 bg-white/12" />
           <span
             ref={saveStatusPillRef}
             data-demo-save-status-pill=""
@@ -1522,10 +1527,13 @@ export function AutosaveBackupDemo() {
             >
               <GripHorizontal className="size-3 shrink-0 opacity-55 sm:size-3.5" />
               <span
-                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[9px] font-medium sm:text-[9.5px] ${todoMeta.badgeClass}`}
+                className="inline-flex shrink-0 items-center gap-1 text-[9px] font-medium sm:text-[9.5px]"
+                style={{ color: yellowTheme.inkVar }}
               >
-                <span
-                  className={`size-1.5 shrink-0 rounded-full ${todoMeta.dotClass}`}
+                <NoteStatusIcon
+                  status="todo"
+                  className="size-3"
+                  checkColor={yellowTheme.headerVar}
                 />
                 <span>{todoMeta.label}</span>
               </span>
@@ -1579,10 +1587,13 @@ export function AutosaveBackupDemo() {
             >
               <GripHorizontal className="size-3 shrink-0 opacity-55 sm:size-3.5" />
               <span
-                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[9px] font-medium sm:text-[9.5px] ${inProgressMeta.badgeClass}`}
+                className="inline-flex shrink-0 items-center gap-1 text-[9px] font-medium sm:text-[9.5px]"
+                style={{ color: peachTheme.inkVar }}
               >
-                <span
-                  className={`size-1.5 shrink-0 rounded-full ${inProgressMeta.dotClass}`}
+                <NoteStatusIcon
+                  status="in_progress"
+                  className="size-3"
+                  checkColor={peachTheme.headerVar}
                 />
                 <span>{inProgressMeta.label}</span>
               </span>
@@ -1623,10 +1634,13 @@ export function AutosaveBackupDemo() {
             >
               <GripHorizontal className="size-3 shrink-0 opacity-55 sm:size-3.5" />
               <span
-                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[9px] font-medium sm:text-[9.5px] ${doneMeta.badgeClass}`}
+                className="inline-flex shrink-0 items-center gap-1 text-[9px] font-medium sm:text-[9.5px]"
+                style={{ color: sageTheme.inkVar }}
               >
-                <span
-                  className={`size-1.5 shrink-0 rounded-full ${doneMeta.dotClass}`}
+                <NoteStatusIcon
+                  status="done"
+                  className="size-3"
+                  checkColor={sageTheme.headerVar}
                 />
                 <span>{doneMeta.label}</span>
               </span>

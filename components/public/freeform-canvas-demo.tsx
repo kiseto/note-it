@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import gsap from "gsap";
 import { GripHorizontal } from "lucide-react";
+import { NoteStatusIcon } from "@/components/notes/note-status-icon";
 import {
   NOTE_COLOR_THEMES,
   NOTE_STATUS_META,
@@ -804,10 +805,15 @@ export function FreeformCanvasDemo() {
           >
             <GripHorizontal className="size-3.5 opacity-55" />
             <span
-              className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-[9.5px] font-medium ${todoMeta.badgeClass}`}
+              className="inline-flex items-center gap-1 text-[9.5px] font-medium"
+              style={{ color: yellowTheme.inkVar }}
             >
-              <span className={`size-1.5 rounded-full ${todoMeta.dotClass}`} />
-              {todoMeta.label}
+              <NoteStatusIcon
+                status="todo"
+                className="size-3"
+                checkColor={yellowTheme.headerVar}
+              />
+              <span>{todoMeta.label}</span>
             </span>
           </div>
           <div className="space-y-1 px-2.5 py-2 sm:px-3 sm:py-2.5">
@@ -855,12 +861,15 @@ export function FreeformCanvasDemo() {
                 className="size-3.5 opacity-55"
               />
               <span
-                className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-[9.5px] font-medium ${inProgressMeta.badgeClass}`}
+                className="inline-flex items-center gap-1 text-[9.5px] font-medium"
+                style={{ color: peachTheme.inkVar }}
               >
-                <span
-                  className={`size-1.5 rounded-full ${inProgressMeta.dotClass}`}
+                <NoteStatusIcon
+                  status="in_progress"
+                  className="size-3"
+                  checkColor={peachTheme.headerVar}
                 />
-                {inProgressMeta.label}
+                <span>{inProgressMeta.label}</span>
               </span>
             </div>
             <div className="space-y-1 px-2.5 py-2 sm:px-3 sm:py-2.5">
@@ -898,10 +907,15 @@ export function FreeformCanvasDemo() {
           >
             <GripHorizontal className="size-3.5 opacity-55" />
             <span
-              className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-px text-[9.5px] font-medium ${doneMeta.badgeClass}`}
+              className="inline-flex items-center gap-1 text-[9.5px] font-medium"
+              style={{ color: sageTheme.inkVar }}
             >
-              <span className={`size-1.5 rounded-full ${doneMeta.dotClass}`} />
-              {doneMeta.label}
+              <NoteStatusIcon
+                status="done"
+                className="size-3"
+                checkColor={sageTheme.headerVar}
+              />
+              <span>{doneMeta.label}</span>
             </span>
           </div>
           <div className="px-2.5 py-2 sm:px-3 sm:py-2.5">
@@ -1036,7 +1050,7 @@ export function FreeformCanvasDemo() {
       {/* Live coherent bottom-left world coordinate HUD */}
       <div
         data-demo-hud-coords=""
-        className="pointer-events-none absolute bottom-3 left-3 z-20 inline-flex items-center gap-1.5 rounded-xl border border-white/14 px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-white/90 shadow-lg backdrop-blur-md"
+        className="pointer-events-none absolute bottom-3 left-3 z-20 inline-flex items-center gap-1.5 rounded-xl border border-white/14 px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-white/90 shadow-sm backdrop-blur-md"
         style={{ backgroundColor: "var(--pub-stage-chrome)" }}
       >
         <span className="text-white/55">X</span>
@@ -1053,7 +1067,7 @@ export function FreeformCanvasDemo() {
       {/* Live coherent bottom-right zoom HUD */}
       <div
         data-demo-hud-zoom-pill=""
-        className="pointer-events-none absolute right-3 bottom-3 z-20 inline-flex items-center gap-1.5 rounded-xl border border-white/14 px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-white/90 shadow-lg backdrop-blur-md"
+        className="pointer-events-none absolute right-3 bottom-3 z-20 inline-flex items-center gap-1.5 rounded-xl border border-white/14 px-2.5 py-1 font-mono text-[11px] font-medium tabular-nums text-white/90 shadow-sm backdrop-blur-md"
         style={{ backgroundColor: "var(--pub-stage-chrome)" }}
       >
         <span className="hidden text-white/60 sm:inline">4096×4096</span>

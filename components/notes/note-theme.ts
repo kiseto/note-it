@@ -58,8 +58,6 @@ export interface NoteStatusMeta {
   id: NoteStatus;
   label: string;
   shortLabel: string;
-  dotClass: string;
-  badgeClass: string;
 }
 
 export const NOTE_STATUS_META: Record<NoteStatus, NoteStatusMeta> = {
@@ -67,22 +65,16 @@ export const NOTE_STATUS_META: Record<NoteStatus, NoteStatusMeta> = {
     id: "todo",
     label: "To do",
     shortLabel: "To do",
-    dotClass: "bg-stone-700",
-    badgeClass: "bg-black/8 text-black/80 border-black/12",
   },
   in_progress: {
     id: "in_progress",
     label: "In progress",
     shortLabel: "Doing",
-    dotClass: "bg-amber-800",
-    badgeClass: "bg-amber-950/12 text-amber-950 border-amber-950/20",
   },
   done: {
     id: "done",
     label: "Done",
     shortLabel: "Done",
-    dotClass: "bg-emerald-800",
-    badgeClass: "bg-emerald-950/12 text-emerald-950 border-emerald-950/20",
   },
 };
 

@@ -73,6 +73,10 @@ async function measureCardContrastAndRadii(locator) {
     const headerStyle = getComputedStyle(header);
     const statusBtn = header.querySelector('button[aria-label^="Status:"]');
     const statusStyle = getComputedStyle(statusBtn);
+    const headerBg = compositeCssColors([
+      { color: shellStyle.backgroundColor },
+      { color: headerStyle.backgroundColor },
+    ]);
     const pillBg = compositeCssColors([
       { color: shellStyle.backgroundColor },
       { color: headerStyle.backgroundColor },
@@ -83,11 +87,19 @@ async function measureCardContrastAndRadii(locator) {
       { color: statusStyle.color },
     ]);
 
-    const dot = statusBtn.querySelector("span");
-    const dotOnPill = compositeCssColors([
-      { color: `rgb(${pillBg.join(",")})` },
-      { color: getComputedStyle(dot).backgroundColor },
+    const statusIcon = statusBtn.querySelector("svg[data-status-icon]");
+    const statusIconColor = statusIcon ? getComputedStyle(statusIcon).color : statusStyle.color;
+    const iconFg = compositeCssColors([
+      { color: `rgb(${headerBg.join(",")})` },
+      { color: statusIconColor },
     ]);
+    const checkPath = statusIcon?.querySelector('[data-status-part="check"]');
+    const checkContrast = checkPath
+      ? contrast(
+          compositeCssColors([{ color: getComputedStyle(checkPath).stroke }]),
+          iconFg,
+        )
+      : null;
 
     const textarea = article.querySelector("textarea");
     const placeholderStyle = getComputedStyle(textarea, "::placeholder");
@@ -124,8 +136,11 @@ async function measureCardContrastAndRadii(locator) {
 
     return {
       placeholderContrast: contrast(phFg, paperRgb),
-      statusDotContrast: contrast(dotOnPill, pillBg),
-      statusLabelContrast: contrast(statusTextFg, pillBg),
+      statusIconContrast: contrast(iconFg, headerBg),
+      statusLabelContrast: contrast(statusTextFg, headerBg),
+      statusCheckContrast: checkContrast,
+      statusBg: statusStyle.backgroundColor,
+      statusBorderWidth: parseFloat(statusStyle.borderTopWidth || "0"),
       statusText: statusBtn.textContent.trim(),
       footerContrasts,
       outerTopRadius,
@@ -206,19 +221,21 @@ test("workspace: placeholder, footer, in-progress dot contrast, inner radii, men
         const card = page.locator(`article[data-note-color="${color}"]`).first();
         const m = await measureCardContrastAndRadii(card);
         assert.equal(m.statusText, "In progress");
+        assert.equal(m.statusBg, "rgba(0, 0, 0, 0)");
+        assert.equal(m.statusBorderWidth, 0);
         assert.ok(
           m.placeholderContrast >= 4.5,
           `${viewLabel} ${color} body placeholder contrast ${m.placeholderContrast.toFixed(2)} < 4.5`,
         );
         assert.ok(
-          m.statusDotContrast >= 3.0,
-          `${viewLabel} ${color} in-progress dot contrast ${m.statusDotContrast.toFixed(2)} < 3.0`,
+          m.statusIconContrast >= 4.5,
+          `${viewLabel} ${color} status icon contrast ${m.statusIconContrast.toFixed(2)} < 4.5`,
         );
         assert.ok(
           m.statusLabelContrast >= 4.5,
-          `${viewLabel} ${color} in-progress label contrast ${m.statusLabelContrast.toFixed(2)} < 4.5`,
+          `${viewLabel} ${color} status label contrast ${m.statusLabelContrast.toFixed(2)} < 4.5`,
         );
-        assert.ok(m.footerContrasts.length >= 2, `${viewLabel} ${color} expected timestamp and coords in footer`);
+        assert.equal(m.footerContrasts.length, 1, `${viewLabel} ${color} expected timestamp only (no coords) in footer`);
         for (const item of m.footerContrasts) {
           assert.ok(
             item.contrast >= 4.5,
@@ -251,15 +268,23 @@ test("workspace: placeholder, footer, in-progress dot contrast, inner radii, men
     await grip.focus();
     const focusedLabel = await page.locator(":focus").getAttribute("aria-label");
     assert.match(focusedLabel ?? "", /^Move note/);
-    const coordsBefore = await topCard.locator("span.tabular-nums").textContent();
+    assert.equal(await topCard.locator("span.tabular-nums").count(), 0);
+    const coordsBefore = await topCard.evaluate((el) => {
+      const m = new DOMMatrix(getComputedStyle(el).transform);
+      return [Math.round(m.m41), Math.round(m.m42)];
+    });
     const gripBox = await grip.boundingBox();
     await page.mouse.move(gripBox.x + gripBox.width / 2, gripBox.y + gripBox.height / 2);
     await page.mouse.down();
     await page.mouse.move(gripBox.x + gripBox.width / 2 + 50, gripBox.y + gripBox.height / 2 + 30, { steps: 6 });
     await page.mouse.up();
     await page.waitForFunction(
-      (prev) =>
-        document.querySelector('article[data-note-color="lavender"] span.tabular-nums')?.textContent !== prev,
+      ([prevX, prevY]) => {
+        const el = document.querySelector('article[data-note-color="lavender"]');
+        if (!el) return false;
+        const m = new DOMMatrix(getComputedStyle(el).transform);
+        return Math.round(m.m41) !== prevX || Math.round(m.m42) !== prevY;
+      },
       coordsBefore,
     );
   } finally {
@@ -293,13 +318,24 @@ test("landing interactive demo: contrast and derived inner radii in Canvas and L
       }
       assert.equal((await statusBtn.textContent())?.trim(), "In progress");
     }
+    // Move pointer off the last clicked status button so hover transition settles before resting measurement
+    await page.mouse.move(0, 0);
+    await page.waitForFunction(() => {
+      const region = document.querySelector('section[aria-label="Interactive sticky-note workspace preview"]');
+      if (!region) return false;
+      return [...region.querySelectorAll('button[aria-label^="Status:"]')].every(
+        (btn) => getComputedStyle(btn).backgroundColor === "rgba(0, 0, 0, 0)",
+      );
+    });
 
-    // Check Canvas view (header + footer radii, placeholder, footer, dot contrast)
+    // Check Canvas view (header + footer radii, placeholder, footer, unified status icon contrast)
     for (let i = 0; i < 4; i++) {
       const m = await measureCardContrastAndRadii(cards.nth(i));
+      assert.equal(m.statusBg, "rgba(0, 0, 0, 0)");
+      assert.equal(m.statusBorderWidth, 0);
       assert.ok(m.placeholderContrast >= 4.5, `Demo canvas card ${i} placeholder ${m.placeholderContrast.toFixed(2)}`);
-      assert.ok(m.statusDotContrast >= 3.0, `Demo canvas card ${i} dot ${m.statusDotContrast.toFixed(2)}`);
-      assert.ok(m.footerContrasts.length >= 2, `Demo canvas card ${i} missing footer text`);
+      assert.ok(m.statusIconContrast >= 4.5, `Demo canvas card ${i} status icon ${m.statusIconContrast.toFixed(2)}`);
+      assert.equal(m.footerContrasts.length, 1, `Demo canvas card ${i} expected Preview only without footer coords`);
       for (const item of m.footerContrasts) {
         assert.ok(item.contrast >= 4.5, `Demo canvas card ${i} footer "${item.text}" ${item.contrast.toFixed(2)}`);
       }
@@ -311,12 +347,14 @@ test("landing interactive demo: contrast and derived inner radii in Canvas and L
       assert.ok(Math.abs(m.footerBottomRight - expectedInnerBottom) <= 0.25);
     }
 
-    // Check List view (header radii, placeholder, dot contrast)
+    // Check List view (header radii, placeholder, unified status icon contrast)
     await preview.getByRole("button", { name: "List", exact: true }).click();
     for (let i = 0; i < 4; i++) {
       const m = await measureCardContrastAndRadii(cards.nth(i));
+      assert.equal(m.statusBg, "rgba(0, 0, 0, 0)");
+      assert.equal(m.statusBorderWidth, 0);
       assert.ok(m.placeholderContrast >= 4.5, `Demo list card ${i} placeholder ${m.placeholderContrast.toFixed(2)}`);
-      assert.ok(m.statusDotContrast >= 3.0, `Demo list card ${i} dot ${m.statusDotContrast.toFixed(2)}`);
+      assert.ok(m.statusIconContrast >= 4.5, `Demo list card ${i} status icon ${m.statusIconContrast.toFixed(2)}`);
       const expectedInnerTop = m.outerTopRadius - m.borderWidth;
       assert.ok(Math.abs(m.headerTopLeft - expectedInnerTop) <= 0.25);
       assert.ok(Math.abs(m.headerTopRight - expectedInnerTop) <= 0.25);

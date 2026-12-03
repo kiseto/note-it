@@ -36,6 +36,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { SaveStatus } from "@/components/shared/save-status";
 import { NoteColorPicker } from "./note-color-picker";
 import { resolveNoteEditorDraft, type NoteEditorDraft } from "./note-editor-draft";
+import { NoteStatusIcon } from "./note-status-icon";
 import { NOTE_COLOR_THEMES, NOTE_STATUS_META } from "./note-theme";
 import { TextEditContextMenu } from "./text-edit-context-menu";
 import { cn } from "@/lib/utils";
@@ -140,7 +141,7 @@ function NoteEditorDialogBody({
   };
 
   return (
-    <DialogContent className="sm:max-w-lg max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto scrollbar-hidden border-white/12 bg-popover p-0">
+    <DialogContent className="workspace-scrollbar sm:max-w-lg max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto overscroll-contain border-white/12 bg-popover p-0">
         <div
           className="h-2 w-full shrink-0"
           style={{ backgroundColor: colorTheme.swatch }}
@@ -231,7 +232,7 @@ function NoteEditorDialogBody({
                 placeholder="Write a reminder, checklist, or quick thought…"
                 rows={5}
                 aria-invalid={contentTooLong || Boolean(error?.fieldErrors?.content)}
-                className="min-h-28 min-w-0 resize-y"
+                className="workspace-scrollbar min-h-28 max-h-60 min-w-0 resize-y overflow-y-auto overscroll-contain break-words"
               />
               {(contentTooLong || error?.fieldErrors?.content) && (
                 <p className="text-xs text-red-400">
@@ -262,12 +263,17 @@ function NoteEditorDialogBody({
                         key={statusId}
                         type="button"
                         size="xs"
-                        variant={active ? "default" : "outline"}
+                        variant="ghost"
+                        className="text-foreground [&[aria-checked=true]>span]:underline [&[aria-checked=true]>span]:underline-offset-3"
                         role="radio"
                         aria-checked={active}
                         onClick={() => handleStatusChange(statusId)}
                       >
-                        {meta.label}
+                        <NoteStatusIcon
+                          status={statusId}
+                          className="size-3.5"
+                        />
+                        <span>{meta.label}</span>
                       </Button>
                     );
                   })}

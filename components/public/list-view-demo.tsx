@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import gsap from "gsap";
 import { GripHorizontal, LayoutGrid, List } from "lucide-react";
+import { NoteStatusIcon } from "@/components/notes/note-status-icon";
 import {
   NOTE_COLOR_THEMES,
   NOTE_STATUS_META,
@@ -46,22 +47,6 @@ interface ListTimelineState {
   ringOpacity: number;
 }
 
-const TODO_STYLE = {
-  bg: "rgba(0, 0, 0, 0.08)",
-  border: "rgba(0, 0, 0, 0.12)",
-  color: "rgba(0, 0, 0, 0.8)",
-  dot: "#44403c", // stone-700
-  label: NOTE_STATUS_META.todo.label,
-} as const;
-
-const IN_PROGRESS_STYLE = {
-  bg: "rgba(69, 26, 3, 0.12)",
-  border: "rgba(69, 26, 3, 0.2)",
-  color: "#451a03", // amber-950
-  dot: "#92400e", // amber-800
-  label: NOTE_STATUS_META.in_progress.label,
-} as const;
-
 /**
  * Prominent GSAP-choreographed List View demonstration for the landing page
  * "What you can do" editorial section. Renders a complete static List view in
@@ -89,7 +74,8 @@ export function ListViewDemo() {
   const caretRef = useRef<HTMLSpanElement | null>(null);
 
   const yellowStatusPillRef = useRef<HTMLSpanElement | null>(null);
-  const yellowStatusDotRef = useRef<HTMLSpanElement | null>(null);
+  const yellowStatusIconRef = useRef<SVGSVGElement | null>(null);
+  const yellowStatusHalfFillRef = useRef<SVGPathElement | null>(null);
   const yellowStatusLabelRef = useRef<HTMLSpanElement | null>(null);
 
 
@@ -124,7 +110,8 @@ export function ListViewDemo() {
     const yellowBodyText = yellowBodyTextRef.current;
     const caret = caretRef.current;
     const yellowStatusPill = yellowStatusPillRef.current;
-    const yellowStatusDot = yellowStatusDotRef.current;
+    const yellowStatusIcon = yellowStatusIconRef.current;
+    const yellowStatusHalfFill = yellowStatusHalfFillRef.current;
     const yellowStatusLabel = yellowStatusLabelRef.current;
     const cursor = cursorRef.current;
     const cursorVisual = cursorVisualRef.current;
@@ -146,7 +133,8 @@ export function ListViewDemo() {
       !yellowBodyText ||
       !caret ||
       !yellowStatusPill ||
-      !yellowStatusDot ||
+      !yellowStatusIcon ||
+      !yellowStatusHalfFill ||
       !yellowStatusLabel ||
       !cursor ||
       !cursorVisual ||
@@ -196,13 +184,10 @@ export function ListViewDemo() {
     const applyYellowStatus = (status: "todo" | "in_progress") => {
       if (status === lastStatus) return;
       lastStatus = status;
-      const spec = status === "in_progress" ? IN_PROGRESS_STYLE : TODO_STYLE;
       yellowStatusPill.dataset.demoStatusBadge = status;
-      yellowStatusPill.style.backgroundColor = spec.bg;
-      yellowStatusPill.style.borderColor = spec.border;
-      yellowStatusPill.style.color = spec.color;
-      yellowStatusDot.style.backgroundColor = spec.dot;
-      yellowStatusLabel.textContent = spec.label;
+      yellowStatusIcon.dataset.statusIcon = status;
+      yellowStatusHalfFill.style.opacity = status === "in_progress" ? "1" : "0";
+      yellowStatusLabel.textContent = NOTE_STATUS_META[status].label;
       board.dataset.demoYellowStatus = status;
     };
 
@@ -888,19 +873,37 @@ export function ListViewDemo() {
               <span
                 ref={yellowStatusPillRef}
                 data-demo-status-badge="todo"
-                className="inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[9.5px] font-medium"
-                style={{
-                  backgroundColor: TODO_STYLE.bg,
-                  borderColor: TODO_STYLE.border,
-                  color: TODO_STYLE.color,
-                }}
+                className="inline-flex shrink-0 items-center gap-1 text-[9.5px] font-medium"
+                style={{ color: yellowTheme.inkVar }}
               >
-                <span
-                  ref={yellowStatusDotRef}
-                  className="size-1.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: TODO_STYLE.dot }}
-                />
-                <span ref={yellowStatusLabelRef}>{TODO_STYLE.label}</span>
+                <svg
+                  ref={yellowStatusIconRef}
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                  focusable="false"
+                  data-status-icon="todo"
+                  className="size-3 shrink-0"
+                >
+                  <path
+                    ref={yellowStatusHalfFillRef}
+                    d="M 8 2 A 6 6 0 0 0 8 14 Z"
+                    fill="currentColor"
+                    data-status-part="half-fill"
+                    style={{ opacity: 0 }}
+                  />
+                  <circle
+                    cx="8"
+                    cy="8"
+                    r="6"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    fill="none"
+                  />
+                </svg>
+                <span ref={yellowStatusLabelRef}>
+                  {NOTE_STATUS_META.todo.label}
+                </span>
               </span>
             </div>
             <div className="flex min-h-0 flex-1 flex-col justify-center gap-0.5 px-2.5 py-1.5 sm:px-3 sm:py-2">
@@ -950,10 +953,13 @@ export function ListViewDemo() {
             >
               <GripHorizontal className="size-3.5 shrink-0 opacity-55" />
               <span
-                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[9.5px] font-medium ${inProgressMeta.badgeClass}`}
+                className="inline-flex shrink-0 items-center gap-1 text-[9.5px] font-medium"
+                style={{ color: peachTheme.inkVar }}
               >
-                <span
-                  className={`size-1.5 shrink-0 rounded-full ${inProgressMeta.dotClass}`}
+                <NoteStatusIcon
+                  status="in_progress"
+                  className="size-3"
+                  checkColor={peachTheme.headerVar}
                 />
                 <span>{inProgressMeta.label}</span>
               </span>
@@ -992,10 +998,13 @@ export function ListViewDemo() {
             >
               <GripHorizontal className="size-3.5 shrink-0 opacity-55" />
               <span
-                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[9.5px] font-medium ${doneMeta.badgeClass}`}
+                className="inline-flex shrink-0 items-center gap-1 text-[9.5px] font-medium"
+                style={{ color: sageTheme.inkVar }}
               >
-                <span
-                  className={`size-1.5 shrink-0 rounded-full ${doneMeta.dotClass}`}
+                <NoteStatusIcon
+                  status="done"
+                  className="size-3"
+                  checkColor={sageTheme.headerVar}
                 />
                 <span>{doneMeta.label}</span>
               </span>

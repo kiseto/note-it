@@ -16,8 +16,58 @@ after(async () => {
   await browser?.close();
 });
 
-function parseCoords(text) {
-  return text.split(",").map((part) => Number(part.trim()));
+async function readCardCanvasCoords(card) {
+  return card.evaluate((el) => {
+    const matrix = new DOMMatrix(getComputedStyle(el).transform);
+    return [Math.round(matrix.m41), Math.round(matrix.m42)];
+  });
+}
+
+async function readPersistedNoteCoords(page, id) {
+  return page.evaluate((noteId) => {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open("note-it");
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction("notes", "readonly");
+        const getReq = tx.objectStore("notes").get(noteId);
+        getReq.onerror = () => {
+          db.close();
+          reject(getReq.error);
+        };
+        getReq.onsuccess = () => {
+          const note = getReq.result;
+          db.close();
+          resolve(note ? [note.x, note.y] : null);
+        };
+      };
+    });
+  }, id);
+}
+
+async function waitForCardCoordsChange(page, noteId, prevX, prevY) {
+  await page.waitForFunction(
+    ({ id, x, y }) => {
+      const el = document.querySelector(`article[data-note-id="${id}"]`);
+      if (!el) return false;
+      const m = new DOMMatrix(getComputedStyle(el).transform);
+      return Math.round(m.m41) !== x || Math.round(m.m42) !== y;
+    },
+    { id: noteId, x: prevX, y: prevY },
+  );
+}
+
+async function waitForCardCoords(page, noteId, targetX, targetY) {
+  await page.waitForFunction(
+    ({ id, x, y }) => {
+      const el = document.querySelector(`article[data-note-id="${id}"]`);
+      if (!el) return false;
+      const m = new DOMMatrix(getComputedStyle(el).transform);
+      return Math.round(m.m41) === x && Math.round(m.m42) === y;
+    },
+    { id: noteId, x: targetX, y: targetY },
+  );
 }
 
 async function openSettingsItem(page, name) {
@@ -50,28 +100,26 @@ test("desktop: grip handle drags note, click focuses for keyboard nudge, and zoo
     assert.equal(await card.getAttribute("data-note-color"), "lavender");
 
     // Regression: dragging starting directly on the 6-dot GripHorizontal button moves the note
+    assert.equal(await card.locator("span.tabular-nums").count(), 0);
     const gripBtn = card.locator('button[data-drag-grip="true"]');
     const gripBox = await gripBtn.boundingBox();
     assert.ok(gripBox);
-    const [x0, y0] = parseCoords(await card.locator("span.tabular-nums").textContent());
+    const [x0, y0] = await readCardCanvasCoords(card);
 
     await page.mouse.move(gripBox.x + gripBox.width / 2, gripBox.y + gripBox.height / 2);
     await page.mouse.down();
     await page.mouse.move(gripBox.x + gripBox.width / 2 + 120, gripBox.y + gripBox.height / 2 + 80, { steps: 12 });
     await page.mouse.up();
-    await page.waitForFunction(
-      ({ id, prev }) => document.querySelector(`article[data-note-id="${id}"] span.tabular-nums`)?.textContent !== prev,
-      { id: noteId, prev: `${x0}, ${y0}` },
-    );
-    const [x1, y1] = parseCoords(await card.locator("span.tabular-nums").textContent());
+    await waitForCardCoordsChange(page, noteId, x0, y0);
+    const [x1, y1] = await readCardCanvasCoords(card);
     assert.ok(Math.abs((x1 - x0) - 120) <= 8 && Math.abs((y1 - y0) - 80) <= 8);
 
     // Focusing the grip button supports keyboard arrow nudging
     await gripBtn.focus();
     await page.keyboard.press("ArrowRight");
-    await card.getByText(`${x1 + 24}, ${y1}`).waitFor();
+    await waitForCardCoords(page, noteId, x1 + 24, y1);
     await page.keyboard.press("Shift+ArrowDown");
-    await card.getByText(`${x1 + 24}, ${y1 + 80}`).waitFor();
+    await waitForCardCoords(page, noteId, x1 + 24, y1 + 80);
 
     // Drag accuracy at 150% and 50% zoom
     const zoomIn = page.getByRole("button", { name: "Zoom in" });
@@ -80,18 +128,15 @@ test("desktop: grip handle drags note, click focuses for keyboard nudge, and zoo
     const viewport = page.getByTestId("note-canvas-viewport");
     assert.equal(Number(await viewport.getAttribute("data-zoom")), 1.5);
 
-    const [zx0, zy0] = parseCoords(await card.locator("span.tabular-nums").textContent());
+    const [zx0, zy0] = await readCardCanvasCoords(card);
     const handle150 = await card.locator("[data-drag-handle]").boundingBox();
     assert.ok(handle150);
     await page.mouse.move(handle150.x + handle150.width / 2, handle150.y + handle150.height / 2);
     await page.mouse.down();
     await page.mouse.move(handle150.x + handle150.width / 2 + 150, handle150.y + handle150.height / 2 + 90, { steps: 12 });
     await page.mouse.up();
-    await page.waitForFunction(
-      ({ id, prev }) => document.querySelector(`article[data-note-id="${id}"] span.tabular-nums`)?.textContent !== prev,
-      { id: noteId, prev: `${zx0}, ${zy0}` },
-    );
-    const [zx1, zy1] = parseCoords(await card.locator("span.tabular-nums").textContent());
+    await waitForCardCoordsChange(page, noteId, zx0, zy0);
+    const [zx1, zy1] = await readCardCanvasCoords(card);
     assert.ok(Math.abs((zx1 - zx0) - 100) <= 8 && Math.abs((zy1 - zy0) - 60) <= 8);
 
     const zoomOut = page.getByRole("button", { name: "Zoom out" });
@@ -104,20 +149,27 @@ test("desktop: grip handle drags note, click focuses for keyboard nudge, and zoo
     await page.mouse.down();
     await page.mouse.move(handle50.x + handle50.width / 2 + 80, handle50.y + handle50.height / 2 + 60, { steps: 12 });
     await page.mouse.up();
-    await page.waitForFunction(
-      ({ id, prev }) => document.querySelector(`article[data-note-id="${id}"] span.tabular-nums`)?.textContent !== prev,
-      { id: noteId, prev: `${zx1}, ${zy1}` },
-    );
-    const [zx2, zy2] = parseCoords(await card.locator("span.tabular-nums").textContent());
+    await waitForCardCoordsChange(page, noteId, zx1, zy1);
+    const [zx2, zy2] = await readCardCanvasCoords(card);
     assert.ok(Math.abs((zx2 - zx1) - 160) <= 12 && Math.abs((zy2 - zy1) - 120) <= 12);
 
     // Wait for IndexedDB commit confirmation before reloading
     await card.getByText("Saved", { exact: true }).waitFor();
+    assert.deepEqual(await readPersistedNoteCoords(page, noteId), [zx2, zy2]);
     await page.reload();
     await card.waitFor();
-    await card.getByText(`${zx2}, ${zy2}`).waitFor();
+    await waitForCardCoords(page, noteId, zx2, zy2);
+    assert.deepEqual(await readPersistedNoteCoords(page, noteId), [zx2, zy2]);
     assert.equal(await card.getAttribute("data-note-color"), "lavender");
     await card.getByText("In progress").waitFor();
+    // Verify editor dialog still reflects exact persisted X/Y coordinates
+    await card.getByRole("button", { name: "Edit note details and position" }).click();
+    const editor = page.getByRole("dialog", { name: "Edit note" });
+    await editor.waitFor();
+    assert.equal(Number(await editor.locator("#editor-note-x").inputValue()), zx2);
+    assert.equal(Number(await editor.locator("#editor-note-y").inputValue()), zy2);
+    await editor.getByRole("button", { name: "Close" }).first().click();
+    await editor.waitFor({ state: "hidden" });
     assert.deepEqual(pageErrors, []);
   } finally {
     await context.close();
@@ -337,20 +389,20 @@ test("reduced motion: disables entrance and drag scale animations while keeping 
     const opacity = await card.locator("> div").evaluate((el) => getComputedStyle(el).opacity);
     assert.equal(opacity, "1");
 
+    const cardId = await card.getAttribute("data-note-id");
     const gripBox = await card.locator('button[data-drag-grip="true"]').boundingBox();
     assert.ok(gripBox);
-    const before = await card.locator("span.tabular-nums").textContent();
+    const [beforeX, beforeY] = await readCardCanvasCoords(card);
     await page.mouse.move(gripBox.x + gripBox.width / 2, gripBox.y + gripBox.height / 2);
     await page.mouse.down();
     await page.mouse.move(gripBox.x + gripBox.width / 2 + 80, gripBox.y + gripBox.height / 2 + 50, { steps: 8 });
     const midTransform = await card.locator("> div").evaluate((el) => getComputedStyle(el).transform);
     assert.equal(midTransform, "none");
     await page.mouse.up();
-    await page.waitForFunction(
-      (prev) => document.querySelector("article[data-note-id] span.tabular-nums")?.textContent !== prev,
-      before,
-    );
+    await waitForCardCoordsChange(page, cardId, beforeX, beforeY);
     await card.getByText("Saved", { exact: true }).waitFor();
+    const persistedAfter = await readPersistedNoteCoords(page, cardId);
+    assert.ok(persistedAfter && (persistedAfter[0] !== beforeX || persistedAfter[1] !== beforeY));
   } finally {
     await context.close();
   }

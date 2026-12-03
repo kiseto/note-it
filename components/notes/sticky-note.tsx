@@ -55,6 +55,7 @@ import {
 } from "@/components/ui/popover";
 import { SaveStatus } from "@/components/shared/save-status";
 import { NoteColorPicker } from "./note-color-picker";
+import { NoteStatusIcon } from "./note-status-icon";
 import {
   NOTE_COLOR_THEMES,
   NOTE_STATUS_META,
@@ -705,6 +706,7 @@ export function StickyNote({
             <button
               type="button"
               data-clickable="true"
+              data-note-status={note.status}
               disabled={isDeleting}
               onClick={(e) => {
                 e.stopPropagation();
@@ -712,14 +714,13 @@ export function StickyNote({
               }}
               title={`Status: ${statusMeta.label}. Click to cycle status.`}
               aria-label={`Status: ${statusMeta.label}. Activate to change status.`}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50",
-                statusMeta.badgeClass
-              )}
+              className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors hover:bg-black/8 active:bg-black/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
+              style={{ color: theme.inkVar }}
             >
-              <span
-                className={cn("size-1.5 rounded-full shrink-0", statusMeta.dotClass)}
-                aria-hidden="true"
+              <NoteStatusIcon
+                status={note.status}
+                className="size-3.5"
+                checkColor={theme.headerVar}
               />
               <span>{statusMeta.label}</span>
             </button>
@@ -816,6 +817,11 @@ export function StickyNote({
                         }
                       }}
                     >
+                      <NoteStatusIcon
+                        status={statusId}
+                        className="size-3.5"
+                        checkColor="var(--popover)"
+                      />
                       <span className="flex-1">{NOTE_STATUS_META[statusId].label}</span>
                       {note.status === statusId && (
                         <span className="text-xs text-muted-foreground">Active</span>
@@ -912,11 +918,12 @@ export function StickyNote({
             aria-label="Note content"
             aria-invalid={contentTooLong || Boolean(error?.fieldErrors?.content)}
             rows={4}
-            className="w-full min-h-[96px] resize-none bg-transparent text-[13px] leading-relaxed placeholder:text-[var(--note-muted)] placeholder:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5 disabled:opacity-60"
+            className="note-scrollbar w-full min-h-[96px] resize-none overflow-y-auto overscroll-contain touch-pan-y break-words bg-transparent text-[13px] leading-relaxed placeholder:text-[var(--note-muted)] placeholder:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5 disabled:opacity-60"
             style={
               {
                 color: theme.inkVar,
                 "--note-muted": theme.mutedVar,
+                "--note-scrollbar-ink": theme.inkVar,
               } as React.CSSProperties
             }
           />
@@ -1008,10 +1015,6 @@ export function StickyNote({
               </span>
             )}
           </div>
-
-          <span className="shrink-0 tabular-nums text-[10px]">
-            {note.x}, {note.y}
-          </span>
         </div>
       </div>
     </article>

@@ -36,7 +36,7 @@ export function NoteDeleteDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="sm:max-w-md border-white/12 bg-popover p-0"
+        className="workspace-scrollbar sm:max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain border-white/12 bg-popover p-0"
         data-testid="delete-note-dialog"
       >
         <div className="grid gap-4 p-5">

@@ -13,6 +13,7 @@ import {
   type PointerEvent,
 } from "react";
 import { ArrowLeft, ArrowRight, GripHorizontal, RotateCw } from "lucide-react";
+import { NoteStatusIcon } from "@/components/notes/note-status-icon";
 import {
   NOTE_COLOR_THEMES,
   NOTE_STATUS_META,
@@ -135,17 +136,14 @@ export function NoteStack() {
                       aria-hidden="true"
                     />
                     <span
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium",
-                        statusMeta.badgeClass
-                      )}
+                      data-note-status={status}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-medium"
+                      style={{ color: palette.inkVar }}
                     >
-                      <span
-                        className={cn(
-                          "size-1.5 shrink-0 rounded-full",
-                          statusMeta.dotClass
-                        )}
-                        aria-hidden="true"
+                      <NoteStatusIcon
+                        status={status}
+                        className="size-3.5"
+                        checkColor={palette.headerVar}
                       />
                       <span>{statusMeta.label}</span>
                     </span>

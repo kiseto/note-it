@@ -32,6 +32,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   BackupDownloadUrlRegistry,
   MAX_RENDERED_CONFLICTS,
@@ -492,7 +493,7 @@ export function NotesBackupDialog({
       <DialogContent
         showCloseButton={!isRestoring}
         finalFocus={finalFocus}
-        className="sm:max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto scrollbar-hidden border-white/12 bg-popover p-0"
+        className="workspace-scrollbar sm:max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain border-white/12 bg-popover p-0"
       >
         <div
           className="h-1.5 w-full bg-gradient-to-r from-[#FAF0B8] via-[#FAD8C4] to-[#D5ECD7]"
@@ -886,33 +887,39 @@ export function NotesBackupDialog({
                       .join(", ")}
                     {")"}
                   </p>
-                  <ul
-                    aria-label="Backup conflicts"
-                    className="grid max-h-44 gap-1.5 overflow-y-auto pr-0.5 text-xs"
+                  <ScrollArea
+                    className="max-h-44 rounded-md"
+                    viewportClassName="pr-2.5"
+                    data-testid="backup-conflicts-scroll-area"
                   >
-                    {renderedConflicts.map((item) => (
-                      <li
-                        key={item.key}
-                        className="rounded-md border border-red-400/20 bg-black/30 p-2 text-red-100"
-                      >
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="inline-flex rounded bg-red-500/25 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-100">
-                            {item.badge}
-                          </span>
-                          <span className="min-w-0 break-words">
-                            {item.summary}
-                          </span>
-                        </div>
-                        <div className="mt-1 grid gap-0.5 font-mono text-[11px] text-red-200/80">
-                          {item.details.map((detail) => (
-                            <span key={detail} className="break-all">
-                              {detail}
+                    <ul
+                      aria-label="Backup conflicts"
+                      className="grid gap-1.5 text-xs"
+                    >
+                      {renderedConflicts.map((item) => (
+                        <li
+                          key={item.key}
+                          className="rounded-md border border-red-400/20 bg-black/30 p-2 text-red-100"
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex rounded bg-red-500/25 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-100">
+                              {item.badge}
                             </span>
-                          ))}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
+                            <span className="min-w-0 break-words">
+                              {item.summary}
+                            </span>
+                          </div>
+                          <div className="mt-1 grid gap-0.5 font-mono text-[11px] text-red-200/80">
+                            {item.details.map((detail) => (
+                              <span key={detail} className="break-all">
+                                {detail}
+                              </span>
+                            ))}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </ScrollArea>
                   {hiddenConflictCount > 0 && (
                     <p className="text-[11px] text-red-200/80">
                       And {hiddenConflictCount} more{" "}

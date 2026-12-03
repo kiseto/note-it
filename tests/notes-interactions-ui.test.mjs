@@ -52,8 +52,11 @@ async function openFixture(context, query = "") {
   return page;
 }
 
-function parseCardCoords(text) {
-  return text.split(",").map((part) => Number(part.trim()));
+async function readCardCanvasCoords(card) {
+  return card.evaluate((el) => {
+    const matrix = new DOMMatrix(getComputedStyle(el).transform);
+    return [Math.round(matrix.m41), Math.round(matrix.m42)];
+  });
 }
 
 async function openSettingsItem(page, name) {
@@ -225,7 +228,8 @@ test("desktop: canvas & note context menus, contextual creation across zoom/pan/
     const createdCard = page.locator("article[data-note-id]").first();
     await createdCard.waitFor();
     await createdCard.getByText("Saved", { exact: true }).waitFor();
-    const [cx, cy] = parseCardCoords(await createdCard.locator("span.tabular-nums").textContent());
+    assert.equal(await createdCard.locator("span.tabular-nums").count(), 0);
+    const [cx, cy] = await readCardCanvasCoords(createdCard);
     assert.ok(
       Math.abs(cx - expectedWorldX) <= 2 && Math.abs(cy - expectedWorldY) <= 2,
       `Expected contextual note spawn near (${expectedWorldX}, ${expectedWorldY}), got (${cx}, ${cy})`
