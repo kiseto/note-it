@@ -15,8 +15,6 @@ const MARK_NATURAL_WIDTH = 120;
 const MARK_NATURAL_HEIGHT = 100;
 const MARK_VISIBLE_LEFT_PX = 21;
 const MARK_VISIBLE_RIGHT_PX = 96;
-const MARK_VISIBLE_TOP_PX = 18;
-const MARK_VISIBLE_BOTTOM_PX = 81;
 
 let browser;
 before(async () => {
@@ -86,7 +84,7 @@ test("desktop & mobile: enlarged cropped workspace logo without navbar growth, t
 
       const header = page.getByTestId("workspace-navbar");
       const headerMetrics = await header.evaluate(
-        async (hdr, { natW, natH, visL, visR, visT, visB }) => {
+        async (hdr, { natW, visL, visR }) => {
           const hdrRect = hdr.getBoundingClientRect();
           const logoSpan = hdr.querySelector('[data-slot="workspace-brand-logo"]');
           const img = hdr.querySelector('h1 img[alt="Note It!"]');
@@ -103,8 +101,6 @@ test("desktop & mobile: enlarged cropped workspace logo without navbar growth, t
 
           const visLeft = imgRect.left + (visL / natW) * imgRect.width;
           const visRight = imgRect.left + (visR / natW) * imgRect.width;
-          const visTop = imgRect.top + (visT / natH) * imgRect.height;
-          const visBottom = imgRect.top + (visB / natH) * imgRect.height;
 
           return {
             headerHeight: hdrRect.height,
@@ -116,7 +112,6 @@ test("desktop & mobile: enlarged cropped workspace logo without navbar growth, t
             naturalHeight: img.naturalHeight,
             imgRatio: imgRect.width / imgRect.height,
             visibleWidth: visRight - visLeft,
-            visibleHeight: visBottom - visTop,
             leftError: visLeft - spanRect.left,
             rightOverflow: visRight - spanRect.right,
             dividerCount: dividers.length,
@@ -136,11 +131,8 @@ test("desktop & mobile: enlarged cropped workspace logo without navbar growth, t
         },
         {
           natW: MARK_NATURAL_WIDTH,
-          natH: MARK_NATURAL_HEIGHT,
           visL: MARK_VISIBLE_LEFT_PX,
           visR: MARK_VISIBLE_RIGHT_PX,
-          visT: MARK_VISIBLE_TOP_PX,
-          visB: MARK_VISIBLE_BOTTOM_PX,
         }
       );
 
@@ -155,13 +147,10 @@ test("desktop & mobile: enlarged cropped workspace logo without navbar growth, t
         Math.abs(headerMetrics.imgRatio - MARK_NATURAL_WIDTH / MARK_NATURAL_HEIGHT) < 0.05,
         `${vp.name}: image ratio distorted (${headerMetrics.imgRatio})`
       );
+      assert.equal(headerMetrics.headerHeight, vp.isMobile ? 49 : 53, `${vp.name}: navbar height changed`);
       assert.ok(
-        headerMetrics.headerHeight <= 56,
-        `${vp.name}: navbar grew too tall (${headerMetrics.headerHeight}px)`
-      );
-      assert.ok(
-        headerMetrics.visibleHeight >= 31.5 && headerMetrics.visibleHeight <= 36.5,
-        `${vp.name}: visible compact logo outside 32-36px target (${headerMetrics.visibleHeight.toFixed(2)}px)`
+        headerMetrics.visibleWidth >= 32 && headerMetrics.visibleWidth <= 36,
+        `${vp.name}: visible compact logo outside 32-36px target (${headerMetrics.visibleWidth.toFixed(2)}px)`
       );
       assert.ok(Math.abs(headerMetrics.leftError) <= 1.5);
       assert.ok(headerMetrics.rightOverflow <= 1.5);

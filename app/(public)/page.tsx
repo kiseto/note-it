@@ -151,13 +151,14 @@ export default function LandingPage() {
             <div className="mx-auto max-w-2xl text-center">
               <div
                 data-hero-wordmark=""
+                aria-hidden="true"
                 className="mb-6 flex justify-center sm:mb-8"
               >
                 <BrandLogo
                   fit="tight"
                   className="h-[64px] sm:h-[88px] md:h-[104px]"
                   imageClassName="public-logo opacity-95"
-                  priority
+                  preload
                 />
               </div>
 

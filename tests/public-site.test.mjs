@@ -855,6 +855,7 @@ for (const colorScheme of ["dark", "light"]) {
           navFilter: getComputedStyle(navImg).filter,
           footerFit: footerBrand?.getAttribute("data-brand-logo-fit"),
           heroFit: heroWordmark?.getAttribute("data-brand-logo-fit"),
+          heroAriaHidden: heroWordmarkWrap?.getAttribute("aria-hidden"),
           heroComplete: heroWordmarkImg?.complete ?? false,
           heroNaturalWidth: heroWordmarkImg?.naturalWidth ?? 0,
           heroNaturalHeight: heroWordmarkImg?.naturalHeight ?? 0,
@@ -879,6 +880,7 @@ for (const colorScheme of ["dark", "light"]) {
       );
       assert.equal(brandAndHeroCheck.footerFit, "default");
       assert.equal(brandAndHeroCheck.heroFit, "tight");
+      assert.equal(brandAndHeroCheck.heroAriaHidden, "true");
       assert.equal(brandAndHeroCheck.heroComplete, true);
       assert.equal(brandAndHeroCheck.heroNaturalWidth, 2170);
       assert.equal(brandAndHeroCheck.heroNaturalHeight, 725);

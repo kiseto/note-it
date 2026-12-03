@@ -30,7 +30,6 @@ export function PublicHeader() {
           <BrandMark
             className="h-[28px] sm:h-[34px]"
             imageClassName="public-logo opacity-95"
-            priority
           />
         </Link>
 

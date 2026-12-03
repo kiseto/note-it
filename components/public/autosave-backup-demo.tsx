@@ -1418,11 +1418,6 @@ export function AutosaveBackupDemo() {
             imageClassName="invert opacity-95 pointer-events-none"
           />
           <span
-            aria-hidden="true"
-            data-demo-navbar-divider=""
-            className="h-3.5 w-px shrink-0 bg-white/14"
-          />
-          <span
             ref={noteCountLabelRef}
             data-demo-note-count-label=""
             className="shrink-0 text-[10px] font-medium text-white/68 sm:text-[11px]"

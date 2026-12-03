@@ -50,7 +50,6 @@ export interface BrandMarkProps {
   alt?: string;
   /** Optional data-slot attribute override (defaults to "brand-mark"). */
   slot?: string;
-  priority?: boolean;
 }
 
 export function BrandMark({
@@ -58,7 +57,6 @@ export function BrandMark({
   imageClassName,
   alt = "Note It!",
   slot = "brand-mark",
-  priority = false,
 }: BrandMarkProps) {
   return (
     <span
@@ -75,8 +73,7 @@ export function BrandMark({
         alt={alt}
         width={MARK_NATURAL_WIDTH}
         height={MARK_NATURAL_HEIGHT}
-        priority={priority}
-        loading={priority ? undefined : "eager"}
+        loading="eager"
         unoptimized
         className={cn(
           "absolute block max-h-none max-w-none select-none",
@@ -98,16 +95,16 @@ export interface BrandLogoProps {
   className?: string;
   /** Additional classes applied directly to the <Image>. */
   imageClassName?: string;
-  /** "tight" trims PNG alpha margins (landing navbar opt-in); "default" keeps legacy framing. */
+  /** "tight" trims PNG alpha margins for the hero. "default" keeps the footer framing. */
   fit?: "default" | "tight";
-  priority?: boolean;
+  preload?: boolean;
 }
 
 export function BrandLogo({
   className,
   imageClassName,
   fit = "default",
-  priority = false,
+  preload = false,
 }: BrandLogoProps) {
   if (fit === "tight") {
     return (
@@ -125,7 +122,7 @@ export function BrandLogo({
           alt="Note It!"
           width={LOGO_NATURAL_WIDTH}
           height={LOGO_NATURAL_HEIGHT}
-          priority={priority}
+          preload={preload}
           className={cn(
             "absolute block max-h-none max-w-none select-none",
             imageClassName
@@ -156,7 +153,7 @@ export function BrandLogo({
         alt="Note It!"
         width={LOGO_NATURAL_WIDTH}
         height={LOGO_NATURAL_HEIGHT}
-        priority={priority}
+        preload={preload}
         className={cn(
           "block h-full w-auto max-w-none select-none object-contain",
           imageClassName

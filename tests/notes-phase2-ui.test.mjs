@@ -649,7 +649,6 @@ test("public sync: WorkspaceShowcase revised navbar, collapsible bottom creation
       const topBar = preview.locator("[data-preview-toolbar]");
       assert.equal(await topBar.locator('[data-slot="workspace-brand-logo"]').count(), 1);
       assert.equal(await page.locator('[data-demo-workspace-header] [data-slot="workspace-brand-logo"]').count(), 1);
-      assert.equal(await page.locator('[data-demo-workspace-header] [data-demo-navbar-divider]').count(), 1);
       const demoLogos = await page.evaluate(async () => {
         const imgs = [
           document.querySelector('[data-preview-toolbar] [data-slot="workspace-brand-logo"] img'),
