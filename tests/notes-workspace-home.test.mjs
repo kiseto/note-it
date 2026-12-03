@@ -20,6 +20,11 @@ function parseCoords(text) {
   return text.split(",").map((part) => Number(part.trim()));
 }
 
+async function openSettingsItem(page, name) {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+}
+
 test("desktop: grip handle drags note, click focuses for keyboard nudge, and zoom-scaled drags stay accurate", async () => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   try {
@@ -142,7 +147,7 @@ test("desktop: failed refresh with existing notes shows non-blocking alert banne
       };
     });
 
-    await page.getByRole("button", { name: "Refresh notes" }).click();
+    await openSettingsItem(page, "Refresh notes");
     const alertBanner = page.locator('main div[role="alert"][data-canvas-hud="true"]');
     await alertBanner.waitFor();
     // Full-canvas empty-board error heading must NOT cover populated notes
@@ -222,7 +227,7 @@ test("desktop: canvas pan/zoom/recenter, view switching, pre-debounce flush, and
 
     // High-zIndex note stays below floating canvas HUD
     await page.getByRole("button", { name: "Canvas", exact: true }).click();
-    await page.getByRole("button", { name: "Backup & restore", exact: true }).click();
+    await openSettingsItem(page, "Backup & restore");
     const dialog = page.getByRole("dialog", { name: "Backup & restore" });
     await dialog.getByTestId("backup-file-input").setInputFiles({
       name: "high-z.json",

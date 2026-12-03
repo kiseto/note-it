@@ -1,12 +1,14 @@
 "use client";
 
 import * as React from "react";
-import { BrandLogo } from "@/components/shared/brand-logo";
+import Link from "next/link";
 import {
   AlertTriangle,
+  BookOpen,
   Check,
   Compass,
   DatabaseBackup,
+  Home,
   Layers,
   LayoutGrid,
   List,
@@ -18,6 +20,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Settings,
   Tag,
   Trash2,
   Upload,
@@ -77,11 +80,23 @@ import {
   ContextMenuSubContent,
   ContextMenuSubTrigger,
 } from "@/components/ui/context-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLinkItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { SaveStatus } from "@/components/shared/save-status";
 import { StickyNote } from "./sticky-note";
+import { NoteCreationToolbar } from "./note-creation-toolbar";
+import { shouldSuppressChromeContextMenu } from "./note-creation-toolbar-state";
 import { NoteDeleteDialog } from "./note-delete-dialog";
 import { NoteEditorDialog } from "./note-editor-dialog";
 import { TextEditContextMenu } from "./text-edit-context-menu";
+import { WorkspaceBrandLogo } from "./workspace-brand-logo";
 import {
   NotesBackupDialog,
   type BackupRestoreRefreshResult,
@@ -111,8 +126,12 @@ type WorkspaceContextMenuState =
       kind: "canvas";
       clientX: number;
       clientY: number;
-      worldPoint: Point2D;
       spawnPoint: Point2D;
+    }
+  | {
+      kind: "list";
+      clientX: number;
+      clientY: number;
     }
   | {
       kind: "note";
@@ -232,6 +251,9 @@ export function NoteCanvas({
   const closeTextEditMenuRef = React.useRef<(() => void) | null>(null);
   const contextMenuReturnFocusRef = React.useRef<HTMLElement | null>(null);
   const suppressContextMenuReturnFocusRef = React.useRef(false);
+  const settingsTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const suppressSettingsReturnFocusRef = React.useRef(false);
+  const backupReturnFocusRef = React.useRef<HTMLElement | null>(null);
   const [deleteConfirmNoteId, setDeleteConfirmNoteId] = React.useState<string | null>(null);
   const [deleteConfirmedNotice, setDeleteConfirmedNotice] = React.useState<string | null>(null);
   const deleteNoticeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -472,6 +494,14 @@ export function NoteCanvas({
     }
   }, [viewMode]);
 
+  const switchViewMode = React.useCallback((nextMode: "canvas" | "stack") => {
+    setContextMenu(null);
+    if (nextMode === "stack") {
+      setIsPanning(false);
+    }
+    setUserViewOverride(nextMode);
+  }, []);
+
   const isCanvasPanning = viewMode === "canvas" && isPanning;
 
   const toViewportLocal = (clientX: number, clientY: number): Point2D => {
@@ -696,26 +726,38 @@ export function NoteCanvas({
       return;
     }
 
-    if (viewMode !== "canvas") return;
-    if (e.target instanceof Element && e.target.closest("button, a")) return;
+    if (
+      e.target instanceof Element &&
+      e.target.closest('button, a, [role="alert"]')
+    ) {
+      return;
+    }
 
     e.preventDefault();
     closeTextEditMenuRef.current?.();
-    const localPt = toViewportLocal(e.clientX, e.clientY);
-    const currentCam = cameraRef.current;
-    const worldPoint = clampWorldPoint(screenToWorldPoint(localPt, currentCam));
-    const spawnPoint = getContextCreatePosition(localPt, currentCam);
     contextMenuReturnFocusRef.current =
       document.activeElement instanceof HTMLElement &&
       document.activeElement !== document.body
         ? document.activeElement
         : viewportRef.current;
     suppressContextMenuReturnFocusRef.current = false;
+
+    if (viewMode === "stack") {
+      setContextMenu({
+        kind: "list",
+        clientX: e.clientX,
+        clientY: e.clientY,
+      });
+      return;
+    }
+
+    const localPt = toViewportLocal(e.clientX, e.clientY);
+    const currentCam = cameraRef.current;
+    const spawnPoint = getContextCreatePosition(localPt, currentCam);
     setContextMenu({
       kind: "canvas",
       clientX: e.clientX,
       clientY: e.clientY,
-      worldPoint,
       spawnPoint,
     });
   };
@@ -755,21 +797,29 @@ export function NoteCanvas({
         return;
       }
 
-      if (viewMode === "canvas" && e.target === e.currentTarget) {
+      if (e.target === e.currentTarget) {
         e.preventDefault();
         closeTextEditMenuRef.current?.();
         const rect = e.currentTarget.getBoundingClientRect();
         const centerLocal = { x: rect.width / 2, y: rect.height / 2 };
-        const currentCam = cameraRef.current;
-        const worldPoint = clampWorldPoint(screenToWorldPoint(centerLocal, currentCam));
-        const spawnPoint = getContextCreatePosition(centerLocal, currentCam);
         contextMenuReturnFocusRef.current = e.currentTarget;
         suppressContextMenuReturnFocusRef.current = false;
+
+        if (viewMode === "stack") {
+          setContextMenu({
+            kind: "list",
+            clientX: Math.round(rect.left + centerLocal.x),
+            clientY: Math.round(rect.top + centerLocal.y),
+          });
+          return;
+        }
+
+        const currentCam = cameraRef.current;
+        const spawnPoint = getContextCreatePosition(centerLocal, currentCam);
         setContextMenu({
           kind: "canvas",
           clientX: Math.round(rect.left + centerLocal.x),
           clientY: Math.round(rect.top + centerLocal.y),
-          worldPoint,
           spawnPoint,
         });
         return;
@@ -938,6 +988,7 @@ export function NoteCanvas({
   const isContextMenuOpen =
     contextMenu !== null &&
     ((contextMenu.kind === "canvas" && viewMode === "canvas") ||
+      (contextMenu.kind === "list" && viewMode === "stack") ||
       (contextMenu.kind === "note" && contextMenuNoteRecord !== null));
 
   // Base UI ContextMenu applies a 500ms outside-press grace period when opened via
@@ -994,31 +1045,34 @@ export function NoteCanvas({
   const zoomPercent = Math.round(camera.zoom * 100);
 
   return (
-    <div className="flex h-dvh flex-col overflow-clip bg-[var(--workspace-bg)] text-foreground">
+    <div className="relative flex h-dvh flex-col overflow-clip bg-[var(--workspace-bg)] text-foreground">
       {/* Top workspace bar */}
       <header
-        className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 sm:gap-3 border-b px-3 sm:px-4 py-2.5 backdrop-blur-md"
+        data-testid="workspace-navbar"
+        onContextMenu={(e) => {
+          if (shouldSuppressChromeContextMenu(e.target)) {
+            e.preventDefault();
+          }
+        }}
+        className="sticky top-0 z-30 flex items-center justify-between gap-2 sm:gap-3 border-b px-3 sm:px-4 py-2.5 backdrop-blur-md"
         style={{
           backgroundColor: "var(--workspace-chrome)",
           borderColor: "var(--workspace-chrome-border)",
         }}
       >
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
           <h1 className="flex items-center shrink-0">
-            <BrandLogo
+            <WorkspaceBrandLogo
               className="h-7 sm:h-8"
               imageClassName="invert opacity-95 pointer-events-none"
-              priority
             />
           </h1>
 
-          <span className="hidden sm:inline-block h-4 w-px bg-white/12" aria-hidden="true" />
-
           <div
-            className="flex items-center gap-2 text-xs text-muted-foreground min-w-0"
+            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground"
             data-testid="navbar-save-status"
           >
-            <span className="hidden sm:inline shrink-0">
+            <span className="sr-only shrink-0 sm:not-sr-only">
               {snapshot.notes.length}{" "}
               {snapshot.notes.length === 1 ? "note" : "notes"}
             </span>
@@ -1041,6 +1095,7 @@ export function NoteCanvas({
                   errorMessage={errorRecords[0]?.error?.message}
                   onRetry={errorCount > 0 ? handleRetryFailedNotes : undefined}
                   tone="surface"
+                  className="max-sm:flex-wrap max-sm:gap-0.5 max-sm:[&>button]:whitespace-nowrap"
                 />
               )
             )}
@@ -1050,6 +1105,7 @@ export function NoteCanvas({
                 errorMessage={errorRecords[0]?.error?.message}
                 onRetry={handleRetryFailedNotes}
                 tone="surface"
+                className="max-sm:flex-wrap max-sm:gap-0.5 max-sm:[&>button]:whitespace-nowrap"
               />
             )}
             {deleteConfirmedNotice && deletingCount === 0 && (
@@ -1066,28 +1122,7 @@ export function NoteCanvas({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          {/* Quick color-seeded create buttons on wider viewports */}
-          <div
-            className="hidden md:flex items-center gap-1 rounded-lg border border-white/10 bg-black/25 px-1.5 py-1"
-            aria-label="Quick create note by color"
-          >
-            {NOTE_COLORS.map((color) => {
-              const theme = NOTE_COLOR_THEMES[color];
-              return (
-                <button
-                  key={color}
-                  type="button"
-                  onClick={() => handleCreate(color)}
-                  title={`New ${theme.label.toLowerCase()} note`}
-                  aria-label={`New ${theme.label.toLowerCase()} note`}
-                  className="size-5 rounded-full border border-black/30 transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  style={{ backgroundColor: theme.swatch }}
-                />
-              );
-            })}
-          </div>
-
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {/* View switcher: Canvas vs Stack */}
           <div
             className="inline-flex items-center rounded-lg border border-white/10 bg-black/25 p-0.5"
@@ -1096,7 +1131,7 @@ export function NoteCanvas({
           >
             <button
               type="button"
-              onClick={() => setUserViewOverride("canvas")}
+              onClick={() => switchViewMode("canvas")}
               aria-pressed={viewMode === "canvas"}
               title="Freeform canvas"
               className={cn(
@@ -1111,10 +1146,7 @@ export function NoteCanvas({
             </button>
             <button
               type="button"
-              onClick={() => {
-                setIsPanning(false);
-                setUserViewOverride("stack");
-              }}
+              onClick={() => switchViewMode("stack")}
               aria-pressed={viewMode === "stack"}
               title="Stacked list (touch & narrow-screen friendly)"
               className={cn(
@@ -1129,46 +1161,78 @@ export function NoteCanvas({
             </button>
           </div>
 
-          {backupService && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setBackupOpen(true)}
-              aria-label="Backup & restore"
-              title="Backup & restore saved notes"
+          {/* Workspace settings dropdown */}
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  ref={settingsTriggerRef}
+                  type="button"
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label="Settings"
+                  title="Settings"
+                  data-testid="workspace-settings-trigger"
+                />
+              }
             >
-              <DatabaseBackup className="size-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Backup</span>
-            </Button>
-          )}
-
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onRefresh}
-            disabled={snapshot.boardStatus === "loading"}
-            aria-label="Refresh notes"
-          >
-            <RefreshCw
-              className={cn(
-                "size-3.5",
-                snapshot.boardStatus === "loading" && "animate-spin motion-reduce:animate-none"
-              )}
-              aria-hidden="true"
-            />
-            <span className="hidden sm:inline">Refresh</span>
-          </Button>
-
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => handleCreate()}
-          >
-            <Plus className="size-4" aria-hidden="true" />
-            <span>New note</span>
-          </Button>
+              <Settings className="size-4" aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              side="bottom"
+              sideOffset={6}
+              collisionPadding={8}
+              className="w-52"
+              data-testid="workspace-settings-menu"
+              finalFocus={() => {
+                if (suppressSettingsReturnFocusRef.current) {
+                  suppressSettingsReturnFocusRef.current = false;
+                  return false;
+                }
+                return true;
+              }}
+            >
+              <DropdownMenuGroup>
+                <DropdownMenuItem
+                  onClick={onRefresh}
+                  disabled={snapshot.boardStatus === "loading"}
+                >
+                  <RefreshCw
+                    className={cn(
+                      "size-3.5",
+                      snapshot.boardStatus === "loading" &&
+                        "animate-spin motion-reduce:animate-none"
+                    )}
+                  />
+                  Refresh notes
+                </DropdownMenuItem>
+                {backupService && (
+                  <DropdownMenuItem
+                    onClick={() => {
+                      suppressSettingsReturnFocusRef.current = true;
+                      backupReturnFocusRef.current = settingsTriggerRef.current;
+                      setBackupOpen(true);
+                    }}
+                  >
+                    <DatabaseBackup className="size-3.5" />
+                    Backup &amp; restore
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuGroup>
+                <DropdownMenuLinkItem render={<Link href="/docs" />}>
+                  <BookOpen className="size-3.5" />
+                  Help &amp; guide
+                </DropdownMenuLinkItem>
+                <DropdownMenuLinkItem render={<Link href="/" />}>
+                  <Home className="size-3.5" />
+                  Back to home
+                </DropdownMenuLinkItem>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </header>
 
@@ -1182,7 +1246,7 @@ export function NoteCanvas({
         data-pan-y={Math.round(camera.panY)}
         data-world-center-x={Math.round(worldCenter.x)}
         data-world-center-y={Math.round(worldCenter.y)}
-        tabIndex={viewMode === "canvas" ? 0 : undefined}
+        tabIndex={0}
         aria-label={
           viewMode === "canvas"
             ? "Sticky notes canvas. Use arrow keys to pan, plus or minus to zoom, 0 to reset zoom, Home to recenter."
@@ -1268,7 +1332,7 @@ export function NoteCanvas({
                     type="button"
                     size="xs"
                     variant="ghost"
-                    onClick={() => setUserViewOverride("stack")}
+                    onClick={() => switchViewMode("stack")}
                   >
                     Switch to list
                   </Button>
@@ -1343,13 +1407,13 @@ export function NoteCanvas({
         {snapshot.boardStatus === "unavailable" && snapshot.notes.length === 0 && (
           <div
             className={cn(
-              "mx-auto flex max-w-md flex-col items-center justify-center gap-4 p-6 text-center",
+              "mx-auto flex max-w-md flex-col items-center justify-center gap-4 p-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] text-center",
               viewMode === "canvas"
-                ? "absolute inset-0 z-10 m-auto"
-                : "min-h-[60vh]"
+                ? "absolute inset-0 z-10 m-auto max-md:[@media(max-height:420px)]:pb-[calc(7rem+env(safe-area-inset-bottom,0px))]"
+                : "min-h-full pt-8"
             )}
           >
-            <div className="inline-flex size-12 items-center justify-center rounded-2xl border border-red-400/25 bg-red-500/10 text-red-300">
+            <div className="inline-flex size-12 items-center justify-center rounded-2xl border border-red-400/25 bg-red-500/10 text-red-300 [@media(max-height:420px)]:hidden">
               <AlertTriangle className="size-6" aria-hidden="true" />
             </div>
             <div className="grid gap-1.5">
@@ -1382,13 +1446,13 @@ export function NoteCanvas({
         {snapshot.boardStatus === "ready" && snapshot.notes.length === 0 && (
           <div
             className={cn(
-              "mx-auto flex max-w-md flex-col items-center justify-center gap-5 p-6 text-center",
+              "mx-auto flex max-w-md flex-col items-center justify-center gap-5 p-6 pb-[calc(5.25rem+env(safe-area-inset-bottom,0px))] text-center",
               viewMode === "canvas"
-                ? "pointer-events-none absolute inset-0 z-10 m-auto"
-                : "min-h-[65vh]"
+                ? "pointer-events-none absolute inset-0 z-10 m-auto max-md:[@media(max-height:420px)]:pb-[calc(7rem+env(safe-area-inset-bottom,0px))]"
+                : "min-h-full pt-8"
             )}
           >
-            <div className="relative flex items-center justify-center">
+            <div className="relative flex items-center justify-center [@media(max-height:420px)]:hidden">
               <div
                 className="size-16 -rotate-6 rounded-xl border border-[#DEC96A] bg-[#FAF0B8] shadow-md"
                 aria-hidden="true"
@@ -1420,7 +1484,10 @@ export function NoteCanvas({
                   type="button"
                   size="lg"
                   variant="outline"
-                  onClick={() => setBackupOpen(true)}
+                  onClick={(e) => {
+                    backupReturnFocusRef.current = e.currentTarget;
+                    setBackupOpen(true);
+                  }}
                 >
                   <Upload className="size-4" aria-hidden="true" />
                   Restore backup
@@ -1434,7 +1501,7 @@ export function NoteCanvas({
         {snapshot.notes.length > 0 && viewMode === "stack" && (
           <div
             data-testid="note-stack-surface"
-            className="mx-auto grid max-w-2xl grid-cols-1 gap-4 p-4 sm:grid-cols-2 sm:p-6"
+            className="mx-auto grid max-w-2xl grid-cols-1 gap-4 p-4 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] sm:grid-cols-2 sm:p-6 sm:pb-[calc(6rem+env(safe-area-inset-bottom,0px))]"
           >
             {snapshot.notes.map((record) => (
               <StickyNote
@@ -1465,7 +1532,7 @@ export function NoteCanvas({
             data-canvas-hud="true"
             data-testid="canvas-coords-indicator"
             aria-label="Canvas coordinates"
-            className="pointer-events-none absolute left-3 bottom-3 sm:left-4 sm:bottom-4 z-20 inline-flex items-center gap-1.5 rounded-xl border border-white/12 px-2.5 py-1.5 font-mono text-[11px] font-medium tabular-nums text-foreground/90 shadow-lg backdrop-blur-md select-none"
+            className="pointer-events-none absolute left-3 bottom-[calc(3.75rem+env(safe-area-inset-bottom,0px))] sm:left-4 md:bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] z-20 inline-flex items-center gap-1.5 rounded-xl border border-white/12 px-2.5 py-1.5 font-mono text-[11px] font-medium tabular-nums text-foreground/90 shadow-lg backdrop-blur-md select-none"
             style={{ backgroundColor: "var(--workspace-chrome)" }}
           >
             <span className="text-muted-foreground">X</span>
@@ -1484,7 +1551,7 @@ export function NoteCanvas({
             data-canvas-hud="true"
             role="toolbar"
             aria-label="Canvas zoom and navigation controls"
-            className="absolute right-3 bottom-3 sm:right-4 sm:bottom-4 z-20 inline-flex items-center gap-1 rounded-xl border border-white/12 px-1.5 py-1 shadow-lg backdrop-blur-md"
+            className="absolute right-3 bottom-[calc(3.75rem+env(safe-area-inset-bottom,0px))] sm:right-4 md:bottom-[calc(1rem+env(safe-area-inset-bottom,0px))] z-20 inline-flex items-center gap-1 rounded-xl border border-white/12 px-1.5 py-1 shadow-lg backdrop-blur-md"
             style={{ backgroundColor: "var(--workspace-chrome)" }}
           >
             <Button
@@ -1518,7 +1585,7 @@ export function NoteCanvas({
             >
               <Plus className="size-3.5" aria-hidden="true" />
             </Button>
-            <span className="mx-0.5 h-4 w-px bg-white/12" aria-hidden="true" />
+            <span className="mx-0.5 -my-1 w-px self-stretch bg-white/12" aria-hidden="true" />
             <Button
               type="button"
               size="icon-xs"
@@ -1533,7 +1600,12 @@ export function NoteCanvas({
         )}
       </main>
 
-      {/* Contextual menu for Canvas background and Note actions */}
+      <NoteCreationToolbar
+        onCreateNote={handleCreate}
+        reducedMotion={reducedMotion}
+      />
+
+      {/* Contextual menu for Canvas background, Empty List, and Note actions */}
       <ContextMenu
         open={isContextMenuOpen}
         onOpenChange={(open) => {
@@ -1547,9 +1619,13 @@ export function NoteCanvas({
           collisionPadding={8}
           className="w-52"
           data-testid={
-            contextMenu?.kind === "note"
-              ? "note-context-menu"
-              : "canvas-context-menu"
+            !isContextMenuOpen
+              ? undefined
+              : contextMenu?.kind === "note"
+                ? "note-context-menu"
+                : contextMenu?.kind === "list"
+                  ? "list-context-menu"
+                  : "canvas-context-menu"
           }
           finalFocus={() => {
             if (suppressContextMenuReturnFocusRef.current) {
@@ -1563,9 +1639,6 @@ export function NoteCanvas({
           {contextMenu?.kind === "canvas" && (
             <>
               <ContextMenuGroup>
-                <ContextMenuLabel className="tabular-nums">
-                  Canvas · X {contextMenu.worldPoint.x}, Y {contextMenu.worldPoint.y}
-                </ContextMenuLabel>
                 <ContextMenuItem
                   onClick={() => handleCreate(undefined, contextMenu.spawnPoint)}
                 >
@@ -1575,6 +1648,19 @@ export function NoteCanvas({
               </ContextMenuGroup>
               <ContextMenuSeparator />
               <ContextMenuGroup>
+                <ContextMenuItem
+                  onClick={onRefresh}
+                  disabled={snapshot.boardStatus === "loading"}
+                >
+                  <RefreshCw
+                    className={cn(
+                      "size-3.5",
+                      snapshot.boardStatus === "loading" &&
+                        "animate-spin motion-reduce:animate-none"
+                    )}
+                  />
+                  Refresh notes
+                </ContextMenuItem>
                 <ContextMenuItem onClick={handleResetZoom}>
                   <RotateCcw className="size-3.5" />
                   Reset zoom (100%)
@@ -1586,14 +1672,43 @@ export function NoteCanvas({
               </ContextMenuGroup>
               <ContextMenuSeparator />
               <ContextMenuGroup>
-                <ContextMenuItem
-                  onClick={() => {
-                    setIsPanning(false);
-                    setUserViewOverride("stack");
-                  }}
-                >
+                <ContextMenuItem onClick={() => switchViewMode("stack")}>
                   <List className="size-3.5" />
-                  Switch to list view
+                  Switch to List view
+                </ContextMenuItem>
+              </ContextMenuGroup>
+            </>
+          )}
+
+          {contextMenu?.kind === "list" && (
+            <>
+              <ContextMenuGroup>
+                <ContextMenuItem onClick={() => handleCreate()}>
+                  <Plus className="size-3.5" />
+                  New note
+                </ContextMenuItem>
+              </ContextMenuGroup>
+              <ContextMenuSeparator />
+              <ContextMenuGroup>
+                <ContextMenuItem
+                  onClick={onRefresh}
+                  disabled={snapshot.boardStatus === "loading"}
+                >
+                  <RefreshCw
+                    className={cn(
+                      "size-3.5",
+                      snapshot.boardStatus === "loading" &&
+                        "animate-spin motion-reduce:animate-none"
+                    )}
+                  />
+                  Refresh notes
+                </ContextMenuItem>
+              </ContextMenuGroup>
+              <ContextMenuSeparator />
+              <ContextMenuGroup>
+                <ContextMenuItem onClick={() => switchViewMode("canvas")}>
+                  <LayoutGrid className="size-3.5" />
+                  Switch to Canvas view
                 </ContextMenuItem>
               </ContextMenuGroup>
             </>
@@ -1767,6 +1882,11 @@ export function NoteCanvas({
           provider={provider}
           backupService={backupService}
           records={snapshot.notes}
+          finalFocus={() => {
+            const el = backupReturnFocusRef.current;
+            backupReturnFocusRef.current = null;
+            return el?.isConnected ? el : settingsTriggerRef.current;
+          }}
           onAfterRestore={
             onAfterRestore ??
             (async () => {

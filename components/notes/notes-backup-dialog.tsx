@@ -60,6 +60,7 @@ export interface NotesBackupDialogProps {
   backupService: NotesBackupService;
   records: readonly NoteRecord[];
   onAfterRestore: () => Promise<BackupRestoreRefreshResult>;
+  finalFocus?: React.ComponentProps<typeof DialogContent>["finalFocus"];
 }
 
 export function NotesBackupDialog({
@@ -69,6 +70,7 @@ export function NotesBackupDialog({
   backupService,
   records,
   onAfterRestore,
+  finalFocus,
 }: NotesBackupDialogProps) {
   const [exportState, setExportState] = React.useState<BackupExportState>({
     phase: "idle",
@@ -489,6 +491,7 @@ export function NotesBackupDialog({
     <Dialog open={open} onOpenChange={handleDialogOpenChange}>
       <DialogContent
         showCloseButton={!isRestoring}
+        finalFocus={finalFocus}
         className="sm:max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto scrollbar-hidden border-white/12 bg-popover p-0"
       >
         <div

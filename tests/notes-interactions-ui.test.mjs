@@ -56,6 +56,11 @@ function parseCardCoords(text) {
   return text.split(",").map((part) => Number(part.trim()));
 }
 
+async function openSettingsItem(page, name) {
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+}
+
 test("desktop: supplied logo proportions, SVG favicon, X/Y indicator accuracy across zoom/pan/edges, zero pointer rerenders, and List hiding", async () => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   try {
@@ -212,15 +217,8 @@ test("desktop: canvas & note context menus, contextual creation across zoom/pan/
     await page.mouse.click(vpBox.x + clickOffsetX, vpBox.y + clickOffsetY, { button: "right" });
     const canvasMenu = page.getByTestId("canvas-context-menu");
     await canvasMenu.waitFor();
-    const labelText = await canvasMenu.locator('[data-slot="context-menu-label"]').textContent();
-    const match = labelText?.match(/Canvas · X (\d+), Y (\d+)/);
-    assert.ok(match, `Unexpected canvas menu label: ${labelText}`);
-    const labelX = Number(match[1]);
-    const labelY = Number(match[2]);
-    assert.ok(
-      Math.abs(labelX - expectedWorldX) <= 2 && Math.abs(labelY - expectedWorldY) <= 2,
-      `Expected canvas menu label near (${expectedWorldX}, ${expectedWorldY}), got (${labelX}, ${labelY})`
-    );
+    // Phase 1: Canvas background menu omits title/coordinate header while retaining HUD coords & contextual spawn
+    assert.equal(await canvasMenu.locator('[data-slot="context-menu-label"]').count(), 0);
     await canvasMenu.getByRole("menuitem", { name: "New note here" }).click();
     await canvasMenu.waitFor({ state: "hidden" });
 
@@ -228,8 +226,10 @@ test("desktop: canvas & note context menus, contextual creation across zoom/pan/
     await createdCard.waitFor();
     await createdCard.getByText("Saved", { exact: true }).waitFor();
     const [cx, cy] = parseCardCoords(await createdCard.locator("span.tabular-nums").textContent());
-    assert.equal(cx, labelX);
-    assert.equal(cy, labelY);
+    assert.ok(
+      Math.abs(cx - expectedWorldX) <= 2 && Math.abs(cy - expectedWorldY) <= 2,
+      `Expected contextual note spawn near (${expectedWorldX}, ${expectedWorldY}), got (${cx}, ${cy})`
+    );
 
     // 2. Reset zoom and recenter from the background context menu
     await page.mouse.click(vpBox.x + 120, vpBox.y + 120, { button: "right" });
@@ -271,7 +271,7 @@ test("desktop: canvas & note context menus, contextual creation across zoom/pan/
     await page.evaluate((notes) => {
       window.fixtureBackupControl.seedNotes(notes);
     }, [NOTE_1, NOTE_2]);
-    await page.getByRole("button", { name: "Refresh notes" }).click();
+    await openSettingsItem(page, "Refresh notes");
 
     const alphaCard = page.locator(`article[data-note-id="${NOTE_1.id}"]`);
     await alphaCard.waitFor();
@@ -345,7 +345,7 @@ test("desktop: canvas & note context menus, contextual creation across zoom/pan/
     await editor.waitFor({ state: "hidden" });
 
     await page.mouse.click(vpBox.x + 40, vpBox.y + 40, { button: "right" });
-    await canvasMenu.getByRole("menuitem", { name: "Switch to list view" }).click();
+    await canvasMenu.getByRole("menuitem", { name: "Switch to List view", exact: true }).click();
     await page.getByTestId("note-stack-surface").waitFor();
     assert.equal(await page.getByTestId("canvas-coords-indicator").count(), 0);
 
@@ -365,7 +365,7 @@ test("desktop: deletion confirmation, cancellation, delayed/failed/retry with pe
     await page.evaluate((notes) => {
       window.fixtureBackupControl.seedNotes(notes);
     }, [NOTE_1, NOTE_2]);
-    await page.getByRole("button", { name: "Refresh notes" }).click();
+    await openSettingsItem(page, "Refresh notes");
 
     const alphaCard = page.locator(`article[data-note-id="${NOTE_1.id}"]`);
     const betaCard = page.locator(`article[data-note-id="${NOTE_2.id}"]`);
@@ -424,7 +424,7 @@ test("desktop: deletion confirmation, cancellation, delayed/failed/retry with pe
 
     // Start a stale list request before confirming retry delete, then release stale list after confirmation
     const staleListGateId = await page.evaluate(() => window.fixtureBackupControl.queueListGate());
-    await page.getByRole("button", { name: "Refresh notes" }).click();
+    await openSettingsItem(page, "Refresh notes");
     await page.waitForFunction(
       (id) => window.fixtureBackupControl.getWaitingGateIds().includes(id),
       staleListGateId
@@ -443,7 +443,7 @@ test("desktop: deletion confirmation, cancellation, delayed/failed/retry with pe
     assert.equal(await alphaCard.count(), 0);
 
     // 3. Reserved-ID backup conflict copy covers permanently deleted note IDs
-    await page.getByRole("button", { name: "Backup & restore" }).click();
+    await openSettingsItem(page, "Backup & restore");
     const backupDialog = page.getByRole("dialog", { name: "Backup & restore" });
     await backupDialog.waitFor();
     await backupDialog.getByTestId("backup-file-input").setInputFiles({
@@ -473,7 +473,7 @@ test("desktop: deletion confirmation, cancellation, delayed/failed/retry with pe
     await page.evaluate((id) => {
       window.fixtureBackupControl.removeStoredNoteRemotely(id);
     }, NOTE_2.id);
-    await page.getByRole("button", { name: "Refresh notes" }).click();
+    await openSettingsItem(page, "Refresh notes");
     await betaCard.waitFor({ state: "hidden" });
 
     // 5. Ambiguous create (committed on storage, lost response) -> Delete permanently retires ID
@@ -622,7 +622,7 @@ test("mobile/touch (360x780): viewport-center indicator through pan/pinch/resize
     await page.evaluate((notes) => {
       window.fixtureBackupControl.seedNotes(notes);
     }, [NOTE_1]);
-    await page.getByRole("button", { name: "Refresh notes" }).click();
+    await openSettingsItem(page, "Refresh notes");
 
     // 1. Mobile layout at 360px has zero horizontal overflow and crisp logo
     const overflow = await page.evaluate(
