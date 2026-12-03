@@ -1624,6 +1624,7 @@ export function NoteCanvas({
           anchor={contextMenuAnchor}
           collisionPadding={8}
           className="w-52"
+          data-workspace-context-menu=""
           data-testid={
             !isContextMenuOpen
               ? undefined
@@ -1636,6 +1637,11 @@ export function NoteCanvas({
           finalFocus={() => {
             if (suppressContextMenuReturnFocusRef.current) {
               suppressContextMenuReturnFocusRef.current = false;
+              return false;
+            }
+            // The exit animation can finish after focus has moved to another control.
+            const active = document.activeElement;
+            if (active && active !== document.body && !active.closest("[data-workspace-context-menu]")) {
               return false;
             }
             const el = contextMenuReturnFocusRef.current;
@@ -1762,7 +1768,7 @@ export function NoteCanvas({
                     <Tag className="size-3.5" />
                     Status
                   </ContextMenuSubTrigger>
-                  <ContextMenuSubContent className="w-40">
+                  <ContextMenuSubContent className="w-40" data-workspace-context-menu="">
                     <ContextMenuRadioGroup
                       value={contextMenuNoteRecord.note.status}
                       onValueChange={(value) => {
@@ -1799,7 +1805,7 @@ export function NoteCanvas({
                     <Palette className="size-3.5" />
                     Color
                   </ContextMenuSubTrigger>
-                  <ContextMenuSubContent className="w-40">
+                  <ContextMenuSubContent className="w-40" data-workspace-context-menu="">
                     <ContextMenuRadioGroup
                       value={contextMenuNoteRecord.note.color}
                       onValueChange={(value) => {

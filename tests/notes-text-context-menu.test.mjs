@@ -246,6 +246,41 @@ test("desktop inline fields (Canvas & List): all 6 actions, real input events, s
   }
 });
 
+test("finishing the Canvas menu exit keeps focus on a note title already being edited", async () => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(workspaceUrl);
+    await page.getByText("Your workspace is clear").waitFor();
+    await page.addStyleTag({
+      content: '[data-slot="context-menu-content"][data-closed] { animation-play-state: paused !important; }',
+    });
+
+    const viewport = page.getByTestId("note-canvas-viewport");
+    await rightClickLocator(page, viewport, 180, 180);
+    await page.getByTestId("canvas-context-menu").getByRole("menuitem", { name: "New note here" }).click();
+    const exitingMenu = page.locator('[data-slot="context-menu-content"][data-closed]');
+    await exitingMenu.waitFor({ state: "attached" });
+
+    const title = page.getByRole("textbox", { name: "Note title" });
+    await title.click();
+    await page.keyboard.type("A");
+    assert.equal(await title.inputValue(), "A");
+
+    await exitingMenu.evaluate((element) => {
+      const animations = element.getAnimations();
+      if (!animations.length) throw new Error("Expected the Canvas menu exit animation");
+      for (const animation of animations) animation.finish();
+    });
+    await exitingMenu.waitFor({ state: "detached" });
+    await page.keyboard.type("lpha");
+    assert.equal(await title.inputValue(), "Alpha");
+    assert.equal(await title.evaluate((element) => document.activeElement === element), true);
+  } finally {
+    await context.close();
+  }
+});
+
 test("desktop undo/redo isolation across fields (context menu and keyboard shortcuts)", async () => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   try {

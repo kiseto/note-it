@@ -85,8 +85,8 @@ test("desktop: supplied logo proportions, SVG favicon, X/Y indicator accuracy ac
     // 2. Supplied logo renders with exact natural aspect ratio (2170x725) and accessible heading
     await page.getByRole("heading", { name: "Note It!" }).waitFor();
     const logoImg = page.locator('h1 img[alt="Note It!"]');
-    await logoImg.waitFor();
-    const logoMetrics = await logoImg.evaluate((el) => {
+    const logoMetrics = await logoImg.evaluate(async (el) => {
+      await el.decode();
       const rect = el.getBoundingClientRect();
       return {
         complete: el.complete,
