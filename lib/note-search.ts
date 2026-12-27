@@ -819,10 +819,13 @@ export function filterNotes<T extends NoteDTO>(
     if (parsed.keywords.length > 0 || parsed.phrases.length > 0) {
       const titleLower = note.title.toLowerCase();
       const contentLower = note.content.toLowerCase();
+      const checklistLower = note.checklist.map((item) => item.text.toLowerCase());
 
       for (const keyword of parsed.keywords) {
         const matchesText =
-          titleLower.includes(keyword) || contentLower.includes(keyword);
+          titleLower.includes(keyword) ||
+          contentLower.includes(keyword) ||
+          checklistLower.some((itemText) => itemText.includes(keyword));
         const matchesTag =
           !matchesText &&
           noteTags.some(
@@ -834,7 +837,11 @@ export function filterNotes<T extends NoteDTO>(
       }
 
       for (const phrase of parsed.phrases) {
-        if (!titleLower.includes(phrase) && !contentLower.includes(phrase)) {
+        const matchesPhrase =
+          titleLower.includes(phrase) ||
+          contentLower.includes(phrase) ||
+          checklistLower.some((itemText) => itemText.includes(phrase));
+        if (!matchesPhrase) {
           return false;
         }
       }

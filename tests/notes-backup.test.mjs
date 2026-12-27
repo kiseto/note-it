@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { NOTE_LIMITS } from "../lib/contracts/notes.ts";
 import { NOTES_BACKUP_MAX_BYTES } from "../lib/contracts/notes-backup.ts";
-import { analyzeBackup, makeBackupExport, parseBackupBytes } from "../lib/notes-backup-validation.ts";
+import { analyzeBackup, makeBackupExport, parseBackupBytes, validateBackupExport } from "../lib/notes-backup-validation.ts";
 import { createHttpNotesBackup, createNotesBackupService } from "../lib/notes-backup.ts";
-import { backupBytes, backupFile, backupNote, legacyBackupFile } from "./notes-backup-contract.mjs";
+import { backupBytes, backupFile, backupFileV2, backupNote, legacyBackupFile } from "./notes-backup-contract.mjs";
 
 const a = backupNote(10);
 const b = backupNote(11);
@@ -15,7 +16,7 @@ test("backup validation rejects malformed UTF-8 and JSON and distinguishes docum
     [raw("{"), "INVALID_BACKUP"],
     [raw("\ufeff{}"), "INVALID_BACKUP"],
     [Uint8Array.of(0xc3, 0x28).buffer, "INVALID_BACKUP"],
-    [backupBytes({ ...backupFile([]), version: 3 }), "UNSUPPORTED_VERSION"],
+    [backupBytes({ ...backupFile([]), version: 4 }), "UNSUPPORTED_VERSION"],
     [backupBytes({ ...backupFile([]), version: "1" }), "INVALID_BACKUP"],
     [backupBytes({ ...backupFile([]), other: [] }), "INVALID_BACKUP"],
     [backupBytes({ format: "note-it-backup", version: 1 }), "INVALID_BACKUP"],
@@ -24,6 +25,7 @@ test("backup validation rejects malformed UTF-8 and JSON and distinguishes docum
     [backupBytes(backupFile([{ ...a, priority: undefined }])), "INVALID_BACKUP"],
     [backupBytes(backupFile([{ ...a, date: undefined }])), "INVALID_BACKUP"],
     [backupBytes(backupFile([{ ...a, status: undefined }])), "INVALID_BACKUP"],
+    [backupBytes(backupFile([{ ...a, checklist: undefined }])), "INVALID_BACKUP"],
     [backupBytes(backupFile([{ ...a, status: null, priority: "high" }])), "INVALID_BACKUP"],
     [backupBytes(backupFile([{ ...a, date: "2026-02-29" }])), "INVALID_BACKUP"],
     [backupBytes(backupFile([{ ...a, title: "a\0b" }])), "INVALID_BACKUP"],
@@ -49,7 +51,7 @@ test("backup validation rejects malformed UTF-8 and JSON and distinguishes docum
   assert.deepEqual(parseBackupBytes(backupBytes(backupFile([edge]))), backupFile([edge]));
 });
 
-test("legacy records accept only v1 fields and normalize to v2 without losing task status", () => {
+test("v1 and v2 retain their strict fields and normalize to v3", () => {
   const notes = ["todo", "in_progress", "done"].map((status, index) => backupNote(index, { status }));
   const legacy = legacyBackupFile(notes);
   const parsed = parseBackupBytes(backupBytes(legacy));
@@ -63,9 +65,41 @@ test("legacy records accept only v1 fields and normalize to v2 without losing ta
     assert.equal(preview.unchanged, 2);
     assert.deepEqual(preview.conflicts, [{ type: "id", id: notes[0].id }]);
   }
-  for (const fields of [{ priority: null }, { date: null }, { other: 0 }, { status: null }, { status: undefined }]) {
+  for (const fields of [{ priority: null }, { date: null }, { checklist: [] }, { other: 0 }, { status: null }, { status: undefined }]) {
     const invalid = { ...legacy, notes: [{ ...legacy.notes[0], ...fields }] };
     assert.throws(() => parseBackupBytes(backupBytes(invalid)), { code: "INVALID_BACKUP" });
+  }
+
+  const v2Notes = [backupNote(1, { status: null, date: "2024-02-29" }), backupNote(2, { priority: "medium" })];
+  const v2 = backupFileV2(v2Notes);
+  assert.deepEqual(parseBackupBytes(backupBytes(v2)), backupFile(v2Notes));
+  for (const fields of [{ checklist: [] }, { status: null, priority: "high" }, { other: 0 }]) {
+    assert.throws(() => parseBackupBytes(backupBytes({ ...v2, notes: [{ ...v2.notes[0], ...fields }] })),
+      { code: "INVALID_BACKUP" });
+  }
+});
+
+test("v3 checks strict checklist fields and Unicode bounds and canonicalizes item IDs on import", () => {
+  const item = { id: "abcdef00-1234-4567-89ab-0123456789ab", text: "🎵".repeat(NOTE_LIMITS.checklistItemLength), checked: true };
+  const checklist = [item, { ...item, id: b.id, text: "Second", checked: false }];
+  const exported = backupFile([{ ...a, checklist }]);
+  const incoming = backupFile([{ ...a, checklist: [{ ...item, id: item.id.toUpperCase() }, checklist[1]] }]);
+  assert.deepEqual(makeBackupExport([{ ...a, checklist }]), exported);
+  assert.deepEqual(parseBackupBytes(backupBytes(incoming)), exported);
+  assert.throws(() => validateBackupExport(incoming), { code: "INVALID_BACKUP" });
+
+  for (const invalid of [
+    null, {}, [item, { ...item, id: item.id.toUpperCase() }],
+    [item, { ...item, id: "invalid" }],
+    [{ ...item, other: 0 }], [{ ...item, checked: 1 }], [{ ...item, checked: undefined }],
+    [{ ...item, text: " \t\n" }], [{ ...item, text: "\ud800" }], [{ ...item, text: "a\0b" }],
+    [{ ...item, text: item.text + "a" }],
+    Array.from({ length: NOTE_LIMITS.checklistMaxItems + 1 }, (_, index) => ({
+      ...item, id: `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`,
+    })),
+  ]) {
+    assert.throws(() => parseBackupBytes(backupBytes(backupFile([{ ...a, checklist: invalid }]))),
+      { code: "INVALID_BACKUP" });
   }
 });
 
@@ -91,6 +125,20 @@ test("conflict comparison checks every persisted field after ID normalization", 
     assert.deepEqual(preview.conflicts, [{ type: "id", id: a.id }]);
   }
   assert.equal(analyzeBackup([a], [{ ...a, id: a.id.toUpperCase() }], new Set()).preview.unchanged, 1);
+});
+
+test("backup comparison uses checklist item values and order", () => {
+  const first = { id: a.id, text: "First", checked: false };
+  const second = { id: b.id, text: "Second", checked: true };
+  const stored = { ...a, checklist: [first, second] };
+  const compare = (checklist) => analyzeBackup([{ ...stored, checklist }], [stored], new Set()).preview;
+  assert.deepEqual(compare(structuredClone(stored.checklist)), { total: 1, added: 0, unchanged: 1, conflicts: [] });
+  for (const checklist of [
+    [], [second, first], [{ ...first, text: "Changed" }, second],
+    [{ ...first, checked: true }, second], [{ ...first, id: backupNote(1).id }, second],
+  ]) {
+    assert.deepEqual(compare(checklist), { total: 1, added: 0, unchanged: 0, conflicts: [{ type: "id", id: a.id }] });
+  }
 });
 
 test("backup HTTP sends original bytes and rejects false confirmation responses", async () => {

@@ -4,7 +4,7 @@ import { NotesStorageError } from "@/lib/contracts/notes-storage";
 import { noteId, PRIORITY_REQUIRES_STATUS_MESSAGE, updateNoteInput } from "@/lib/contracts/notes-validation";
 import { notes, noteTombstones } from "@/lib/notes-schema";
 
-import { nextZIndex, notesWriteTransaction, requireActiveId, toDTO } from "../persistence";
+import { nextZIndex, normalizeChecklist, notesWriteTransaction, requireActiveId, toDTO } from "../persistence";
 import { databaseError, errorResponse, json, postgresRouteError, readNote } from "../request";
 
 export async function PATCH(request: Request, { params }: RouteContext<"/api/notes/[id]">) {
@@ -18,7 +18,7 @@ export async function PATCH(request: Request, { params }: RouteContext<"/api/not
   const parsed = await readNote(request, updateNoteInput);
   if (parsed.response) return parsed.response;
 
-  const { bringToFront, ...fields } = parsed.data;
+  const { bringToFront, checklist, ...fields } = parsed.data;
 
   try {
     const updated = await notesWriteTransaction(async (tx) => {
@@ -37,6 +37,7 @@ export async function PATCH(request: Request, { params }: RouteContext<"/api/not
 
       const [row] = await tx.update(notes).set({
         ...fields,
+        checklist: checklist === undefined ? undefined : normalizeChecklist(checklist),
         priority,
         updatedAt: sql`clock_timestamp()`,
         zIndex: bringToFront ? await nextZIndex(tx) : undefined,

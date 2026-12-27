@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
+import { NOTE_LIMITS } from "../lib/contracts/notes.ts";
 import { PRIORITY_REQUIRES_STATUS_MESSAGE } from "../lib/contracts/notes-validation.ts";
 import { backupBytes, backupFile, backupNote } from "./notes-backup-contract.mjs";
 
@@ -22,6 +23,7 @@ export async function verifyNotesStorage(first, second = first) {
   ]);
   assert.deepEqual(replay, created);
   assert.equal(created.id, a);
+  assert.deepEqual(created.checklist, []);
   assert.deepEqual(
     [created.title, created.content, created.color, created.status, created.priority, created.date, created.x, created.y],
     ["", "", "yellow", null, null, null, 0, 0],
@@ -108,6 +110,50 @@ export async function verifyNoteMetadata(first, second = first) {
   }
   const final = (await second.listNotes()).find((note) => note.id === id);
   assert.deepEqual([final.status, final.priority, final.date], [null, null, null]);
+}
+
+export async function verifyNoteChecklist(first, second = first) {
+  const id = randomUUID();
+  const item = { id: "ABCDEF00-1234-4567-89AB-0123456789AB", text: "First", checked: false };
+  const other = { id: randomUUID(), text: "Second", checked: true };
+  const canonical = { ...item, id: item.id.toLowerCase() };
+  const invalidChecklists = [
+    [item, canonical],
+    [{ ...item, text: " \n\t" }],
+    [{ ...item, text: "x".repeat(NOTE_LIMITS.checklistItemLength + 1) }],
+    Array.from({ length: NOTE_LIMITS.checklistMaxItems + 1 }, () => ({ ...item, id: randomUUID() })),
+  ];
+  const rejectChecklist = (error) => error.code === "VALIDATION_ERROR" && error.fieldErrors.checklist?.length > 0;
+  for (const checklist of invalidChecklists) {
+    await assert.rejects(() => first.createNote({ id, checklist }), rejectChecklist);
+  }
+
+  const created = await first.createNote({ id, status: "todo", priority: "medium", checklist: [item, other] });
+  assert.deepEqual(created.checklist, [canonical, other]);
+  assert.deepEqual([created.status, created.priority], ["todo", "medium"]);
+  for (const checklist of invalidChecklists) {
+    await assert.rejects(() => second.updateNote(id, { checklist }), rejectChecklist);
+  }
+  assert.deepEqual((await second.listNotes()).find((note) => note.id === id), created);
+
+  const reordered = await second.updateNote(id, { checklist: [other, item] });
+  assert.deepEqual(reordered.checklist, [other, canonical]);
+  assert.deepEqual([reordered.status, reordered.priority], ["todo", "medium"]);
+  const toggledItems = [other, { ...canonical, checked: true }];
+  const toggled = await first.updateNote(id, { checklist: toggledItems });
+  assert.deepEqual(toggled.checklist, toggledItems);
+  assert.deepEqual([toggled.status, toggled.priority], ["todo", "medium"]);
+
+  const done = await second.updateNote(id, { status: "done" });
+  assert.deepEqual(done.checklist, toggledItems);
+  const statusCleared = await first.updateNote(id, { status: null });
+  assert.deepEqual([statusCleared.status, statusCleared.priority, statusCleared.checklist], [null, null, toggledItems]);
+  const checkedWithoutStatus = await second.updateNote(id, { checklist: [canonical] });
+  assert.deepEqual([checkedWithoutStatus.status, checkedWithoutStatus.priority], [null, null]);
+  await first.updateNote(id, { status: "in_progress", priority: "high" });
+  const cleared = await second.updateNote(id, { checklist: [] });
+  assert.deepEqual([cleared.status, cleared.priority, cleared.checklist], ["in_progress", "high", []]);
+  assert.deepEqual((await first.listNotes()).find((note) => note.id === id), cleared);
 }
 
 export async function verifyNotesDeletion(first, backup, second = first, otherBackup = backup) {

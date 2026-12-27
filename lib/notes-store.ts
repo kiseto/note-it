@@ -1,7 +1,9 @@
 import {
+  checklistsEqual,
   clampCoordinate,
   NOTE_DEFAULTS,
   type CreateNoteRequest,
+  type NoteChecklistItem,
   type NoteColor,
   type NoteDTO,
   type NotePriority,
@@ -23,6 +25,7 @@ export type EditableField =
   | "status"
   | "priority"
   | "date"
+  | "checklist"
   | "position";
 
 export interface NoteErrorState {
@@ -76,6 +79,7 @@ export interface CreateNoteInput {
   status?: NoteStatus | null;
   priority?: NotePriority | null;
   date?: string | null;
+  checklist?: NoteChecklistItem[];
   x?: number;
   y?: number;
 }
@@ -100,6 +104,21 @@ function generateUuid(): string {
   });
 }
 
+function cloneChecklist(items: readonly NoteChecklistItem[]): NoteChecklistItem[] {
+  return items.map((item) => ({
+    id: item.id,
+    text: item.text,
+    checked: item.checked,
+  }));
+}
+
+function cloneNote(note: NoteDTO): NoteDTO {
+  return {
+    ...note,
+    checklist: cloneChecklist(note.checklist),
+  };
+}
+
 function matchesConfirmedNote(current: NoteDTO, confirmed: NoteDTO | null): boolean {
   return confirmed !== null &&
     current.id === confirmed.id &&
@@ -109,6 +128,7 @@ function matchesConfirmedNote(current: NoteDTO, confirmed: NoteDTO | null): bool
     current.status === confirmed.status &&
     current.priority === confirmed.priority &&
     current.date === confirmed.date &&
+    checklistsEqual(current.checklist, confirmed.checklist) &&
     current.x === confirmed.x &&
     current.y === confirmed.y &&
     current.zIndex === confirmed.zIndex &&
@@ -128,6 +148,9 @@ function mergePatches(
   incoming: UpdateNoteRequest
 ): UpdateNoteRequest {
   const merged: Record<string, unknown> = { ...(base ?? {}) };
+  if (base?.checklist !== undefined) {
+    merged.checklist = cloneChecklist(base.checklist);
+  }
 
   if (incoming.title !== undefined) merged.title = incoming.title;
   if (incoming.content !== undefined) merged.content = incoming.content;
@@ -140,6 +163,9 @@ function mergePatches(
     merged.priority = null;
   }
   if (incoming.date !== undefined) merged.date = incoming.date;
+  if (incoming.checklist !== undefined) {
+    merged.checklist = cloneChecklist(incoming.checklist);
+  }
   if (incoming.x !== undefined && incoming.y !== undefined) {
     merged.x = incoming.x;
     merged.y = incoming.y;
@@ -160,6 +186,7 @@ function hasPatchFields(patch: UpdateNoteRequest | null): boolean {
     patch.status !== undefined ||
     patch.priority !== undefined ||
     patch.date !== undefined ||
+    patch.checklist !== undefined ||
     (patch.x !== undefined && patch.y !== undefined) ||
     patch.bringToFront === true
   );
@@ -170,8 +197,8 @@ function mergeOptionalPatches(
   incoming: UpdateNoteRequest | null
 ): UpdateNoteRequest | null {
   if (!base && !incoming) return null;
-  if (!base) return { ...incoming! };
-  if (!incoming) return { ...base };
+  if (!base) return mergePatches(null, incoming!);
+  if (!incoming) return mergePatches(null, base);
   return mergePatches(base, incoming);
 }
 
@@ -201,6 +228,12 @@ function reconcilePatchAgainstServer(
     remaining.date = patch.date;
   }
   if (
+    patch.checklist !== undefined &&
+    !checklistsEqual(patch.checklist, serverNote.checklist)
+  ) {
+    remaining.checklist = cloneChecklist(patch.checklist);
+  }
+  if (
     patch.x !== undefined &&
     patch.y !== undefined &&
     (patch.x !== serverNote.x || patch.y !== serverNote.y)
@@ -221,7 +254,7 @@ function applyOverlayToServerNote(
   overlay: UpdateNoteRequest | null,
   currentLocalZIndex: number
 ): NoteDTO {
-  const merged: NoteDTO = { ...serverNote };
+  const merged: NoteDTO = cloneNote(serverNote);
   if (!overlay) return merged;
 
   if (overlay.title !== undefined) merged.title = overlay.title;
@@ -234,6 +267,9 @@ function applyOverlayToServerNote(
     merged.priority = null;
   }
   if (overlay.date !== undefined) merged.date = overlay.date;
+  if (overlay.checklist !== undefined) {
+    merged.checklist = cloneChecklist(overlay.checklist);
+  }
   if (overlay.x !== undefined && overlay.y !== undefined) {
     merged.x = overlay.x;
     merged.y = overlay.y;
@@ -284,6 +320,7 @@ function validatePatchFields(
   if (patch.status !== undefined) draftFields.status = patch.status;
   if (patch.priority !== undefined) draftFields.priority = patch.priority;
   if (patch.date !== undefined) draftFields.date = patch.date;
+  if (patch.checklist !== undefined) draftFields.checklist = patch.checklist;
   if (patch.x !== undefined) draftFields.x = patch.x;
   if (patch.y !== undefined) draftFields.y = patch.y;
 
@@ -319,6 +356,7 @@ function validateEntryWrite(
       status: entry.note.status,
       priority: entry.note.priority,
       date: entry.note.date,
+      checklist: entry.note.checklist,
       x: entry.note.x,
       y: entry.note.y,
     });
@@ -352,6 +390,7 @@ function isObsoleteValidationFailure(
       case "color":
       case "status":
       case "date":
+      case "checklist":
         return entry.fieldRevisions[field] > sentRevisions[field];
       case "priority":
         return (
@@ -580,8 +619,8 @@ export class NotesStore {
 
         if (!existing) {
           this.entries.set(canonicalId, {
-            note: { ...dto },
-            confirmed: { ...dto },
+            note: cloneNote(dto),
+            confirmed: cloneNote(dto),
             isPersisted: true,
             syncStatus: "idle",
             error: null,
@@ -597,6 +636,7 @@ export class NotesStore {
               status: 0,
               priority: 0,
               date: 0,
+              checklist: 0,
               position: 0,
             },
             revision: 0,
@@ -610,7 +650,7 @@ export class NotesStore {
         // Preserve pending delete state while a deletion request is active
         if (existing.deleteStatus === "deleting") {
           existing.isPersisted = true;
-          existing.confirmed = { ...dto };
+          existing.confirmed = cloneNote(dto);
           continue;
         }
 
@@ -631,7 +671,7 @@ export class NotesStore {
           }
 
           existing.isPersisted = true;
-          existing.confirmed = { ...dto };
+          existing.confirmed = cloneNote(dto);
           if (overlappedWrite) {
             existing.note = applyOverlayToServerNote(
               dto,
@@ -662,13 +702,13 @@ export class NotesStore {
             existing.inFlightPatch,
             existing.pendingPatch
           );
-          existing.confirmed = { ...dto };
+          existing.confirmed = cloneNote(dto);
           existing.note = applyOverlayToServerNote(dto, combinedDirty, existing.note.zIndex);
           continue;
         }
 
         if (hasPatchFields(existing.pendingPatch) || existing.syncStatus === "error") {
-          existing.confirmed = { ...dto };
+          existing.confirmed = cloneNote(dto);
           if (overlappedWrite) {
             // GET overlapped an unacknowledged write; do not strip pendingPatch or clear
             // error/retry state because the snapshot may predate a committed server mutation.
@@ -693,8 +733,8 @@ export class NotesStore {
 
         const keepSaved = background && existing.syncStatus === "saved" &&
           matchesConfirmedNote(dto, existing.confirmed);
-        existing.note = { ...dto };
-        existing.confirmed = { ...dto };
+        existing.note = cloneNote(dto);
+        existing.confirmed = cloneNote(dto);
         existing.syncStatus = keepSaved ? "saved" : "idle";
         existing.error = null;
       }
@@ -760,6 +800,7 @@ export class NotesStore {
       status: input.status !== undefined ? input.status : NOTE_DEFAULTS.status,
       priority: input.priority !== undefined ? input.priority : NOTE_DEFAULTS.priority,
       date: input.date !== undefined ? input.date : NOTE_DEFAULTS.date,
+      checklist: input.checklist !== undefined ? cloneChecklist(input.checklist) : [],
       x,
       y,
       zIndex: this.nextLocalZIndex(),
@@ -774,6 +815,7 @@ export class NotesStore {
       status: draft.status,
       priority: draft.priority,
       date: draft.date,
+      checklist: draft.checklist,
       x: draft.x,
       y: draft.y,
     });
@@ -802,6 +844,7 @@ export class NotesStore {
         status: 0,
         priority: 0,
         date: 0,
+        checklist: 0,
         position: 0,
       },
       revision: 0,
@@ -831,7 +874,12 @@ export class NotesStore {
     const entry = this.entries.get(key);
     if (!entry || entry.deleteStatus === "deleting") return;
 
-    const normalizedPatch: UpdateNoteRequest = { ...patch };
+    const normalizedPatch: UpdateNoteRequest = {
+      ...patch,
+      ...(patch.checklist !== undefined
+        ? { checklist: cloneChecklist(patch.checklist) }
+        : {}),
+    };
     if (normalizedPatch.x !== undefined || normalizedPatch.y !== undefined) {
       const nextX = clampCoordinate(normalizedPatch.x ?? entry.note.x);
       const nextY = clampCoordinate(normalizedPatch.y ?? entry.note.y);
@@ -853,7 +901,7 @@ export class NotesStore {
     }
 
     // Apply optimistic local state immediately so typing & dragging feel instant
-    const nextNote: NoteDTO = { ...entry.note };
+    const nextNote: NoteDTO = cloneNote(entry.note);
     if (normalizedPatch.title !== undefined) {
       nextNote.title = normalizedPatch.title;
       entry.revision += 1;
@@ -887,6 +935,11 @@ export class NotesStore {
       nextNote.date = normalizedPatch.date;
       entry.revision += 1;
       entry.fieldRevisions.date = entry.revision;
+    }
+    if (normalizedPatch.checklist !== undefined) {
+      nextNote.checklist = cloneChecklist(normalizedPatch.checklist);
+      entry.revision += 1;
+      entry.fieldRevisions.checklist = entry.revision;
     }
     if (normalizedPatch.x !== undefined && normalizedPatch.y !== undefined) {
       nextNote.x = normalizedPatch.x;
@@ -1138,6 +1191,7 @@ export class NotesStore {
           status: entry.note.status,
           priority: entry.note.priority,
           date: entry.note.date,
+          checklist: cloneChecklist(entry.note.checklist),
           x: clampCoordinate(entry.note.x),
           y: clampCoordinate(entry.note.y),
         };
@@ -1156,7 +1210,7 @@ export class NotesStore {
             return;
           }
           entry.isPersisted = true;
-          entry.confirmed = confirmed;
+          entry.confirmed = cloneNote(confirmed);
           entry.lastConfirmedEpoch = ++this.writeEpoch;
           entry.lastWriteActivityEpoch = entry.lastConfirmedEpoch;
 
@@ -1253,14 +1307,12 @@ export class NotesStore {
         if (this.retiredIds.has(id) || this.entries.get(id) !== entry) {
           return;
         }
-        entry.confirmed = confirmed;
+        entry.confirmed = cloneNote(confirmed);
         entry.lastConfirmedEpoch = ++this.writeEpoch;
         entry.lastWriteActivityEpoch = entry.lastConfirmedEpoch;
 
         // Preserve any newer local field edits that happened while this PATCH was in flight
-        const merged: NoteDTO = {
-          ...confirmed,
-        };
+        const merged: NoteDTO = cloneNote(confirmed);
 
         if (entry.fieldRevisions.title !== sentRevisions.title) {
           merged.title = entry.note.title;
@@ -1282,6 +1334,9 @@ export class NotesStore {
         }
         if (entry.fieldRevisions.date !== sentRevisions.date) {
           merged.date = entry.note.date;
+        }
+        if (entry.fieldRevisions.checklist !== sentRevisions.checklist) {
+          merged.checklist = cloneChecklist(entry.note.checklist);
         }
         if (entry.fieldRevisions.position !== sentRevisions.position) {
           merged.x = entry.note.x;

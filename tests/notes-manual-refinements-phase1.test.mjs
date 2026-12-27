@@ -30,6 +30,7 @@ const NOTE_BASE = {
   status: "todo",
   priority: null,
   date: null,
+  checklist: [],
   x: 1900,
   y: 1900,
   zIndex: 1,

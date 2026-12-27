@@ -16,6 +16,7 @@ import {
   Layers,
   LayoutGrid,
   List,
+  ListTodo,
   Loader2,
   LocateFixed,
   Minus,
@@ -580,7 +581,7 @@ export function NoteCanvas({
   const [nextColorIndex, setNextColorIndex] = React.useState(0);
   const [editingSession, setEditingSession] = React.useState<{
     id: string;
-    focusField?: "title" | "date" | "priority";
+    focusField?: "title" | "date" | "priority" | "checklist";
   } | null>(null);
   const [backupOpen, setBackupOpen] = React.useState(false);
 
@@ -1413,7 +1414,10 @@ export function NoteCanvas({
   };
 
   const handleOpenEditorForNote = React.useCallback(
-    (noteId: string, focusField?: "title" | "date" | "priority") => {
+    (
+      noteId: string,
+      focusField?: "title" | "date" | "priority" | "checklist"
+    ) => {
       draftFlushMapRef.current.get(noteId)?.();
       setEditingSession({ id: noteId, focusField });
     },
@@ -2499,6 +2503,21 @@ export function NoteCanvas({
                 >
                   <Pencil className="size-3.5" />
                   Edit note
+                </ContextMenuItem>
+                <ContextMenuItem
+                  disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                  onClick={() => {
+                    suppressContextMenuReturnFocusRef.current = true;
+                    handleOpenEditorForNote(
+                      contextMenuNoteRecord.note.id,
+                      "checklist"
+                    );
+                  }}
+                >
+                  <ListTodo className="size-3.5" />
+                  {contextMenuNoteRecord.note.checklist.length > 0
+                    ? "Edit checklist…"
+                    : "Add checklist…"}
                 </ContextMenuItem>
                 <ContextMenuItem
                   disabled={contextMenuNoteRecord.deleteStatus === "deleting"}

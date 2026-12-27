@@ -36,6 +36,7 @@ function makeNote(overrides: Partial<NoteDTO> = {}): NoteDTO {
     status: overrides.status !== undefined ? overrides.status : null,
     priority: overrides.priority !== undefined ? overrides.priority : null,
     date: overrides.date !== undefined ? overrides.date : null,
+    checklist: overrides.checklist ?? [],
     x: overrides.x ?? 2000,
     y: overrides.y ?? 2000,
     zIndex: overrides.zIndex ?? 1,

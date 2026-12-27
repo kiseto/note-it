@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { NOTE_LIMITS } from "../lib/contracts/notes.ts";
 import { PRIORITY_REQUIRES_STATUS_MESSAGE } from "../lib/contracts/notes-validation.ts";
 
 // Run against a local Next.js server backed by a disposable database.
@@ -35,7 +36,6 @@ test("strict validation and missing notes", async () => {
     const result = await request("POST", "", 422, { id: missing, ...fields });
     assert.equal(result.error.code, "VALIDATION_ERROR");
   }
-  await request("POST", "", 422, " ".repeat(65537));
   await request("PATCH", "/" + missing, 422, {});
   await request("PATCH", "/" + missing, 422, { bringToFront: false });
   await request("PATCH", "/" + missing, 422, { id: first });
@@ -129,4 +129,29 @@ test("metadata validation has field errors and calendar dates round-trip exactly
     assert.deepEqual(error.fieldErrors, fieldErrors);
   }
   assert.deepEqual((await request("POST", "", 200, { id })).data, plain);
+});
+
+test("a fully JSON-escaped maximum-sized astral-Unicode note and checklist fit the 256 KiB request limit", async () => {
+  const id = randomUUID();
+  const title = "🚀".repeat(NOTE_LIMITS.titleLength);
+  const content = "🚀".repeat(NOTE_LIMITS.contentLength);
+  const checklist = Array.from({ length: NOTE_LIMITS.checklistMaxItems }, (_, index) => ({
+    id: randomUUID(),
+    text: "🚀".repeat(NOTE_LIMITS.checklistItemLength),
+    checked: index % 2 === 0,
+  }));
+  const rawPayload = JSON.stringify({ id, title, content, checklist });
+  // Encode every non-ASCII UTF-16 code unit as \uXXXX (12 bytes per astral code point).
+  const escapedPayload = rawPayload.replace(
+    /[\u0080-\uffff]/g,
+    (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  const limit = 256 * 1024;
+  assert.ok(Buffer.byteLength(escapedPayload) > 128 * 1024);
+  assert.ok(Buffer.byteLength(escapedPayload) < limit);
+  const { data } = await request("POST", "", 201, escapedPayload.padEnd(limit));
+  assert.deepEqual([data.title, data.content, data.checklist], [title, content, checklist]);
+  const { error } = await request("PATCH", "/" + id, 422, JSON.stringify({ checklist: [] }).padEnd(limit + 1));
+  assert.deepEqual(error, { code: "VALIDATION_ERROR", message: "Note request is too large." });
+  assert.deepEqual((await request("POST", "", 200, { id })).data, data);
 });

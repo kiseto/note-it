@@ -49,7 +49,11 @@ class ContractMockBackend implements NotesStorage {
   seed(note: NoteDTO): void {
     const key = note.id.toLowerCase();
     this.retiredIds.delete(key);
-    this.notes.set(key, { ...note, id: key });
+    this.notes.set(key, {
+      ...note,
+      id: key,
+      checklist: note.checklist.map((item) => ({ ...item })),
+    });
     this.zCounter = Math.max(this.zCounter, note.zIndex + 1);
   }
 
@@ -106,7 +110,7 @@ class ContractMockBackend implements NotesStorage {
   async listNotes(): Promise<NoteDTO[]> {
     this.requests.push({ method: "GET" });
     const snapshot = Array.from(this.notes.values())
-      .map((n) => ({ ...n }))
+      .map((n) => ({ ...n, checklist: n.checklist.map((item) => ({ ...item })) }))
       .sort((a, b) => a.zIndex - b.zIndex || a.id.localeCompare(b.id));
     if (this.listGate) {
       const gate = this.listGate;
@@ -154,6 +158,7 @@ class ContractMockBackend implements NotesStorage {
       status: payload.status !== undefined ? payload.status : NOTE_DEFAULTS.status,
       priority: payload.priority !== undefined ? payload.priority : NOTE_DEFAULTS.priority,
       date: payload.date !== undefined ? payload.date : NOTE_DEFAULTS.date,
+      checklist: payload.checklist ? payload.checklist.map((item) => ({ ...item })) : [],
       x: payload.x ?? NOTE_DEFAULTS.x,
       y: payload.y ?? NOTE_DEFAULTS.y,
       zIndex: this.zCounter++,
@@ -166,7 +171,7 @@ class ContractMockBackend implements NotesStorage {
       this.failAfterCreateCommit = null;
       throw err;
     }
-    return { ...created };
+    return { ...created, checklist: created.checklist.map((item) => ({ ...item })) };
   }
 
   async updateNote(id: string, payload: UpdateNoteRequest): Promise<NoteDTO> {
@@ -205,6 +210,10 @@ class ContractMockBackend implements NotesStorage {
           ? null
           : existing.priority;
     const nextDate = payload.date !== undefined ? payload.date : existing.date;
+    const nextChecklist =
+      payload.checklist !== undefined
+        ? payload.checklist.map((item) => ({ ...item }))
+        : existing.checklist.map((item) => ({ ...item }));
     const updated: NoteDTO = {
       ...existing,
       ...(payload.title !== undefined ? { title: payload.title } : {}),
@@ -213,6 +222,7 @@ class ContractMockBackend implements NotesStorage {
       status: nextStatus,
       priority: nextPriority,
       date: nextDate,
+      checklist: nextChecklist,
       ...(payload.x !== undefined && payload.y !== undefined
         ? { x: payload.x, y: payload.y }
         : {}),
@@ -225,7 +235,7 @@ class ContractMockBackend implements NotesStorage {
       this.failAfterUpdateCommit = null;
       throw err;
     }
-    return { ...updated };
+    return { ...updated, checklist: updated.checklist.map((item) => ({ ...item })) };
   }
 
   async deleteNote(id: string): Promise<void> {
@@ -262,6 +272,7 @@ describe("createHttpNotesApi (same-origin fetch adapter)", () => {
       status: "todo",
       priority: null,
       date: null,
+      checklist: [],
       x: 40,
       y: 60,
       zIndex: 1,
@@ -577,6 +588,7 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       status: "todo",
       priority: null,
       date: null,
+      checklist: [],
       x: 2400,
       y: 1800,
       zIndex: 1,
@@ -770,6 +782,7 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       status: "todo",
       priority: null,
       date: null,
+      checklist: [],
       x: 40,
       y: 60,
       zIndex: 1,
@@ -805,6 +818,7 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       status: "todo",
       priority: null,
       date: null,
+      checklist: [],
       x: 120,
       y: 120,
       zIndex: 2,
@@ -910,6 +924,7 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       status: "todo",
       priority: null,
       date: null,
+      checklist: [],
       x: 20,
       y: 20,
       zIndex: 1,
@@ -1003,6 +1018,7 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       status: "todo",
       priority: null,
       date: null,
+      checklist: [],
       x: 20,
       y: 20,
       zIndex: 1,
@@ -1116,6 +1132,7 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       status: "todo",
       priority: null,
       date: null,
+      checklist: [],
       x: 20,
       y: 20,
       zIndex: 1,
@@ -2238,6 +2255,7 @@ describe("Milestone 1: optional task status, task priority, and calendar date", 
       status: "todo",
       priority: "medium",
       date: "2026-12-27",
+      checklist: [],
       x: 40,
       y: 40,
       zIndex: 1,
@@ -2369,6 +2387,92 @@ describe("Milestone 1: optional task status, task priority, and calendar date", 
     assert.equal(
       getTodayManilaDate(new Date("2026-12-27T15:59:59.000Z")),
       "2026-12-27"
+    );
+  });
+
+  it("supports checklist create/update, deep equality on background refresh, validation, and concurrent field-level LWW", async () => {
+    const backend = new ContractMockBackend();
+    const store = new NotesStore(backend, {
+      generateId: () => "88888888-1111-4111-8111-111111111111",
+    });
+
+    await store.loadNotes();
+
+    const item1 = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+      text: "Review mobile layout",
+      checked: false,
+    };
+    const item2 = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+      text: "Share preview link",
+      checked: false,
+    };
+
+    const id = store.createNote({
+      title: "Website refresh",
+      status: "in_progress",
+      checklist: [item1, item2],
+    });
+    await store.waitForAll();
+
+    const saved = store.getSnapshot().notes[0];
+    assert.equal(saved.syncStatus, "saved");
+    assert.deepEqual(saved.note.checklist, [item1, item2]);
+    assert.equal(saved.note.status, "in_progress");
+
+    // Background refresh with identical checklist preserves "saved" status (deep equality, not ===)
+    await store.loadNotes({ background: true });
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "saved");
+
+    // Toggling a checklist item while a concurrent title PATCH is in flight preserves BOTH edits (field-level LWW)
+    let releaseTitlePatch!: () => void;
+    const titlePatchStarted = new Promise<void>((resolve) => {
+      backend.setUpdateGate(
+        () =>
+          new Promise<void>((release) => {
+            releaseTitlePatch = release;
+            resolve();
+          })
+      );
+    });
+
+    store.updateNote(id, { title: "Website refresh v2" });
+    await titlePatchStarted;
+
+    const toggledChecklist = [
+      { ...item1, checked: true },
+      { ...item2, checked: true },
+    ];
+    store.updateNote(id, { checklist: toggledChecklist });
+
+    // Local optimistic state immediately reflects both title and checklist, without touching status
+    const mid = store.getSnapshot().notes[0].note;
+    assert.equal(mid.title, "Website refresh v2");
+    assert.deepEqual(mid.checklist, toggledChecklist);
+    assert.equal(mid.status, "in_progress");
+
+    releaseTitlePatch();
+    await store.waitForAll();
+
+    const finalRecord = store.getSnapshot().notes[0];
+    assert.equal(finalRecord.syncStatus, "saved");
+    assert.equal(finalRecord.note.title, "Website refresh v2");
+    assert.deepEqual(finalRecord.note.checklist, toggledChecklist);
+    assert.equal(finalRecord.note.status, "in_progress");
+    assert.deepEqual(backend.notes.get(id)?.checklist, toggledChecklist);
+
+    // Invalid checklist item (blank text) fails validation locally with safe copy
+    const patchesBefore = backend.requests.filter((r) => r.method === "PATCH").length;
+    store.updateNote(id, {
+      checklist: [{ id: item1.id, text: "   ", checked: false }],
+    });
+    await store.waitForAll();
+    assert.equal(backend.requests.filter((r) => r.method === "PATCH").length, patchesBefore);
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "error");
+    assert.equal(
+      store.getSnapshot().notes[0].error?.message,
+      "Check your checklist items (up to 50 non-empty items, 200 characters each)."
     );
   });
 });

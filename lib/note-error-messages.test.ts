@@ -92,6 +92,19 @@ describe("note-error-messages (safe allowlisted save error explanations)", () =>
       getSafeFieldErrorMessage("date", invalidDate),
       SAFE_VALIDATION_MESSAGES.date
     );
+
+    const invalidChecklist = sanitizeValidationError({
+      checklist: ["Checklist items cannot be blank."],
+    });
+    assert.equal(invalidChecklist.code, "VALIDATION_ERROR");
+    assert.equal(invalidChecklist.message, SAFE_VALIDATION_MESSAGES.checklist);
+    assert.deepEqual(invalidChecklist.fieldErrors?.checklist, [
+      SAFE_VALIDATION_MESSAGES.checklist,
+    ]);
+    assert.equal(
+      getSafeFieldErrorMessage("checklist", invalidChecklist),
+      SAFE_VALIDATION_MESSAGES.checklist
+    );
   });
 
   it("does not infer a length or character problem from an unknown field error", () => {

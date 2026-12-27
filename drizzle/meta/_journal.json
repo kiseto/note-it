@@ -22,6 +22,13 @@
       "when": 1798365918076,
       "tag": "0002_note_metadata",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798384830647,
+      "tag": "0003_note_checklist",
+      "breakpoints": true
     }
   ]
 }

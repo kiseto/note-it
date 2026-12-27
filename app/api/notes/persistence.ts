@@ -2,14 +2,19 @@ import "server-only";
 
 import { eq, max, sql } from "drizzle-orm";
 
-import { type NoteDTO } from "@/lib/contracts/notes";
+import type { NoteChecklistItem, NoteDTO } from "@/lib/contracts/notes";
 import { NotesStorageError } from "@/lib/contracts/notes-storage";
 import { type DatabaseOperations, withDatabaseTransaction } from "@/lib/db";
 import { notes, noteTombstones } from "@/lib/notes-schema";
 
+export function normalizeChecklist(checklist: NoteChecklistItem[]): NoteChecklistItem[] {
+  return checklist.map((item) => ({ ...item, id: item.id.toLowerCase() }));
+}
+
 export function toDTO(note: typeof notes.$inferSelect): NoteDTO {
   return {
     ...note,
+    checklist: normalizeChecklist(note.checklist),
     createdAt: note.createdAt.toISOString(),
     updatedAt: note.updatedAt.toISOString(),
   };

@@ -13,6 +13,7 @@ import {
   Flag,
   GripHorizontal,
   Layers,
+  ListTodo,
   Loader2,
   MoreHorizontal,
   Palette,
@@ -111,7 +112,10 @@ export interface StickyNoteProps {
   onMoveEnd: (id: string, x: number, y: number) => void;
   onBringToFront: (id: string) => void;
   onRetry: (id: string) => void;
-  onOpenEditor: (id: string, focusField?: "title" | "date" | "priority") => void;
+  onOpenEditor: (
+    id: string,
+    focusField?: "title" | "date" | "priority" | "checklist"
+  ) => void;
   onRequestDelete?: (id: string) => void;
   onRetryDelete?: (id: string) => void;
   onDismissDeleteError?: (id: string) => void;
@@ -315,7 +319,7 @@ export function StickyNote({
   }, [flushPendingDrafts]);
 
   const openEditorWithFlush = React.useCallback(
-    (focusField?: "title" | "date" | "priority") => {
+    (focusField?: "title" | "date" | "priority" | "checklist") => {
       flushPendingDrafts();
       onOpenEditor(latestNoteRef.current.id, focusField);
     },
@@ -728,8 +732,14 @@ export function StickyNote({
 
   const priorityFieldError = getSafeFieldErrorMessage("priority", error);
   const dateFieldError = getSafeFieldErrorMessage("date", error);
+  const checklistFieldError = getSafeFieldErrorMessage("checklist", error);
   const fieldCorrectionMessage =
-    titleFieldError ?? contentFieldError ?? priorityFieldError ?? dateFieldError ?? null;
+    titleFieldError ??
+    contentFieldError ??
+    priorityFieldError ??
+    dateFieldError ??
+    checklistFieldError ??
+    null;
 
   const draftPendingStatus: InlineDraftStatus = isDeleting
     ? "idle"
@@ -1037,6 +1047,13 @@ export function StickyNote({
                     <Pencil className="size-3.5" />
                     Edit note
                   </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => openEditorWithFlush("checklist")}
+                    disabled={isDeleting}
+                  >
+                    <ListTodo className="size-3.5" />
+                    {note.checklist.length > 0 ? "Edit checklist…" : "Add checklist…"}
+                  </DropdownMenuItem>
                   <DropdownMenuItem onClick={() => onBringToFront(note.id)} disabled={isDeleting}>
                     <Layers className="size-3.5" />
                     Bring to front
@@ -1268,8 +1285,11 @@ export function StickyNote({
               placeholder="Jot down a task or thought…"
               aria-label="Note content"
               aria-invalid={Boolean(contentFieldError)}
-              rows={4}
-              className="note-scrollbar w-full min-h-[96px] resize-none overflow-y-auto overscroll-contain touch-pan-y break-words bg-transparent text-[13px] leading-relaxed placeholder:text-[var(--note-muted)] placeholder:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5 disabled:opacity-60"
+              rows={note.checklist.length > 0 ? 2 : 4}
+              className={cn(
+                "note-scrollbar w-full resize-none overflow-y-auto overscroll-contain touch-pan-y break-words bg-transparent text-[13px] leading-relaxed placeholder:text-[var(--note-muted)] placeholder:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5 disabled:opacity-60",
+                note.checklist.length > 0 ? "min-h-[44px]" : "min-h-[96px]"
+              )}
               style={
                 {
                   color: theme.inkVar,
@@ -1324,6 +1344,74 @@ export function StickyNote({
                   </button>
                 );
               })}
+            </div>
+          )}
+
+          {note.checklist.length > 0 && (
+            <div
+              data-testid="note-checklist"
+              data-clickable="true"
+              className="note-scrollbar flex max-h-[156px] flex-col gap-1 overflow-y-auto overscroll-contain touch-pan-y py-0.5 pr-0.5"
+              style={
+                {
+                  "--note-scrollbar-ink": theme.inkVar,
+                } as React.CSSProperties
+              }
+            >
+              {note.checklist.map((item) => (
+                <div
+                  key={item.id}
+                  data-testid="note-checklist-item"
+                  data-item-id={item.id}
+                  data-checked={item.checked ? "true" : "false"}
+                  data-clickable="true"
+                  className="min-w-0"
+                >
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={item.checked}
+                    data-clickable="true"
+                    data-testid="note-checklist-checkbox"
+                    disabled={isDeleting}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const nextChecklist = note.checklist.map((entry) =>
+                        entry.id === item.id
+                          ? { ...entry, checked: !entry.checked }
+                          : entry
+                      );
+                      onUpdate(note.id, { checklist: nextChecklist });
+                    }}
+                    className="flex w-full items-start gap-2 rounded px-1 py-0.5 text-left transition-colors hover:bg-black/[0.06] active:bg-black/[0.10] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="mt-[2px] inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border-[1.5px] transition-colors"
+                      style={{
+                        borderColor: theme.inkVar,
+                        color: theme.inkVar,
+                      }}
+                    >
+                      {item.checked && (
+                        <Check className="size-3" strokeWidth={2.75} aria-hidden="true" />
+                      )}
+                    </span>
+                    <span
+                      data-testid="note-checklist-text"
+                      className={cn(
+                        "min-w-0 flex-1 whitespace-pre-wrap break-words text-[13px] leading-snug",
+                        item.checked && "line-through"
+                      )}
+                      style={{
+                        color: item.checked ? theme.mutedVar : theme.inkVar,
+                      }}
+                    >
+                      {item.text}
+                    </span>
+                  </button>
+                </div>
+              ))}
             </div>
           )}
 

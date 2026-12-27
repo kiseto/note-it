@@ -346,12 +346,27 @@ export default function DocsPage() {
                   <InlineCode>…</InlineCode> menu or context menu, or press{" "}
                   <KeyCap>Enter</KeyCap> / <KeyCap>Space</KeyCap> on the
                   note&apos;s grip button. You can edit text with live character
-                  counters, pick a color or status, click{" "}
+                  counters, manage checklist items, pick a color, status,
+                  priority, or date, click{" "}
                   <InlineCode>Bring to front</InlineCode>, type exact{" "}
                   <InlineCode>X</InlineCode>/<InlineCode>Y</InlineCode>{" "}
                   coordinates (<InlineCode>0–4096</InlineCode>), nudge by 40 px,
                   or click <InlineCode>Center</InlineCode>. Timestamps display
                   in Manila time (<InlineCode>Asia/Manila</InlineCode>).
+                </li>
+                <li>
+                  <strong className="font-medium text-[var(--pub-fg)]">
+                    Checklists:
+                  </strong>{" "}
+                  Any note can combine plain body text, inline hashtags, and an
+                  interactive checklist (up to{" "}
+                  {NOTE_LIMITS.checklistMaxItems} items,{" "}
+                  {NOTE_LIMITS.checklistItemLength} characters each). Add, edit,
+                  reorder (drag or Up/Down controls), or remove items in{" "}
+                  <InlineCode>Edit note</InlineCode>, and check or uncheck items
+                  directly on the note card in one click. Checklist completion
+                  stays completely independent from optional task{" "}
+                  <InlineCode>Status</InlineCode>.
                 </li>
               </ul>
             </div>
@@ -514,12 +529,12 @@ export default function DocsPage() {
                       {
                         syntax: <InlineCode>keyword</InlineCode>,
                         meaning:
-                          "Case-insensitive match in note title, body, or extracted tags",
+                          "Case-insensitive match in note title, body, checklist items, or extracted tags",
                       },
                       {
                         syntax: <InlineCode>&quot;exact phrase&quot;</InlineCode>,
                         meaning:
-                          "Exact phrase match in note title or body",
+                          "Exact phrase match in note title, body, or checklist items",
                       },
                       {
                         syntax: <InlineCode>tag:#development</InlineCode>,
@@ -1041,7 +1056,9 @@ export default function DocsPage() {
               <InlineCode>Backup &amp; restore</InlineCode>. Both IndexedDB and
               PostgreSQL use the exact same versioned JSON format (
               <InlineCode>format: &quot;note-it-backup&quot;</InlineCode>,{" "}
-              <InlineCode>version: 1</InlineCode>).
+              <InlineCode>version: 3</InlineCode>, with full restore
+              compatibility for legacy <InlineCode>v1</InlineCode> and{" "}
+              <InlineCode>v2</InlineCode> backups).
             </p>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

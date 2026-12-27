@@ -17,6 +17,7 @@ export const SAFE_VALIDATION_MESSAGES = {
   priorityRequiresStatus: PRIORITY_REQUIRES_STATUS_MESSAGE,
   priority: "Choose a valid priority.",
   date: "Enter a valid calendar date.",
+  checklist: `Check your checklist items (up to ${NOTE_LIMITS.checklistMaxItems} non-empty items, ${NOTE_LIMITS.checklistItemLength} characters each).`,
   multipleLimits: "Title and note content exceed the character limit.",
   generic: "Check the highlighted fields and try again.",
 } as const;
@@ -183,6 +184,9 @@ export function sanitizeValidationError(
   if (fieldErrors?.date && fieldErrors.date.length > 0) {
     safeFieldErrors.date = [SAFE_VALIDATION_MESSAGES.date];
   }
+  if (fieldErrors?.checklist && fieldErrors.checklist.length > 0) {
+    safeFieldErrors.checklist = [SAFE_VALIDATION_MESSAGES.checklist];
+  }
 
   const keys = Object.keys(safeFieldErrors);
   let message: string = SAFE_VALIDATION_MESSAGES.generic;
@@ -266,7 +270,7 @@ export function getSafeSaveErrorMessage(
 }
 
 export function getSafeFieldErrorMessage(
-  field: "title" | "content" | "position" | "priority" | "date",
+  field: "title" | "content" | "position" | "priority" | "date" | "checklist",
   error: NoteErrorState | null | undefined,
   currentValue?: string
 ): string | null {
@@ -292,6 +296,13 @@ export function getSafeFieldErrorMessage(
   if (field === "date") {
     if (error.fieldErrors?.date?.length) {
       return SAFE_VALIDATION_MESSAGES.date;
+    }
+    return null;
+  }
+
+  if (field === "checklist") {
+    if (error.fieldErrors?.checklist?.length) {
+      return SAFE_VALIDATION_MESSAGES.checklist;
     }
     return null;
   }

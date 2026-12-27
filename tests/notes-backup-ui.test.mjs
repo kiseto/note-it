@@ -25,6 +25,7 @@ const NOTE_A = {
   status: "todo",
   priority: null,
   date: null,
+  checklist: [],
   x: 1860,
   y: 1920,
   zIndex: 1,
@@ -40,6 +41,7 @@ const NOTE_B = {
   status: "in_progress",
   priority: null,
   date: null,
+  checklist: [],
   x: 2040,
   y: 1980,
   zIndex: 2,
@@ -55,6 +57,7 @@ const NOTE_C = {
   status: "done",
   priority: null,
   date: null,
+  checklist: [],
   x: 2180,
   y: 2040,
   zIndex: 3,
@@ -63,7 +66,7 @@ const NOTE_C = {
 };
 
 function makeBackupBuffer(notes, extraWhitespace = false) {
-  const payload = { format: "note-it-backup", version: 2, notes };
+  const payload = { format: "note-it-backup", version: 3, notes };
   const text = extraWhitespace ? `${JSON.stringify(payload, null, 2)}\n` : JSON.stringify(payload);
   return { text, buffer: Buffer.from(text, "utf8") };
 }
@@ -124,7 +127,7 @@ test("desktop: explains scope, downloads compact JSON with clean URL cleanup, pr
     const downloadedText = await fs.readFile(downloadPath, "utf8");
     const expectedExport = JSON.stringify({
       format: "note-it-backup",
-      version: 2,
+      version: 3,
       notes: [NOTE_A],
     });
     assert.equal(downloadedText, expectedExport);
@@ -289,6 +292,9 @@ test("desktop: refuses conflicts on preview and rechecked conflicts on restore, 
       content: "Owns stack 4",
       color: "peach",
       status: "todo",
+      priority: null,
+      date: null,
+      checklist: [],
       x: 2020,
       y: 2020,
       zIndex: 4,

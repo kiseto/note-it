@@ -92,7 +92,8 @@ export const updateNoteInput = patchFields
 
 export const storedNoteShape = {
   ...fields.shape,
-  // PostgreSQL bounds persisted text by code points, while input limits use JS string length.
+  // Stored notes omit input length caps so existing persisted rows remain readable;
+  // create/update input limits count Unicode code points (matching PostgreSQL char_length).
   title: plainText,
   content: plainText,
   checklist: storedChecklist,

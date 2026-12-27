@@ -1,0 +1,2 @@
+ALTER TABLE "notes" ADD COLUMN "checklist" jsonb DEFAULT '[]'::jsonb NOT NULL;--> statement-breakpoint
+ALTER TABLE "notes" ADD CONSTRAINT "notes_checklist_bounds" CHECK (jsonb_typeof("notes"."checklist") = 'array' and jsonb_array_length("notes"."checklist") <= 50);

@@ -2,12 +2,14 @@
 
 import * as React from "react";
 import {
+  checklistsEqual,
   isValidNoteDate,
   NOTE_COLORS,
   NOTE_DEFAULTS,
   NOTE_PRIORITIES,
   NOTE_STATUSES,
   type CreateNoteRequest,
+  type NoteChecklistItem,
   type NoteColor,
   type NoteDTO,
   type NotePriority,
@@ -24,8 +26,9 @@ import {
   type NotesBackupPreview,
   type NotesBackupRestoreResult,
   type NotesBackupService,
-  type NotesBackupV2,
+  type NotesBackupV3,
 } from "@/lib/contracts/notes-backup";
+import { storedChecklist } from "@/lib/contracts/notes-validation";
 import {
   NotesStorageError,
   type NotesStorage,
@@ -103,6 +106,15 @@ declare global {
   }
 }
 
+function cloneChecklist(items: readonly NoteChecklistItem[] | undefined): NoteChecklistItem[] {
+  if (!Array.isArray(items)) return [];
+  return items.map((item) => ({
+    id: item.id.toLowerCase(),
+    text: item.text,
+    checked: item.checked,
+  }));
+}
+
 function sameNote(a: NoteDTO, b: NoteDTO): boolean {
   return (
     a.id === b.id &&
@@ -112,6 +124,7 @@ function sameNote(a: NoteDTO, b: NoteDTO): boolean {
     a.status === b.status &&
     a.priority === b.priority &&
     a.date === b.date &&
+    checklistsEqual(a.checklist, b.checklist) &&
     a.x === b.x &&
     a.y === b.y &&
     a.zIndex === b.zIndex &&
@@ -124,7 +137,7 @@ function isOneOf<T extends string>(list: readonly T[], value: unknown): value is
   return typeof value === "string" && (list as readonly string[]).includes(value);
 }
 
-function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV2 {
+function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV3 {
   let parsed: unknown;
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -180,6 +193,7 @@ function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV2 {
     let status: NoteStatus | null;
     let priority: NotePriority | null;
     let date: string | null;
+    let checklist: NoteChecklistItem[] = [];
 
     if (version === 1) {
       if (!isOneOf<NoteStatus>(NOTE_STATUSES, raw.status)) {
@@ -207,6 +221,16 @@ function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV2 {
           "Backup note cannot have priority without a task status."
         );
       }
+      if (version === 3) {
+        const parsedChecklist = storedChecklist.safeParse(raw.checklist);
+        if (!parsedChecklist.success) {
+          throw new NotesBackupError(
+            "INVALID_BACKUP",
+            "Backup note has an invalid checklist."
+          );
+        }
+        checklist = cloneChecklist(parsedChecklist.data);
+      }
     }
 
     const canonicalId = raw.id.toLowerCase();
@@ -229,6 +253,7 @@ function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV2 {
       status,
       priority,
       date,
+      checklist,
       x: raw.x,
       y: raw.y,
       zIndex: raw.zIndex,
@@ -247,7 +272,7 @@ function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV2 {
 function analyzeFixturePreview(
   stored: ReadonlyMap<string, NoteDTO>,
   retired: ReadonlySet<string>,
-  backup: NotesBackupV2
+  backup: NotesBackupV3
 ): { preview: NotesBackupPreview; toInsert: NoteDTO[] } {
   const storedByZ = new Map<number, NoteDTO>();
   for (const note of stored.values()) {
@@ -310,7 +335,13 @@ function createFixtureHarness() {
   if (initOptions?.seedNotes) {
     for (const note of initOptions.seedNotes) {
       const id = note.id.toLowerCase();
-      stored.set(id, { ...note, id });
+      stored.set(id, {
+        ...note,
+        id,
+        priority: note.priority ?? null,
+        date: note.date ?? null,
+        checklist: cloneChecklist(note.checklist),
+      });
       nextZ = Math.max(nextZ, note.zIndex + 1);
     }
   }
@@ -363,7 +394,7 @@ function createFixtureHarness() {
 
   function sortedNotes(): NoteDTO[] {
     return Array.from(stored.values())
-      .map((n) => ({ ...n }))
+      .map((n) => ({ ...n, checklist: cloneChecklist(n.checklist) }))
       .sort((a, b) => a.zIndex - b.zIndex || a.id.localeCompare(b.id));
   }
 
@@ -416,7 +447,7 @@ function createFixtureHarness() {
         throw new NotesStorageError("Note was permanently deleted.", "NOTE_DELETED");
       }
       const existing = stored.get(id);
-      if (existing) return { ...existing };
+      if (existing) return { ...existing, checklist: cloneChecklist(existing.checklist) };
       const now = new Date().toISOString();
       const created: NoteDTO = {
         id,
@@ -426,6 +457,7 @@ function createFixtureHarness() {
         status: payload.status !== undefined ? payload.status : NOTE_DEFAULTS.status,
         priority: payload.priority !== undefined ? payload.priority : NOTE_DEFAULTS.priority,
         date: payload.date !== undefined ? payload.date : NOTE_DEFAULTS.date,
+        checklist: cloneChecklist(payload.checklist),
         x: payload.x ?? NOTE_DEFAULTS.x,
         y: payload.y ?? NOTE_DEFAULTS.y,
         zIndex: nextZ++,
@@ -438,7 +470,7 @@ function createFixtureHarness() {
         failAfterCreateCommit = null;
         throw new NotesStorageError(message, "STORAGE_UNAVAILABLE");
       }
-      return { ...created };
+      return { ...created, checklist: cloneChecklist(created.checklist) };
     },
     async updateNote(id: string, payload: UpdateNoteRequest) {
       const gateId = queuedUpdateGateIds.shift();
@@ -482,6 +514,10 @@ function createFixtureHarness() {
             : existing.priority;
       const nextDate =
         payload.date !== undefined ? payload.date : existing.date;
+      const nextChecklist =
+        payload.checklist !== undefined
+          ? cloneChecklist(payload.checklist)
+          : cloneChecklist(existing.checklist);
       const updated: NoteDTO = {
         ...existing,
         ...(payload.title !== undefined ? { title: payload.title } : {}),
@@ -490,6 +526,7 @@ function createFixtureHarness() {
         status: nextStatus,
         priority: nextPriority,
         date: nextDate,
+        checklist: nextChecklist,
         ...(payload.x !== undefined && payload.y !== undefined
           ? { x: payload.x, y: payload.y }
           : {}),
@@ -497,7 +534,7 @@ function createFixtureHarness() {
         updatedAt: new Date().toISOString(),
       };
       stored.set(key, updated);
-      return { ...updated };
+      return { ...updated, checklist: cloneChecklist(updated.checklist) };
     },
     async deleteNote(id: string) {
       const key = id.toLowerCase();
@@ -585,7 +622,7 @@ function createFixtureHarness() {
       }
 
       for (const note of toInsert) {
-        stored.set(note.id, { ...note });
+        stored.set(note.id, { ...note, checklist: cloneChecklist(note.checklist) });
         nextZ = Math.max(nextZ, note.zIndex + 1);
       }
       return {
@@ -608,6 +645,7 @@ function createFixtureHarness() {
           id,
           priority: note.priority ?? null,
           date: note.date ?? null,
+          checklist: cloneChecklist(note.checklist),
         });
         nextZ = Math.max(nextZ, note.zIndex + 1);
       }

@@ -46,8 +46,8 @@ export async function readNote<T extends z.ZodType>(request: Request, schema: T)
           const { done, value } = await reader.read();
           if (done) break;
           bytes += value.byteLength;
-          // The maximum supported fields fit even when every character is JSON-escaped.
-          if (bytes > 64 * 1024) {
+          // The maximum supported fields fit even when every astral code point is JSON-escaped (12 bytes each).
+          if (bytes > 256 * 1024) {
             await reader.cancel();
             return { response: errorResponse(422, "VALIDATION_ERROR", "Note request is too large.") };
           }

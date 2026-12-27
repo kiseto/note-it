@@ -17,9 +17,11 @@ import {
   X,
 } from "lucide-react";
 import {
+  checklistsEqual,
   clampCoordinate,
   NOTE_LIMITS,
   NOTE_STATUSES,
+  type NoteChecklistItem,
   type NoteColor,
   type NotePriority,
   type NoteStatus,
@@ -72,9 +74,16 @@ import {
   BodyHashtagSuggestMenu,
   useBodyHashtagSuggest,
 } from "./note-body-tag-suggest";
+import { NoteChecklistEditor } from "./note-checklist-editor";
 import { NoteColorPicker } from "./note-color-picker";
 import { NoteDatePicker } from "./note-date-picker";
-import { resolveNoteEditorDraft, type NoteEditorDraft } from "./note-editor-draft";
+import {
+  applyChecklistDraftChange,
+  getChecklistDraftValidationIssue,
+  resolveNoteEditorDraft,
+  sanitizeChecklistForSave,
+  type NoteEditorDraft,
+} from "./note-editor-draft";
 import { NotePriorityIcon } from "./note-priority-icon";
 import { NoteStatusIcon } from "./note-status-icon";
 import {
@@ -91,7 +100,7 @@ export interface NoteEditorDialogProps {
   record: NoteRecord | null;
   provider?: NotesStorageProvider;
   open: boolean;
-  initialFocusField?: "title" | "date" | "priority";
+  initialFocusField?: "title" | "date" | "priority" | "checklist";
   workspaceTags?: readonly WorkspaceTagSummary[];
   onOpenChange: (open: boolean) => void;
   onUpdate: (id: string, patch: UpdateNoteRequest) => void;
@@ -134,7 +143,7 @@ export function NoteEditorDialog({
 interface NoteEditorDialogBodyProps {
   record: NoteRecord;
   provider?: NotesStorageProvider;
-  initialFocusField?: "title" | "date" | "priority";
+  initialFocusField?: "title" | "date" | "priority" | "checklist";
   workspaceTags?: readonly WorkspaceTagSummary[];
   onOpenChange: (open: boolean) => void;
   onUpdate: (id: string, patch: UpdateNoteRequest) => void;
@@ -163,10 +172,41 @@ function NoteEditorDialogBody({
   const contentTextareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const dateTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const priorityTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const checklistAddButtonRef = React.useRef<HTMLButtonElement | null>(null);
+  const checklistFirstInputRef = React.useRef<HTMLTextAreaElement | null>(null);
 
   const { note, syncStatus, error } = record;
-  const { title, content, xInput, yInput, positionValid, patch } =
-    resolveNoteEditorDraft(note, draft);
+  const [prevSyncedChecklist, setPrevSyncedChecklist] = React.useState(
+    note.checklist
+  );
+  if (prevSyncedChecklist !== note.checklist) {
+    setPrevSyncedChecklist(note.checklist);
+    if (
+      draft.checklist !== undefined &&
+      checklistsEqual(sanitizeChecklistForSave(draft.checklist), note.checklist)
+    ) {
+      setDraft((current) =>
+        current.checklist
+          ? applyChecklistDraftChange(current, current.checklist, note.checklist)
+          : current
+      );
+    }
+  }
+  const latestNoteChecklistRef = React.useRef(note.checklist);
+  React.useLayoutEffect(() => {
+    latestNoteChecklistRef.current = note.checklist;
+  }, [note.checklist]);
+  const {
+    title,
+    content,
+    checklist,
+    checklistEdited,
+    checklistValid,
+    xInput,
+    yInput,
+    positionValid,
+    patch,
+  } = resolveNoteEditorDraft(note, draft);
   const colorTheme = NOTE_COLOR_THEMES[note.color];
   const statusMeta = note.status !== null ? NOTE_STATUS_META[note.status] : null;
   const priorityMeta =
@@ -181,9 +221,13 @@ function NoteEditorDialogBody({
   const contentTooLong = contentCount > NOTE_LIMITS.contentLength;
   const titleEdited = draft.title !== undefined && title !== note.title;
   const contentEdited = draft.content !== undefined && content !== note.content;
+  const checklistDirtyInDialog =
+    draft.checklist !== undefined && !checklistsEqual(checklist, note.checklist);
   const hasDraftChanges =
     titleEdited ||
     contentEdited ||
+    checklistEdited ||
+    checklistDirtyInDialog ||
     xInput !== String(note.x) ||
     yInput !== String(note.y);
   const titleInvalidChars = !title.isWellFormed() || title.includes("\0");
@@ -194,6 +238,11 @@ function NoteEditorDialogBody({
   const contentBlocksSave =
     (contentTooLong || contentInvalidChars) &&
     (!record.isPersisted || contentEdited);
+  const unpersistedChecklistIssue =
+    !record.isPersisted && draft.checklist === undefined
+      ? getChecklistDraftValidationIssue(checklist)
+      : null;
+  const checklistBlocksSave = !checklistValid || unpersistedChecklistIssue !== null;
 
   const titleFieldError = titleBlocksSave
     ? titleInvalidChars
@@ -211,6 +260,12 @@ function NoteEditorDialogBody({
       ? getSafeFieldErrorMessage("content", error, content)
       : null;
 
+  const checklistFieldError = checklistBlocksSave
+    ? SAFE_VALIDATION_MESSAGES.checklist
+    : !checklistEdited
+      ? getSafeFieldErrorMessage("checklist", error)
+      : null;
+
   const dateFieldError = getSafeFieldErrorMessage("date", error);
   const priorityFieldError = getSafeFieldErrorMessage("priority", error);
 
@@ -223,6 +278,19 @@ function NoteEditorDialogBody({
   const handleContentDraftChange = React.useCallback((value: string) => {
     setDraft((current) => ({ ...current, content: value }));
   }, []);
+
+  const handleChecklistDraftChange = React.useCallback(
+    (nextItems: NoteChecklistItem[]) => {
+      setDraft((current) =>
+        applyChecklistDraftChange(
+          current,
+          nextItems,
+          latestNoteChecklistRef.current
+        )
+      );
+    },
+    []
+  );
 
   const titleInputHandlers = useCodePointInput({
     ref: titleInputRef,
@@ -254,6 +322,7 @@ function NoteEditorDialogBody({
       contentTextareaHandlers.isComposingRef.current ||
       titleBlocksSave ||
       contentBlocksSave ||
+      checklistBlocksSave ||
       !positionValid
     ) {
       return;
@@ -294,7 +363,12 @@ function NoteEditorDialogBody({
   const handleNudge = (dx: number, dy: number) => {
     const nextX = clampCoordinate(note.x + dx);
     const nextY = clampCoordinate(note.y + dy);
-    setDraft(({ title: t, content: c }) => ({ title: t, content: c }));
+    setDraft(({ title: t, content: c, checklist: cl, checklistBaseline: cb }) => ({
+      title: t,
+      content: c,
+      checklist: cl,
+      checklistBaseline: cb,
+    }));
     onUpdate(note.id, { x: nextX, y: nextY });
   };
 
@@ -303,7 +377,12 @@ function NoteEditorDialogBody({
       WORLD_CENTER_X - NOTE_CARD_WIDTH / 2,
       WORLD_CENTER_Y - NOTE_CARD_ESTIMATED_HEIGHT / 2
     );
-    setDraft(({ title: t, content: c }) => ({ title: t, content: c }));
+    setDraft(({ title: t, content: c, checklist: cl, checklistBaseline: cb }) => ({
+      title: t,
+      content: c,
+      checklist: cl,
+      checklistBaseline: cb,
+    }));
     onUpdate(note.id, { x: centered.x, y: centered.y, bringToFront: true });
   };
 
@@ -314,7 +393,11 @@ function NoteEditorDialogBody({
           ? dateTriggerRef
           : initialFocusField === "priority" && note.status !== null
             ? priorityTriggerRef
-            : undefined
+            : initialFocusField === "checklist"
+              ? checklist.length >= NOTE_LIMITS.checklistMaxItems
+                ? checklistFirstInputRef
+                : checklistAddButtonRef
+              : undefined
       }
       className="workspace-scrollbar sm:max-w-lg max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto overscroll-contain border-border bg-popover p-0 dark:border-white/12"
     >
@@ -740,6 +823,20 @@ function NoteEditorDialogBody({
             aria-hidden="true"
           />
 
+          {/* Interactive checklist editor */}
+          <NoteChecklistEditor
+            items={checklist}
+            onChange={handleChecklistDraftChange}
+            errorMessage={checklistFieldError}
+            addButtonRef={checklistAddButtonRef}
+            firstInputRef={checklistFirstInputRef}
+          />
+
+          <div
+            className="border-t border-border/60 dark:border-white/10"
+            aria-hidden="true"
+          />
+
           {/* Color swatches row */}
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
             <span className="text-xs font-medium text-foreground">Color</span>
@@ -892,7 +989,12 @@ function NoteEditorDialogBody({
           </Button>
           <Button
             type="submit"
-            disabled={titleBlocksSave || contentBlocksSave || !positionValid}
+            disabled={
+              titleBlocksSave ||
+              contentBlocksSave ||
+              checklistBlocksSave ||
+              !positionValid
+            }
           >
             Save changes
           </Button>

@@ -27,7 +27,7 @@ const viewports = [
 ];
 
 function backupFile(notes) {
-  return { format: "note-it-backup", version: 2, notes };
+  return { format: "note-it-backup", version: 3, notes };
 }
 
 async function selectFile(dialog, value) {
@@ -80,6 +80,7 @@ for (const { provider, origin } of providerOrigins) {
           status: "in_progress",
           priority: null,
           date: null,
+          checklist: [],
           x: 1900,
           y: 1900,
           zIndex: isMobile ? 204 : 203,
@@ -119,7 +120,7 @@ for (const { provider, origin } of providerOrigins) {
         const download = await downloading;
         const snapshot = JSON.parse(await readFile(await download.path(), "utf8"));
         assert.equal(snapshot.format, "note-it-backup");
-        assert.equal(snapshot.version, 2);
+        assert.equal(snapshot.version, 3);
         assert.deepEqual(snapshot.notes.find(({ id }) => id === note.id), note);
 
         await selectFile(dialog, backupFile([{ ...note, title: "Never overwrite the saved title" }]));

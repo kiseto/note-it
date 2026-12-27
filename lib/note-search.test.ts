@@ -28,6 +28,7 @@ function makeNote(overrides: Partial<NoteDTO> & { id: string }): NoteDTO {
     status: null,
     priority: null,
     date: null,
+    checklist: [],
     x: 100,
     y: 200,
     zIndex: 1,
@@ -46,6 +47,18 @@ const SAMPLE_NOTES: NoteDTO[] = [
     status: "in_progress",
     priority: "high",
     date: "2026-12-06",
+    checklist: [
+      {
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+        text: "Review mobile layout",
+        checked: true,
+      },
+      {
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+        text: "Share preview link",
+        checked: false,
+      },
+    ],
     x: 420,
     y: 310,
   }),
@@ -306,7 +319,7 @@ test("filterNotes applies OR within categories, AND across categories and terms,
   // Non-matching tag -> 0 results
   assert.deepEqual(filterNotes(SAMPLE_NOTES, "tag:#garden"), []);
 
-  // Plain keyword matches title, content, and tags
+  // Plain keyword matches title, content, checklist items, and tags
   assert.deepEqual(
     filterNotes(SAMPLE_NOTES, "library").map((n) => n.id),
     ["n4"]
@@ -314,6 +327,35 @@ test("filterNotes applies OR within categories, AND across categories and terms,
   assert.deepEqual(
     filterNotes(SAMPLE_NOTES, "research").map((n) => n.id),
     ["n3"]
+  );
+  assert.deepEqual(
+    filterNotes(SAMPLE_NOTES, "preview").map((n) => n.id),
+    ["n1"]
+  );
+  assert.deepEqual(
+    filterNotes(SAMPLE_NOTES, '"mobile layout"').map((n) => n.id),
+    ["n1"]
+  );
+  // Hashtags inside checklist item text are NOT extracted as #tag chips or tag filters
+  const withHashInChecklist = [
+    makeNote({
+      id: "n-hash",
+      title: "Plain",
+      content: "Body without tags",
+      checklist: [
+        {
+          id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1",
+          text: "Ship #release-notes item",
+          checked: false,
+        },
+      ],
+    }),
+  ];
+  assert.deepEqual(collectWorkspaceTags(withHashInChecklist), []);
+  assert.deepEqual(filterNotes(withHashInChecklist, "tag:#release-notes"), []);
+  assert.deepEqual(
+    filterNotes(withHashInChecklist, '"#release-notes item"').map((n) => n.id),
+    ["n-hash"]
   );
 
   // Immutability check
