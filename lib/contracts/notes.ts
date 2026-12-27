@@ -1,8 +1,10 @@
 export const NOTE_COLORS = ["yellow", "peach", "sage", "lavender"] as const;
 export const NOTE_STATUSES = ["todo", "in_progress", "done"] as const;
+export const NOTE_PRIORITIES = ["low", "medium", "high"] as const;
 
 export type NoteColor = (typeof NOTE_COLORS)[number];
 export type NoteStatus = (typeof NOTE_STATUSES)[number];
+export type NotePriority = (typeof NOTE_PRIORITIES)[number];
 
 export const NOTE_LIMITS = {
   titleLength: 120,
@@ -15,10 +17,37 @@ export const NOTE_DEFAULTS = {
   title: "",
   content: "",
   color: "yellow",
-  status: "todo",
+  status: null,
+  priority: null,
+  date: null,
   x: 0,
   y: 0,
 } as const;
+
+const CALENDAR_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isLeapYear(year: number): boolean {
+  return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+}
+
+/** Validate a canonical YYYY-MM-DD Gregorian calendar date (0001-01-01 to 9999-12-31). */
+export function isValidNoteDate(value: string): boolean {
+  const match = CALENDAR_DATE_PATTERN.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1 || year > 9999 || month < 1 || month > 12 || day < 1) {
+    return false;
+  }
+  const daysInMonth =
+    month === 2
+      ? (isLeapYear(year) ? 29 : 28)
+      : month === 4 || month === 6 || month === 9 || month === 11
+        ? 30
+        : 31;
+  return day <= daysInMonth;
+}
 
 export function clampCoordinate(value: number): number {
   if (!Number.isFinite(value)) {
@@ -32,7 +61,9 @@ interface NoteFields {
   title: string;
   content: string;
   color: NoteColor;
-  status: NoteStatus;
+  status: NoteStatus | null;
+  priority: NotePriority | null;
+  date: string | null;
 }
 
 interface NotePosition {
