@@ -92,7 +92,14 @@ test("desktop: grip handle drags note, click focuses for keyboard nudge, and zoo
     const noteId = await card.getAttribute("data-note-id");
     await card.getByText("Saved", { exact: true }).waitFor();
 
-    // Header interactive controls remain clickable without triggering drag
+    // New notes start as plain notes without a header status button
+    assert.equal(await card.getAttribute("data-note-has-status"), "false");
+    assert.equal(await card.locator('button[aria-label^="Status:"]').count(), 0);
+
+    // Add task status via More note actions, then verify header interactive controls remain clickable without triggering drag
+    await card.getByRole("button", { name: "More note actions" }).click();
+    await page.getByRole("menuitem", { name: /To do/ }).click();
+    await card.locator('button[aria-label^="Status:"]').waitFor();
     await card.locator('button[aria-label^="Status:"]').click();
     await card.getByText("In progress").waitFor();
     await card.getByRole("button", { name: "Change note color" }).click();

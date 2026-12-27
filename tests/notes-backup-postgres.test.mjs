@@ -26,6 +26,8 @@ test("PostgreSQL backup route rejects invalid bytes and distinguishes wire error
     ["{", 400, "INVALID_BACKUP"],
     [Uint8Array.of(0xc3, 0x28), 400, "INVALID_BACKUP"],
     [backupBytes(backupFile([{ ...valid, content: undefined }])), 422, "INVALID_BACKUP"],
+    [backupBytes(backupFile([{ ...valid, status: null, priority: "high" }])), 422, "INVALID_BACKUP"],
+    [backupBytes({ ...backupFile([valid]), version: 1 }), 422, "INVALID_BACKUP"],
     [backupBytes({ ...backupFile([]), version: 77 }), 422, "UNSUPPORTED_VERSION"],
     [backupBytes(backupFile([valid, { ...valid, id: valid.id.toUpperCase() }])), 422, "DUPLICATE_ID"],
     [backupBytes(backupFile([valid, backupNote(valid.zIndex)])), 422, "DUPLICATE_STACKING"],
@@ -92,7 +94,7 @@ test("restore rechecks a concurrent ordinary write before adding anything", { sk
 
 test("large PostgreSQL restore rolls back all batches when the last batch fails", { skip: !socketDirectory }, async () => {
   const before = await service.exportBackup();
-  // Ten parameters per note exceed PostgreSQL's bind limit in a single statement.
+  // The parameters for all rows would exceed PostgreSQL's bind limit in a single statement.
   const notes = Array.from({ length: 6600 }, (_, index) => backupNote(20000 + index));
   notes.at(-1).title = "Synthetic final batch rejection";
   const bytes = backupBytes(backupFile(notes));

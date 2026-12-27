@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
+import { PRIORITY_REQUIRES_STATUS_MESSAGE } from "../lib/contracts/notes-validation.ts";
 import { backupBytes, backupFile, backupNote } from "./notes-backup-contract.mjs";
 
 export async function verifyNotesStorage(first, second = first) {
@@ -22,8 +23,8 @@ export async function verifyNotesStorage(first, second = first) {
   assert.deepEqual(replay, created);
   assert.equal(created.id, a);
   assert.deepEqual(
-    [created.title, created.content, created.color, created.status, created.x, created.y],
-    ["", "", "yellow", "todo", 0, 0],
+    [created.title, created.content, created.color, created.status, created.priority, created.date, created.x, created.y],
+    ["", "", "yellow", null, null, null, 0, 0],
   );
   assert.notEqual(created.zIndex, another.zIndex);
   assert.equal(new Date(created.createdAt).toISOString(), created.createdAt);
@@ -55,6 +56,58 @@ export async function verifyNotesStorage(first, second = first) {
   );
 
   return latest;
+}
+
+export async function verifyNoteMetadata(first, second = first) {
+  const id = randomUUID();
+  const priorityError = {
+    code: "VALIDATION_ERROR",
+    fieldErrors: { priority: [PRIORITY_REQUIRES_STATUS_MESSAGE] },
+  };
+  await assert.rejects(() => first.createNote({ id, priority: "high" }), priorityError);
+  await assert.rejects(() => first.createNote({ id, status: null, priority: "high" }), priorityError);
+  const dateError = {
+    code: "VALIDATION_ERROR",
+    fieldErrors: { date: ["Enter a valid calendar date in YYYY-MM-DD format."] },
+  };
+  await assert.rejects(() => first.createNote({ id, date: "2026-02-29" }), dateError);
+  const plain = await first.createNote({ id, status: null, priority: null, date: null });
+  assert.deepEqual([plain.status, plain.priority, plain.date], [null, null, null]);
+  await assert.rejects(() => second.updateNote(id, { priority: "high", title: "Rejected edit" }), priorityError);
+  assert.deepEqual((await second.listNotes()).find((note) => note.id === id), plain);
+
+  const dated = await first.updateNote(id, { date: "2024-02-29" });
+  assert.deepEqual([dated.status, dated.priority, dated.date], [null, null, "2024-02-29"]);
+  await assert.rejects(() => second.updateNote(id, { date: "2026-02-29" }), dateError);
+  const task = await second.updateNote(id, { status: "todo", priority: "low" });
+  assert.deepEqual([task.status, task.priority, task.date], ["todo", "low", "2024-02-29"]);
+  const prioritized = await first.updateNote(id, { priority: "high" });
+  assert.deepEqual([prioritized.status, prioritized.priority, prioritized.date], ["todo", "high", "2024-02-29"]);
+  const done = await second.updateNote(id, { status: "done" });
+  assert.deepEqual([done.status, done.priority, done.date], ["done", "high", "2024-02-29"]);
+  await assert.rejects(() => first.updateNote(id, { status: null, priority: "medium" }), priorityError);
+  assert.deepEqual((await first.listNotes()).find((note) => note.id === id), done);
+
+  const clearedStatus = await first.updateNote(id, { status: null });
+  assert.deepEqual([clearedStatus.status, clearedStatus.priority, clearedStatus.date], [null, null, "2024-02-29"]);
+  await assert.rejects(() => second.updateNote(id, { priority: "low" }), priorityError);
+  const readded = await second.updateNote(id, { status: "in_progress", priority: "medium", date: null });
+  assert.deepEqual([readded.status, readded.priority, readded.date], ["in_progress", "medium", null]);
+  const clearedPriority = await first.updateNote(id, { priority: null });
+  assert.deepEqual([clearedPriority.status, clearedPriority.priority, clearedPriority.date], ["in_progress", null, null]);
+
+  const [cleared, racingPriority] = await Promise.allSettled([
+    first.updateNote(id, { status: null, priority: null }),
+    second.updateNote(id, { priority: "high" }),
+  ]);
+  assert.equal(cleared.status, "fulfilled");
+  assert.deepEqual([cleared.value.status, cleared.value.priority, cleared.value.date], [null, null, null]);
+  if (racingPriority.status === "rejected") {
+    assert.equal(racingPriority.reason.code, priorityError.code);
+    assert.deepEqual(racingPriority.reason.fieldErrors, priorityError.fieldErrors);
+  }
+  const final = (await second.listNotes()).find((note) => note.id === id);
+  assert.deepEqual([final.status, final.priority, final.date], [null, null, null]);
 }
 
 export async function verifyNotesDeletion(first, backup, second = first, otherBackup = backup) {

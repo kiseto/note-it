@@ -1,12 +1,27 @@
 "use client";
 
 import * as React from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Layers, RotateCcw } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Calendar,
+  Check,
+  ChevronDown,
+  CircleOff,
+  CirclePlus,
+  Flag,
+  Layers,
+  RotateCcw,
+  X,
+} from "lucide-react";
 import {
   clampCoordinate,
   NOTE_LIMITS,
   NOTE_STATUSES,
   type NoteColor,
+  type NotePriority,
   type NoteStatus,
   type UpdateNoteRequest,
 } from "@/lib/contracts/notes";
@@ -17,7 +32,7 @@ import {
   WORLD_CENTER_Y,
   clampNoteToWorldBounds,
 } from "@/lib/canvas-viewport";
-import { formatManilaTimestamp } from "@/lib/notes-client";
+import { formatCalendarDate, formatManilaTimestamp } from "@/lib/notes-client";
 import {
   getSafeFieldErrorMessage,
   getSafeSaveErrorMessage,
@@ -41,13 +56,28 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { SaveStatus } from "@/components/shared/save-status";
 import { NoteColorPicker } from "./note-color-picker";
+import { NoteDatePicker } from "./note-date-picker";
 import { resolveNoteEditorDraft, type NoteEditorDraft } from "./note-editor-draft";
+import { NotePriorityIcon } from "./note-priority-icon";
 import { NoteStatusIcon } from "./note-status-icon";
-import { NOTE_COLOR_THEMES, NOTE_STATUS_META } from "./note-theme";
+import {
+  NOTE_COLOR_THEMES,
+  NOTE_PRIORITY_DISPLAY_ORDER,
+  NOTE_PRIORITY_META,
+  NOTE_STATUS_META,
+} from "./note-theme";
 import { TextEditContextMenu } from "./text-edit-context-menu";
 import { useCodePointInput } from "./use-code-point-input";
 import { cn } from "@/lib/utils";
@@ -56,6 +86,7 @@ export interface NoteEditorDialogProps {
   record: NoteRecord | null;
   provider?: NotesStorageProvider;
   open: boolean;
+  initialFocusField?: "title" | "date" | "priority";
   onOpenChange: (open: boolean) => void;
   onUpdate: (id: string, patch: UpdateNoteRequest) => void;
   onRetry: (id: string) => void;
@@ -66,6 +97,7 @@ export function NoteEditorDialog({
   record,
   provider,
   open,
+  initialFocusField,
   onOpenChange,
   onUpdate,
   onRetry,
@@ -81,6 +113,7 @@ export function NoteEditorDialog({
         key={`${record.note.id}-${open ? "open" : "closed"}`}
         record={record}
         provider={provider}
+        initialFocusField={initialFocusField}
         onOpenChange={onOpenChange}
         onUpdate={onUpdate}
         onRetry={onRetry}
@@ -93,15 +126,22 @@ export function NoteEditorDialog({
 interface NoteEditorDialogBodyProps {
   record: NoteRecord;
   provider?: NotesStorageProvider;
+  initialFocusField?: "title" | "date" | "priority";
   onOpenChange: (open: boolean) => void;
   onUpdate: (id: string, patch: UpdateNoteRequest) => void;
   onRetry: (id: string) => void;
   onBringToFront: (id: string) => void;
 }
 
+const PILL_IDLE_CLASS =
+  "border-border bg-transparent text-foreground/90 hover:bg-accent/70 hover:text-foreground dark:border-white/14 dark:bg-transparent dark:hover:bg-white/8";
+const PILL_ACTIVE_CLASS =
+  "border-foreground/22 bg-secondary/80 text-foreground hover:bg-secondary dark:border-white/18 dark:bg-white/10 dark:hover:bg-white/14";
+
 function NoteEditorDialogBody({
   record,
   provider,
+  initialFocusField,
   onOpenChange,
   onUpdate,
   onRetry,
@@ -111,25 +151,39 @@ function NoteEditorDialogBody({
   const formRef = React.useRef<HTMLFormElement | null>(null);
   const titleInputRef = React.useRef<HTMLInputElement | null>(null);
   const contentTextareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const dateTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const priorityTriggerRef = React.useRef<HTMLButtonElement | null>(null);
 
   const { note, syncStatus, error } = record;
-  const { title, content, xInput, yInput, positionValid, patch } = resolveNoteEditorDraft(note, draft);
+  const { title, content, xInput, yInput, positionValid, patch } =
+    resolveNoteEditorDraft(note, draft);
   const colorTheme = NOTE_COLOR_THEMES[note.color];
+  const statusMeta = note.status !== null ? NOTE_STATUS_META[note.status] : null;
+  const priorityMeta =
+    note.status !== null && note.priority !== null
+      ? NOTE_PRIORITY_META[note.priority]
+      : null;
+  const formattedDate = note.date !== null ? formatCalendarDate(note.date) : "";
+
   const titleCount = countCodePoints(title);
   const contentCount = countCodePoints(content);
   const titleTooLong = titleCount > NOTE_LIMITS.titleLength;
   const contentTooLong = contentCount > NOTE_LIMITS.contentLength;
   const titleEdited = draft.title !== undefined && title !== note.title;
   const contentEdited = draft.content !== undefined && content !== note.content;
-  const hasDraftChanges = titleEdited || contentEdited ||
-    xInput !== String(note.x) || yInput !== String(note.y);
+  const hasDraftChanges =
+    titleEdited ||
+    contentEdited ||
+    xInput !== String(note.x) ||
+    yInput !== String(note.y);
   const titleInvalidChars = !title.isWellFormed() || title.includes("\0");
   const contentInvalidChars = !content.isWellFormed() || content.includes("\0");
 
   const titleBlocksSave =
     (titleTooLong || titleInvalidChars) && (!record.isPersisted || titleEdited);
   const contentBlocksSave =
-    (contentTooLong || contentInvalidChars) && (!record.isPersisted || contentEdited);
+    (contentTooLong || contentInvalidChars) &&
+    (!record.isPersisted || contentEdited);
 
   const titleFieldError = titleBlocksSave
     ? titleInvalidChars
@@ -146,6 +200,9 @@ function NoteEditorDialogBody({
     : !contentEdited
       ? getSafeFieldErrorMessage("content", error, content)
       : null;
+
+  const dateFieldError = getSafeFieldErrorMessage("date", error);
+  const priorityFieldError = getSafeFieldErrorMessage("priority", error);
 
   const safeErrorMessage = error ? getSafeSaveErrorMessage(error, provider) : null;
 
@@ -178,7 +235,9 @@ function NoteEditorDialogBody({
     if (
       titleInputHandlers.isComposingRef.current ||
       contentTextareaHandlers.isComposingRef.current ||
-      titleBlocksSave || contentBlocksSave || !positionValid
+      titleBlocksSave ||
+      contentBlocksSave ||
+      !positionValid
     ) {
       return;
     }
@@ -196,16 +255,29 @@ function NoteEditorDialogBody({
     }
   };
 
-  const handleStatusChange = (status: NoteStatus) => {
+  const handleStatusChange = (status: NoteStatus | null) => {
     if (status !== note.status) {
       onUpdate(note.id, { status });
+    }
+  };
+
+  const handlePriorityChange = (priority: NotePriority | null) => {
+    if (note.status === null) return;
+    if (priority !== note.priority) {
+      onUpdate(note.id, { priority });
+    }
+  };
+
+  const handleDateChange = (nextDate: string | null) => {
+    if (nextDate !== note.date) {
+      onUpdate(note.id, { date: nextDate });
     }
   };
 
   const handleNudge = (dx: number, dy: number) => {
     const nextX = clampCoordinate(note.x + dx);
     const nextY = clampCoordinate(note.y + dy);
-    setDraft(({ title, content }) => ({ title, content }));
+    setDraft(({ title: t, content: c }) => ({ title: t, content: c }));
     onUpdate(note.id, { x: nextX, y: nextY });
   };
 
@@ -214,300 +286,565 @@ function NoteEditorDialogBody({
       WORLD_CENTER_X - NOTE_CARD_WIDTH / 2,
       WORLD_CENTER_Y - NOTE_CARD_ESTIMATED_HEIGHT / 2
     );
-    setDraft(({ title, content }) => ({ title, content }));
+    setDraft(({ title: t, content: c }) => ({ title: t, content: c }));
     onUpdate(note.id, { x: centered.x, y: centered.y, bringToFront: true });
   };
 
   return (
-    <DialogContent className="workspace-scrollbar sm:max-w-lg max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto overscroll-contain border-border dark:border-white/12 bg-popover p-0">
-        <div
-          className="h-2 w-full shrink-0"
-          style={{ backgroundColor: colorTheme.swatch }}
-          aria-hidden="true"
-        />
+    <DialogContent
+      initialFocus={
+        initialFocusField === "date"
+          ? dateTriggerRef
+          : initialFocusField === "priority" && note.status !== null
+            ? priorityTriggerRef
+            : undefined
+      }
+      className="workspace-scrollbar sm:max-w-lg max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto overscroll-contain border-border bg-popover p-0 dark:border-white/12"
+    >
+      <div
+        className="h-1.5 w-full shrink-0"
+        style={{ backgroundColor: colorTheme.swatch }}
+        aria-hidden="true"
+      />
 
-        <form ref={formRef} onSubmit={handleSaveText} className="grid min-w-0">
-          <div className="grid min-w-0 gap-4 p-4 sm:p-5">
-            <DialogHeader>
-              <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
-                <DialogTitle className="text-base font-semibold">Edit note</DialogTitle>
-                <SaveStatus
-                  status={hasDraftChanges && syncStatus === "saved" ? "idle" : syncStatus}
-                  errorMessage={safeErrorMessage}
-                  onRetry={() => onRetry(note.id)}
-                  tone="surface"
-                />
-              </div>
-              <DialogDescription className="text-xs text-muted-foreground">
-                Changes save to your workspace. Last updated{" "}
-                {formatManilaTimestamp(note.updatedAt) || "just now"} (Manila time).
-              </DialogDescription>
-            </DialogHeader>
+      <form ref={formRef} onSubmit={handleSaveText} className="grid min-w-0">
+        <div className="grid min-w-0 gap-4 p-4 sm:p-5">
+          <DialogHeader className="gap-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
+              <DialogTitle className="text-base font-semibold tracking-[-0.01em]">
+                Edit note
+              </DialogTitle>
+              <SaveStatus
+                status={
+                  hasDraftChanges && syncStatus === "saved" ? "idle" : syncStatus
+                }
+                errorMessage={safeErrorMessage}
+                onRetry={() => onRetry(note.id)}
+                tone="surface"
+              />
+            </div>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Last updated {formatManilaTimestamp(note.updatedAt) || "just now"}{" "}
+              (Manila time).
+            </DialogDescription>
+          </DialogHeader>
 
-            {safeErrorMessage && syncStatus === "error" && (
-              <div
-                role="alert"
-                data-testid="editor-error-banner"
-                className="min-w-0 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs text-red-700 dark:border-destructive/40 dark:text-red-200"
+          {safeErrorMessage && syncStatus === "error" && (
+            <div
+              role="alert"
+              data-testid="editor-error-banner"
+              className="min-w-0 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs text-red-700 dark:border-destructive/40 dark:text-red-200"
+            >
+              {safeErrorMessage}
+            </div>
+          )}
+
+          <div className="grid min-w-0 gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="editor-note-title"
+                className="text-xs font-medium text-foreground"
               >
-                {safeErrorMessage}
-              </div>
+                Title
+              </label>
+              {titleCount >= NOTE_LIMITS.titleLength * 0.9 && (
+                <span
+                  data-testid="editor-title-count"
+                  className={cn(
+                    "text-[11px] tabular-nums",
+                    titleTooLong
+                      ? "font-medium text-red-600 dark:text-red-400"
+                      : "text-muted-foreground"
+                  )}
+                >
+                  {titleCount}/{NOTE_LIMITS.titleLength}
+                </span>
+              )}
+            </div>
+            <Input
+              ref={titleInputRef}
+              id="editor-note-title"
+              value={title}
+              maxLength={getSafeNativeMaxLength(NOTE_LIMITS.titleLength)}
+              data-max-code-points={NOTE_LIMITS.titleLength}
+              onChange={titleInputHandlers.handleChange}
+              onPaste={titleInputHandlers.handlePaste}
+              onCompositionStart={titleInputHandlers.handleCompositionStart}
+              onCompositionEnd={titleInputHandlers.handleCompositionEnd}
+              placeholder="Short heading (optional)"
+              aria-invalid={Boolean(titleFieldError)}
+              className="h-9 min-w-0"
+            />
+            {titleFieldError && (
+              <p className="text-xs text-red-600 dark:text-red-400">
+                {titleFieldError}
+              </p>
             )}
+          </div>
 
-            <div className="grid min-w-0 gap-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <label htmlFor="editor-note-title" className="text-xs font-medium text-foreground">
-                  Title
-                </label>
-                {titleCount >= NOTE_LIMITS.titleLength * 0.9 && (
-                  <span
-                    data-testid="editor-title-count"
-                    className={cn(
-                      "text-[11px] tabular-nums",
-                      titleTooLong ? "text-red-600 dark:text-red-400 font-medium" : "text-muted-foreground"
-                    )}
-                  >
-                    {titleCount}/{NOTE_LIMITS.titleLength}
-                  </span>
-                )}
-              </div>
-              <Input
-                ref={titleInputRef}
-                id="editor-note-title"
-                value={title}
-                maxLength={getSafeNativeMaxLength(NOTE_LIMITS.titleLength)}
-                data-max-code-points={NOTE_LIMITS.titleLength}
-                onChange={titleInputHandlers.handleChange}
-                onPaste={titleInputHandlers.handlePaste}
-                onCompositionStart={titleInputHandlers.handleCompositionStart}
-                onCompositionEnd={titleInputHandlers.handleCompositionEnd}
-                placeholder="Short heading (optional)"
-                aria-invalid={Boolean(titleFieldError)}
-                className="h-9 min-w-0"
-              />
-              {titleFieldError && (
-                <p className="text-xs text-red-600 dark:text-red-400">
-                  {titleFieldError}
-                </p>
+          <div className="grid min-w-0 gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="editor-note-content"
+                className="text-xs font-medium text-foreground"
+              >
+                Note
+              </label>
+              {contentCount >= NOTE_LIMITS.contentLength * 0.9 && (
+                <span
+                  data-testid="editor-content-count"
+                  className={cn(
+                    "text-[11px] tabular-nums",
+                    contentTooLong
+                      ? "font-medium text-red-600 dark:text-red-400"
+                      : "text-muted-foreground"
+                  )}
+                >
+                  {contentCount.toLocaleString()}/
+                  {NOTE_LIMITS.contentLength.toLocaleString()}
+                </span>
               )}
             </div>
+            <Textarea
+              ref={contentTextareaRef}
+              id="editor-note-content"
+              value={content}
+              maxLength={getSafeNativeMaxLength(NOTE_LIMITS.contentLength)}
+              data-max-code-points={NOTE_LIMITS.contentLength}
+              onChange={contentTextareaHandlers.handleChange}
+              onPaste={contentTextareaHandlers.handlePaste}
+              onCompositionStart={contentTextareaHandlers.handleCompositionStart}
+              onCompositionEnd={contentTextareaHandlers.handleCompositionEnd}
+              placeholder="Write a reminder, checklist, or quick thought…"
+              rows={5}
+              aria-invalid={Boolean(contentFieldError)}
+              className="workspace-scrollbar min-h-28 max-h-60 min-w-0 resize-y overflow-y-auto overscroll-contain break-words"
+            />
+            {contentFieldError && (
+              <p className="text-xs text-red-600 dark:text-red-400">
+                {contentFieldError}
+              </p>
+            )}
+          </div>
 
-            <div className="grid min-w-0 gap-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <label htmlFor="editor-note-content" className="text-xs font-medium text-foreground">
-                  Note
-                </label>
-                {contentCount >= NOTE_LIMITS.contentLength * 0.9 && (
-                  <span
-                    data-testid="editor-content-count"
-                    className={cn(
-                      "text-[11px] tabular-nums",
-                      contentTooLong ? "text-red-600 dark:text-red-400 font-medium" : "text-muted-foreground"
-                    )}
-                  >
-                    {contentCount.toLocaleString()}/{NOTE_LIMITS.contentLength.toLocaleString()}
-                  </span>
-                )}
-              </div>
-              <Textarea
-                ref={contentTextareaRef}
-                id="editor-note-content"
-                value={content}
-                maxLength={getSafeNativeMaxLength(NOTE_LIMITS.contentLength)}
-                data-max-code-points={NOTE_LIMITS.contentLength}
-                onChange={contentTextareaHandlers.handleChange}
-                onPaste={contentTextareaHandlers.handlePaste}
-                onCompositionStart={contentTextareaHandlers.handleCompositionStart}
-                onCompositionEnd={contentTextareaHandlers.handleCompositionEnd}
-                placeholder="Write a reminder, checklist, or quick thought…"
-                rows={5}
-                aria-invalid={Boolean(contentFieldError)}
-                className="workspace-scrollbar min-h-28 max-h-60 min-w-0 resize-y overflow-y-auto overscroll-contain break-words"
-              />
-              {contentFieldError && (
-                <p className="text-xs text-red-600 dark:text-red-400">
-                  {contentFieldError}
-                </p>
-              )}
-            </div>
-
-            <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-              <div className="grid min-w-0 gap-1.5">
-                <span className="text-xs font-medium text-foreground">Color</span>
-                <NoteColorPicker
-                  value={note.color}
-                  onChange={handleColorChange}
-                  ariaLabel="Choose note color"
-                />
-              </div>
-
-              <div className="grid min-w-0 gap-1.5">
-                <span className="text-xs font-medium text-foreground">Status</span>
-                <div className="inline-flex flex-wrap gap-1.5" role="radiogroup" aria-label="Note status">
-                  {NOTE_STATUSES.map((statusId) => {
-                    const meta = NOTE_STATUS_META[statusId];
-                    const active = note.status === statusId;
-                    return (
-                      <Button
+          {/* Inline metadata action pill bar: Status, Priority, Date */}
+          <div className="grid min-w-0 gap-2">
+            <div
+              data-testid="editor-metadata-pills"
+              className="flex flex-wrap items-center gap-2"
+            >
+              {/* 1. Task status dropdown pill */}
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      data-testid="editor-status-trigger"
+                      data-active={note.status !== null ? "true" : "false"}
+                      aria-label={
+                        statusMeta
+                          ? `Task status: ${statusMeta.label}`
+                          : "Add task status"
+                      }
+                      className={cn(
+                        "h-8 gap-1.5 rounded-lg px-2.5 text-xs font-medium",
+                        note.status !== null ? PILL_ACTIVE_CLASS : PILL_IDLE_CLASS
+                      )}
+                    />
+                  }
+                >
+                  {note.status !== null && statusMeta ? (
+                    <>
+                      <NoteStatusIcon
+                        status={note.status}
+                        className="size-3.5"
+                        checkColor="var(--popover)"
+                      />
+                      <span>{statusMeta.label}</span>
+                      <ChevronDown
+                        className="size-3.5 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <CirclePlus
+                        className="size-3.5 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <span>Add task status</span>
+                    </>
+                  )}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="start"
+                  className="w-48"
+                  data-testid="editor-status-menu"
+                >
+                  <DropdownMenuGroup>
+                    {NOTE_STATUSES.map((statusId) => (
+                      <DropdownMenuItem
                         key={statusId}
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        className="text-foreground [&[aria-checked=true]>span]:underline [&[aria-checked=true]>span]:underline-offset-3"
-                        role="radio"
-                        aria-checked={active}
                         onClick={() => handleStatusChange(statusId)}
                       >
                         <NoteStatusIcon
                           status={statusId}
                           className="size-3.5"
+                          checkColor="var(--popover)"
                         />
-                        <span>{meta.label}</span>
-                      </Button>
-                    );
-                  })}
-                </div>
-              </div>
+                        <span className="flex-1">
+                          {NOTE_STATUS_META[statusId].label}
+                        </span>
+                        {note.status === statusId && (
+                          <Check
+                            className="size-3.5 text-muted-foreground"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuGroup>
+                  {note.status !== null && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem
+                          onClick={() => handleStatusChange(null)}
+                        >
+                          <CircleOff className="size-3.5" />
+                          <span>Remove task status</span>
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              {/* 2. Task priority dropdown pill */}
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      ref={priorityTriggerRef}
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={note.status === null}
+                      data-testid="editor-priority-trigger"
+                      data-active={priorityMeta !== null ? "true" : "false"}
+                      aria-label={
+                        note.status === null
+                          ? "Priority (add a task status first)"
+                          : priorityMeta
+                            ? `Priority: ${priorityMeta.label}`
+                            : "Add priority"
+                      }
+                      className={cn(
+                        "h-8 gap-1.5 rounded-lg px-2.5 text-xs font-medium",
+                        note.status === null
+                          ? "border-border/70 bg-transparent text-muted-foreground dark:border-white/10"
+                          : priorityMeta !== null
+                            ? PILL_ACTIVE_CLASS
+                            : PILL_IDLE_CLASS
+                      )}
+                    />
+                  }
+                >
+                  {note.status === null ? (
+                    <>
+                      <Flag
+                        className="size-3.5 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <span>Priority</span>
+                    </>
+                  ) : priorityMeta !== null ? (
+                    <>
+                      <NotePriorityIcon
+                        priority={priorityMeta.id}
+                        className="size-3.5"
+                      />
+                      <span>{priorityMeta.label}</span>
+                      <ChevronDown
+                        className="size-3.5 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <Flag
+                        className="size-3.5 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <span>Add priority</span>
+                    </>
+                  )}
+                </DropdownMenuTrigger>
+                {note.status !== null && (
+                  <DropdownMenuContent
+                    align="start"
+                    className="w-44"
+                    data-testid="editor-priority-menu"
+                  >
+                    <DropdownMenuGroup>
+                      {NOTE_PRIORITY_DISPLAY_ORDER.map((priorityId) => (
+                        <DropdownMenuItem
+                          key={priorityId}
+                          onClick={() => handlePriorityChange(priorityId)}
+                        >
+                          <NotePriorityIcon
+                            priority={priorityId}
+                            className="size-3.5"
+                          />
+                          <span className="flex-1">
+                            {NOTE_PRIORITY_META[priorityId].label}
+                          </span>
+                          {note.priority === priorityId && (
+                            <Check
+                              className="size-3.5 text-muted-foreground"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuGroup>
+                    {note.priority !== null && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuGroup>
+                          <DropdownMenuItem
+                            onClick={() => handlePriorityChange(null)}
+                          >
+                            <X className="size-3.5" />
+                            <span>Clear priority</span>
+                          </DropdownMenuItem>
+                        </DropdownMenuGroup>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                )}
+              </DropdownMenu>
+
+              {/* 3. Calendar date picker pill */}
+              <NoteDatePicker
+                value={note.date}
+                onChange={handleDateChange}
+                align="start"
+                trigger={
+                  <Button
+                    ref={dateTriggerRef}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-testid="editor-date-trigger"
+                    data-active={note.date !== null ? "true" : "false"}
+                    data-date={note.date ?? undefined}
+                    aria-label={
+                      formattedDate ? `Date: ${formattedDate}` : "Add date"
+                    }
+                    className={cn(
+                      "h-8 gap-1.5 rounded-lg px-2.5 text-xs font-medium",
+                      note.date !== null ? PILL_ACTIVE_CLASS : PILL_IDLE_CLASS
+                    )}
+                  />
+                }
+              >
+                <Calendar
+                  className={cn(
+                    "size-3.5",
+                    note.date === null && "text-muted-foreground"
+                  )}
+                  aria-hidden="true"
+                />
+                <span>{formattedDate || "Add date"}</span>
+              </NoteDatePicker>
             </div>
 
-            <div className="grid min-w-0 gap-2.5 rounded-lg border border-border bg-muted/45 dark:border-white/10 dark:bg-black/20 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-medium text-foreground">
-                  Canvas position (0–{NOTE_LIMITS.coordinateMax})
-                </span>
-                <div className="flex flex-wrap items-center gap-1">
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => onBringToFront(note.id)}
-                  >
-                    <Layers className="size-3" aria-hidden="true" />
-                    Bring to front
-                  </Button>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={handleResetPosition}
-                  >
-                    <RotateCcw className="size-3" aria-hidden="true" />
-                    Center
-                  </Button>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="flex items-center gap-1.5">
-                  <label htmlFor="editor-note-x" className="text-xs text-muted-foreground">
-                    X
-                  </label>
-                  <Input
-                    id="editor-note-x"
-                    type="number"
-                    inputMode="numeric"
-                    min={NOTE_LIMITS.coordinateMin}
-                    max={NOTE_LIMITS.coordinateMax}
-                    step={1}
-                    value={xInput}
-                    onChange={(e) => {
-                      const value = e.target.value;
-                      setDraft((current) => ({ ...current, x: value }));
-                    }}
-                    aria-invalid={!positionValid}
-                    className="w-20 h-7 text-xs tabular-nums"
-                  />
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <label htmlFor="editor-note-y" className="text-xs text-muted-foreground">
-                    Y
-                  </label>
-                  <Input
-                    id="editor-note-y"
-                    type="number"
-                    inputMode="numeric"
-                    min={NOTE_LIMITS.coordinateMin}
-                    max={NOTE_LIMITS.coordinateMax}
-                    step={1}
-                    value={yInput}
-                    onChange={(e) => {
-                      const value = e.target.value;
-                      setDraft((current) => ({ ...current, y: value }));
-                    }}
-                    aria-invalid={!positionValid}
-                    className="w-20 h-7 text-xs tabular-nums"
-                  />
-                </div>
-
-                <div className="ml-auto flex items-center gap-1" aria-label="Nudge position">
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="outline"
-                    aria-label="Move left 40 pixels"
-                    onClick={() => handleNudge(-40, 0)}
-                  >
-                    <ArrowLeft className="size-3" />
-                  </Button>
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="outline"
-                    aria-label="Move up 40 pixels"
-                    onClick={() => handleNudge(0, -40)}
-                  >
-                    <ArrowUp className="size-3" />
-                  </Button>
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="outline"
-                    aria-label="Move down 40 pixels"
-                    onClick={() => handleNudge(0, 40)}
-                  >
-                    <ArrowDown className="size-3" />
-                  </Button>
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="outline"
-                    aria-label="Move right 40 pixels"
-                    onClick={() => handleNudge(40, 0)}
-                  >
-                    <ArrowRight className="size-3" />
-                  </Button>
-                </div>
-              </div>
-              {!positionValid && (
-                <p className="text-xs text-red-600 dark:text-red-400">
-                  Enter whole numbers between {NOTE_LIMITS.coordinateMin} and{" "}
-                  {NOTE_LIMITS.coordinateMax}.
-                </p>
-              )}
-            </div>
+            {note.status === null && (
+              <p
+                data-testid="editor-priority-hint"
+                className="text-[11px] text-muted-foreground"
+              >
+                Add a task status to set priority.
+              </p>
+            )}
+            {priorityFieldError && (
+              <p className="text-xs text-red-600 dark:text-red-400">
+                {priorityFieldError}
+              </p>
+            )}
+            {dateFieldError && (
+              <p className="text-xs text-red-600 dark:text-red-400">
+                {dateFieldError}
+              </p>
+            )}
           </div>
 
-          <TextEditContextMenu
-            containerRef={formRef}
-            noticePlacement="dialog"
+          <div
+            className="border-t border-border/60 dark:border-white/10"
+            aria-hidden="true"
           />
 
-          <DialogFooter className="mx-0 mb-0 px-4 sm:px-5">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-            >
-              Close
-            </Button>
-            <Button
-              type="submit"
-              disabled={titleBlocksSave || contentBlocksSave || !positionValid}
-            >
-              Save changes
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
+          {/* Color swatches row */}
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+            <span className="text-xs font-medium text-foreground">Color</span>
+            <NoteColorPicker
+              value={note.color}
+              onChange={handleColorChange}
+              ariaLabel="Choose note color"
+            />
+          </div>
+
+          {/* Canvas position controls */}
+          <div className="grid min-w-0 gap-2.5 rounded-lg border border-border bg-muted/45 p-3 dark:border-white/10 dark:bg-black/20">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-foreground">
+                Canvas position (0–{NOTE_LIMITS.coordinateMax})
+              </span>
+              <div className="flex flex-wrap items-center gap-1">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => onBringToFront(note.id)}
+                >
+                  <Layers className="size-3" aria-hidden="true" />
+                  Bring to front
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={handleResetPosition}
+                >
+                  <RotateCcw className="size-3" aria-hidden="true" />
+                  Center
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <label
+                  htmlFor="editor-note-x"
+                  className="text-xs text-muted-foreground"
+                >
+                  X
+                </label>
+                <Input
+                  id="editor-note-x"
+                  type="number"
+                  inputMode="numeric"
+                  min={NOTE_LIMITS.coordinateMin}
+                  max={NOTE_LIMITS.coordinateMax}
+                  step={1}
+                  value={xInput}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setDraft((current) => ({ ...current, x: value }));
+                  }}
+                  aria-invalid={!positionValid}
+                  className="h-7 w-20 text-xs tabular-nums"
+                />
+              </div>
+              <div className="flex items-center gap-1.5">
+                <label
+                  htmlFor="editor-note-y"
+                  className="text-xs text-muted-foreground"
+                >
+                  Y
+                </label>
+                <Input
+                  id="editor-note-y"
+                  type="number"
+                  inputMode="numeric"
+                  min={NOTE_LIMITS.coordinateMin}
+                  max={NOTE_LIMITS.coordinateMax}
+                  step={1}
+                  value={yInput}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setDraft((current) => ({ ...current, y: value }));
+                  }}
+                  aria-invalid={!positionValid}
+                  className="h-7 w-20 text-xs tabular-nums"
+                />
+              </div>
+
+              <div
+                className="ml-auto flex items-center gap-1"
+                aria-label="Nudge position"
+              >
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="outline"
+                  aria-label="Move left 40 pixels"
+                  onClick={() => handleNudge(-40, 0)}
+                >
+                  <ArrowLeft className="size-3" />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="outline"
+                  aria-label="Move up 40 pixels"
+                  onClick={() => handleNudge(0, -40)}
+                >
+                  <ArrowUp className="size-3" />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="outline"
+                  aria-label="Move down 40 pixels"
+                  onClick={() => handleNudge(0, 40)}
+                >
+                  <ArrowDown className="size-3" />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="outline"
+                  aria-label="Move right 40 pixels"
+                  onClick={() => handleNudge(40, 0)}
+                >
+                  <ArrowRight className="size-3" />
+                </Button>
+              </div>
+            </div>
+            {!positionValid && (
+              <p className="text-xs text-red-600 dark:text-red-400">
+                Enter whole numbers between {NOTE_LIMITS.coordinateMin} and{" "}
+                {NOTE_LIMITS.coordinateMax}.
+              </p>
+            )}
+          </div>
+        </div>
+
+        <TextEditContextMenu
+          containerRef={formRef}
+          noticePlacement="dialog"
+        />
+
+        <DialogFooter className="mx-0 mb-0 px-4 sm:px-5">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => onOpenChange(false)}
+          >
+            Close
+          </Button>
+          <Button
+            type="submit"
+            disabled={titleBlocksSave || contentBlocksSave || !positionValid}
+          >
+            Save changes
+          </Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
   );
 }

@@ -23,6 +23,8 @@ const NOTE_A = {
   content: "Saved alpha body",
   color: "yellow",
   status: "todo",
+  priority: null,
+  date: null,
   x: 1860,
   y: 1920,
   zIndex: 1,
@@ -36,6 +38,8 @@ const NOTE_B = {
   content: "Came from backup",
   color: "sage",
   status: "in_progress",
+  priority: null,
+  date: null,
   x: 2040,
   y: 1980,
   zIndex: 2,
@@ -49,6 +53,8 @@ const NOTE_C = {
   content: "Second backup note",
   color: "lavender",
   status: "done",
+  priority: null,
+  date: null,
   x: 2180,
   y: 2040,
   zIndex: 3,
@@ -57,7 +63,7 @@ const NOTE_C = {
 };
 
 function makeBackupBuffer(notes, extraWhitespace = false) {
-  const payload = { format: "note-it-backup", version: 1, notes };
+  const payload = { format: "note-it-backup", version: 2, notes };
   const text = extraWhitespace ? `${JSON.stringify(payload, null, 2)}\n` : JSON.stringify(payload);
   return { text, buffer: Buffer.from(text, "utf8") };
 }
@@ -118,7 +124,7 @@ test("desktop: explains scope, downloads compact JSON with clean URL cleanup, pr
     const downloadedText = await fs.readFile(downloadPath, "utf8");
     const expectedExport = JSON.stringify({
       format: "note-it-backup",
-      version: 1,
+      version: 2,
       notes: [NOTE_A],
     });
     assert.equal(downloadedText, expectedExport);

@@ -1,6 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 
-import { noteId, updateNoteInput } from "@/lib/contracts/notes-validation";
+import { NotesStorageError } from "@/lib/contracts/notes-storage";
+import { noteId, PRIORITY_REQUIRES_STATUS_MESSAGE, updateNoteInput } from "@/lib/contracts/notes-validation";
 import { notes, noteTombstones } from "@/lib/notes-schema";
 
 import { nextZIndex, notesWriteTransaction, requireActiveId, toDTO } from "../persistence";
@@ -22,17 +23,23 @@ export async function PATCH(request: Request, { params }: RouteContext<"/api/not
   try {
     const updated = await notesWriteTransaction(async (tx) => {
       await requireActiveId(tx, id);
-      let zIndex: number | undefined;
-      if (bringToFront) {
-        const [existing] = await tx.select({ id: notes.id }).from(notes).where(eq(notes.id, id));
-        if (!existing) return undefined;
-        zIndex = await nextZIndex(tx);
+      const priority = fields.status === null ? null : fields.priority;
+      const requiresStoredStatus = fields.status === undefined && priority !== undefined && priority !== null;
+      if (bringToFront || requiresStoredStatus) {
+        const [current] = await tx.select({ status: notes.status }).from(notes).where(eq(notes.id, id));
+        if (!current) return undefined;
+        if (requiresStoredStatus && current.status === null) {
+          throw new NotesStorageError("Check the note fields and try again.", "VALIDATION_ERROR", {
+            priority: [PRIORITY_REQUIRES_STATUS_MESSAGE],
+          });
+        }
       }
 
       const [row] = await tx.update(notes).set({
         ...fields,
+        priority,
         updatedAt: sql`clock_timestamp()`,
-        zIndex,
+        zIndex: bringToFront ? await nextZIndex(tx) : undefined,
       }).where(eq(notes.id, id)).returning();
       return row;
     });

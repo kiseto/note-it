@@ -12,6 +12,8 @@ import {
 import {
   NotesApiError,
   createHttpNotesApi,
+  formatCalendarDate,
+  getTodayManilaDate,
 } from "./notes-client";
 import { NotesStorageError, type NotesStorage } from "./contracts/notes-storage";
 import {
@@ -149,7 +151,9 @@ class ContractMockBackend implements NotesStorage {
       title: payload.title ?? NOTE_DEFAULTS.title,
       content: payload.content ?? NOTE_DEFAULTS.content,
       color: payload.color ?? NOTE_DEFAULTS.color,
-      status: payload.status ?? NOTE_DEFAULTS.status,
+      status: payload.status !== undefined ? payload.status : NOTE_DEFAULTS.status,
+      priority: payload.priority !== undefined ? payload.priority : NOTE_DEFAULTS.priority,
+      date: payload.date !== undefined ? payload.date : NOTE_DEFAULTS.date,
       x: payload.x ?? NOTE_DEFAULTS.x,
       y: payload.y ?? NOTE_DEFAULTS.y,
       zIndex: this.zCounter++,
@@ -193,12 +197,22 @@ class ContractMockBackend implements NotesStorage {
         message: "Note not found",
       });
     }
+    const nextStatus = payload.status !== undefined ? payload.status : existing.status;
+    const nextPriority =
+      payload.priority !== undefined
+        ? payload.priority
+        : nextStatus === null
+          ? null
+          : existing.priority;
+    const nextDate = payload.date !== undefined ? payload.date : existing.date;
     const updated: NoteDTO = {
       ...existing,
       ...(payload.title !== undefined ? { title: payload.title } : {}),
       ...(payload.content !== undefined ? { content: payload.content } : {}),
       ...(payload.color !== undefined ? { color: payload.color } : {}),
-      ...(payload.status !== undefined ? { status: payload.status } : {}),
+      status: nextStatus,
+      priority: nextPriority,
+      date: nextDate,
       ...(payload.x !== undefined && payload.y !== undefined
         ? { x: payload.x, y: payload.y }
         : {}),
@@ -246,6 +260,8 @@ describe("createHttpNotesApi (same-origin fetch adapter)", () => {
       content: "Milk and coffee",
       color: "yellow",
       status: "todo",
+      priority: null,
+      date: null,
       x: 40,
       y: 60,
       zIndex: 1,
@@ -559,6 +575,8 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       content: "",
       color: "peach",
       status: "todo",
+      priority: null,
+      date: null,
       x: 2400,
       y: 1800,
       zIndex: 1,
@@ -750,6 +768,8 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       content: "Server body",
       color: "yellow",
       status: "todo",
+      priority: null,
+      date: null,
       x: 40,
       y: 60,
       zIndex: 1,
@@ -783,6 +803,8 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       content: "",
       color: "sage",
       status: "todo",
+      priority: null,
+      date: null,
       x: 120,
       y: 120,
       zIndex: 2,
@@ -886,6 +908,8 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       content: "Initial body",
       color: "yellow",
       status: "todo",
+      priority: null,
+      date: null,
       x: 20,
       y: 20,
       zIndex: 1,
@@ -977,6 +1001,8 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       content: "Original body",
       color: "yellow",
       status: "todo",
+      priority: null,
+      date: null,
       x: 20,
       y: 20,
       zIndex: 1,
@@ -1088,6 +1114,8 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       content: "Original body",
       color: "yellow",
       status: "todo",
+      priority: null,
+      date: null,
       x: 20,
       y: 20,
       zIndex: 1,
@@ -2143,5 +2171,204 @@ describe("Manual testing refinements Phase 1: autosave, validation, and legacy r
     assert.equal(createPayloads[1].id, id);
     assert.equal(createPayloads[1].title, "Fixed initial");
     assert.equal(store.getSnapshot().notes[0].syncStatus, "saved");
+  });
+});
+
+describe("Milestone 1: optional task status, task priority, and calendar date", () => {
+  it("creates plain notes by default (status/priority/date all null) and supports adding/clearing metadata", async () => {
+    const backend = new ContractMockBackend();
+    const store = new NotesStore(backend, {
+      generateId: () => "77777777-1111-4111-8111-111111111111",
+    });
+
+    await store.loadNotes();
+    const id = store.createNote({ color: "yellow", x: 100, y: 120 });
+
+    // Immediate optimistic plain-note defaults
+    const optimistic = store.getSnapshot().notes[0].note;
+    assert.equal(optimistic.status, null);
+    assert.equal(optimistic.priority, null);
+    assert.equal(optimistic.date, null);
+
+    await store.waitForAll();
+    const persisted = backend.notes.get(id)!;
+    assert.equal(persisted.status, null);
+    assert.equal(persisted.priority, null);
+    assert.equal(persisted.date, null);
+
+    // Date works on a plain note without status
+    store.updateNote(id, { date: "2026-12-27" });
+    await store.waitForAll();
+    assert.equal(store.getSnapshot().notes[0].note.date, "2026-12-27");
+    assert.equal(backend.notes.get(id)?.date, "2026-12-27");
+
+    // Add task status + priority together
+    store.updateNote(id, { status: "todo", priority: "high" });
+    await store.waitForAll();
+    assert.equal(store.getSnapshot().notes[0].note.status, "todo");
+    assert.equal(store.getSnapshot().notes[0].note.priority, "high");
+    assert.equal(backend.notes.get(id)?.status, "todo");
+    assert.equal(backend.notes.get(id)?.priority, "high");
+
+    // Removing task status automatically clears priority optimistically and in storage, while preserving date
+    store.updateNote(id, { status: null });
+    assert.equal(store.getSnapshot().notes[0].note.status, null);
+    assert.equal(store.getSnapshot().notes[0].note.priority, null);
+    assert.equal(store.getSnapshot().notes[0].note.date, "2026-12-27");
+    await store.waitForAll();
+    assert.equal(backend.notes.get(id)?.status, null);
+    assert.equal(backend.notes.get(id)?.priority, null);
+    assert.equal(backend.notes.get(id)?.date, "2026-12-27");
+
+    // Clearing calendar date with explicit null
+    store.updateNote(id, { date: null });
+    assert.equal(store.getSnapshot().notes[0].note.date, null);
+    await store.waitForAll();
+    assert.equal(backend.notes.get(id)?.date, null);
+  });
+
+  it("handles concurrent in-flight patches with explicit null clears and status-removal priority invariant", async () => {
+    const backend = new ContractMockBackend();
+    const noteId = "77777777-2222-4222-8222-222222222222";
+    backend.seed({
+      id: noteId,
+      title: "Task note",
+      content: "",
+      color: "peach",
+      status: "todo",
+      priority: "medium",
+      date: "2026-12-27",
+      x: 40,
+      y: 40,
+      zIndex: 1,
+      createdAt: "2026-11-24T09:00:00.000Z",
+      updatedAt: "2026-11-24T09:00:00.000Z",
+    });
+
+    const store = new NotesStore(backend);
+    await store.loadNotes();
+
+    let releaseFirstPatch!: () => void;
+    const firstPatchStarted = new Promise<void>((resolve) => {
+      backend.setUpdateGate(
+        () =>
+          new Promise<void>((release) => {
+            releaseFirstPatch = release;
+            resolve();
+          })
+      );
+    });
+
+    // First PATCH is in-flight changing priority to "high"
+    store.updateNote(noteId, { priority: "high" });
+    await firstPatchStarted;
+
+    // While in flight: queue date set -> date clear (explicit null), then priority change, then status removal
+    store.updateNote(noteId, { date: "2027-01-15" });
+    store.updateNote(noteId, { date: null });
+    store.updateNote(noteId, { priority: "low" });
+    store.updateNote(noteId, { status: null });
+
+    // Local optimistic state reflects latest intent immediately
+    const mid = store.getSnapshot().notes[0].note;
+    assert.equal(mid.status, null);
+    assert.equal(mid.priority, null);
+    assert.equal(mid.date, null);
+
+    releaseFirstPatch();
+    await store.waitForAll();
+
+    const finalNote = store.getSnapshot().notes[0];
+    assert.equal(finalNote.syncStatus, "saved");
+    assert.equal(finalNote.note.status, null);
+    assert.equal(finalNote.note.priority, null);
+    assert.equal(finalNote.note.date, null);
+    assert.equal(backend.notes.get(noteId)?.status, null);
+    assert.equal(backend.notes.get(noteId)?.priority, null);
+    assert.equal(backend.notes.get(noteId)?.date, null);
+
+    const patches = backend.requests.filter((r) => r.method === "PATCH");
+    assert.equal(patches.length, 2);
+    assert.deepEqual(patches[1].payload, {
+      date: null,
+      priority: null,
+      status: null,
+    });
+  });
+
+  it("blocks invalid priority-without-status and invalid calendar dates with safe validation errors", async () => {
+    const backend = new ContractMockBackend();
+    const store = new NotesStore(backend, {
+      generateId: () => "77777777-3333-4333-8333-333333333333",
+    });
+
+    await store.loadNotes();
+    const id = store.createNote({ title: "Plain note" });
+    await store.waitForAll();
+
+    const patchesBefore = backend.requests.filter((r) => r.method === "PATCH").length;
+
+    // Attempting to set priority on a plain note fails validation locally without hitting storage
+    store.updateNote(id, { priority: "high" });
+    await store.waitForAll();
+    assert.equal(backend.requests.filter((r) => r.method === "PATCH").length, patchesBefore);
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "error");
+    assert.equal(store.getSnapshot().notes[0].error?.code, "VALIDATION_ERROR");
+    assert.equal(
+      store.getSnapshot().notes[0].error?.message,
+      "Add a task status before setting priority."
+    );
+
+    // Adding task status resolves the queued priority and persists both cleanly
+    store.updateNote(id, { status: "in_progress" });
+    await store.waitForAll();
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "saved");
+    assert.equal(store.getSnapshot().notes[0].note.status, "in_progress");
+    assert.equal(store.getSnapshot().notes[0].note.priority, "high");
+    assert.equal(backend.notes.get(id)?.status, "in_progress");
+    assert.equal(backend.notes.get(id)?.priority, "high");
+
+    // Explicit conflicting patch { status: null, priority: "high" } is rejected
+    const patchesAfterValid = backend.requests.filter((r) => r.method === "PATCH").length;
+    store.updateNote(id, { status: null, priority: "high" });
+    await store.waitForAll();
+    assert.equal(backend.requests.filter((r) => r.method === "PATCH").length, patchesAfterValid);
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "error");
+    assert.equal(
+      store.getSnapshot().notes[0].error?.message,
+      "Add a task status before setting priority."
+    );
+
+    // Invalid calendar date on createNote is rejected with safe copy
+    const badDateStore = new NotesStore(backend, {
+      generateId: () => "77777777-4444-4444-8444-444444444444",
+    });
+    await badDateStore.loadNotes();
+    badDateStore.createNote({ title: "Bad date", date: "2026-02-30" });
+    await badDateStore.waitForAll();
+    const badDateRecord = badDateStore.getSnapshot().notes.find(
+      (r) => r.note.id === "77777777-4444-4444-8444-444444444444"
+    )!;
+    assert.equal(badDateRecord.syncStatus, "error");
+    assert.equal(badDateRecord.error?.message, "Enter a valid calendar date.");
+  });
+
+  it("formats canonical YYYY-MM-DD calendar dates without timezone shift and resolves Asia/Manila today", () => {
+    assert.equal(formatCalendarDate("2026-12-27"), "Dec 27, 2026");
+    assert.equal(formatCalendarDate("2026-01-01"), "Jan 1, 2026");
+    assert.equal(formatCalendarDate("2024-02-29"), "Feb 29, 2024");
+    assert.equal(formatCalendarDate("2025-02-29"), "");
+    assert.equal(formatCalendarDate("not-a-date"), "");
+
+    // 2026-12-27T17:30:00.000Z is 2026-12-28 01:30 in Asia/Manila (UTC+8)
+    assert.equal(
+      getTodayManilaDate(new Date("2026-12-27T17:30:00.000Z")),
+      "2026-12-28"
+    );
+    // 2026-12-27T15:59:59.000Z is still 2026-12-27 23:59 in Asia/Manila
+    assert.equal(
+      getTodayManilaDate(new Date("2026-12-27T15:59:59.000Z")),
+      "2026-12-27"
+    );
   });
 });

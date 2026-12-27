@@ -30,6 +30,8 @@ const NOTE_BASE = {
   content: "Synthetic content for Phase 2 regression.",
   color: "yellow",
   status: "todo",
+  priority: null,
+  date: null,
   x: 1900,
   y: 1900,
   zIndex: 1,

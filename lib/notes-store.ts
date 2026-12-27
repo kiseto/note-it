@@ -4,6 +4,7 @@ import {
   type CreateNoteRequest,
   type NoteColor,
   type NoteDTO,
+  type NotePriority,
   type NoteStatus,
   type UpdateNoteRequest,
 } from "./contracts/notes";
@@ -15,7 +16,14 @@ export type NoteSyncStatus = "idle" | "saving" | "saved" | "error";
 export type NoteDeleteStatus = "idle" | "deleting" | "error";
 export type BoardStatus = "loading" | "ready" | "unavailable";
 
-export type EditableField = "title" | "content" | "color" | "status" | "position";
+export type EditableField =
+  | "title"
+  | "content"
+  | "color"
+  | "status"
+  | "priority"
+  | "date"
+  | "position";
 
 export interface NoteErrorState {
   code: string;
@@ -65,7 +73,9 @@ export interface CreateNoteInput {
   title?: string;
   content?: string;
   color?: NoteColor;
-  status?: NoteStatus;
+  status?: NoteStatus | null;
+  priority?: NotePriority | null;
+  date?: string | null;
   x?: number;
   y?: number;
 }
@@ -97,6 +107,8 @@ function matchesConfirmedNote(current: NoteDTO, confirmed: NoteDTO | null): bool
     current.content === confirmed.content &&
     current.color === confirmed.color &&
     current.status === confirmed.status &&
+    current.priority === confirmed.priority &&
+    current.date === confirmed.date &&
     current.x === confirmed.x &&
     current.y === confirmed.y &&
     current.zIndex === confirmed.zIndex &&
@@ -121,6 +133,13 @@ function mergePatches(
   if (incoming.content !== undefined) merged.content = incoming.content;
   if (incoming.color !== undefined) merged.color = incoming.color;
   if (incoming.status !== undefined) merged.status = incoming.status;
+  if (incoming.priority !== undefined) {
+    merged.priority = incoming.priority;
+  } else if (incoming.status === null && merged.priority !== undefined) {
+    // Clearing task status also clears any queued priority so merged patches stay valid.
+    merged.priority = null;
+  }
+  if (incoming.date !== undefined) merged.date = incoming.date;
   if (incoming.x !== undefined && incoming.y !== undefined) {
     merged.x = incoming.x;
     merged.y = incoming.y;
@@ -139,6 +158,8 @@ function hasPatchFields(patch: UpdateNoteRequest | null): boolean {
     patch.content !== undefined ||
     patch.color !== undefined ||
     patch.status !== undefined ||
+    patch.priority !== undefined ||
+    patch.date !== undefined ||
     (patch.x !== undefined && patch.y !== undefined) ||
     patch.bringToFront === true
   );
@@ -173,6 +194,12 @@ function reconcilePatchAgainstServer(
   if (patch.status !== undefined && patch.status !== serverNote.status) {
     remaining.status = patch.status;
   }
+  if (patch.priority !== undefined && patch.priority !== serverNote.priority) {
+    remaining.priority = patch.priority;
+  }
+  if (patch.date !== undefined && patch.date !== serverNote.date) {
+    remaining.date = patch.date;
+  }
   if (
     patch.x !== undefined &&
     patch.y !== undefined &&
@@ -201,6 +228,12 @@ function applyOverlayToServerNote(
   if (overlay.content !== undefined) merged.content = overlay.content;
   if (overlay.color !== undefined) merged.color = overlay.color;
   if (overlay.status !== undefined) merged.status = overlay.status;
+  if (overlay.priority !== undefined) {
+    merged.priority = overlay.priority;
+  } else if (overlay.status === null) {
+    merged.priority = null;
+  }
+  if (overlay.date !== undefined) merged.date = overlay.date;
   if (overlay.x !== undefined && overlay.y !== undefined) {
     merged.x = overlay.x;
     merged.y = overlay.y;
@@ -240,7 +273,8 @@ function toNoteError(error: unknown): NoteErrorState {
 }
 
 function validatePatchFields(
-  patch: UpdateNoteRequest | null
+  patch: UpdateNoteRequest | null,
+  currentStatus?: NoteStatus | null
 ): { valid: true } | { valid: false; error: NoteErrorState } {
   if (!patch) return { valid: true };
   const draftFields: Record<string, unknown> = {};
@@ -248,8 +282,20 @@ function validatePatchFields(
   if (patch.content !== undefined) draftFields.content = patch.content;
   if (patch.color !== undefined) draftFields.color = patch.color;
   if (patch.status !== undefined) draftFields.status = patch.status;
+  if (patch.priority !== undefined) draftFields.priority = patch.priority;
+  if (patch.date !== undefined) draftFields.date = patch.date;
   if (patch.x !== undefined) draftFields.x = patch.x;
   if (patch.y !== undefined) draftFields.y = patch.y;
+
+  // Enforce priority-requires-status locally when setting a non-null priority on a plain note.
+  if (
+    patch.priority !== undefined &&
+    patch.priority !== null &&
+    patch.status === undefined &&
+    currentStatus === null
+  ) {
+    draftFields.status = null;
+  }
 
   const result = validateNotePatch(draftFields);
   if (result.valid) return { valid: true };
@@ -271,6 +317,8 @@ function validateEntryWrite(
       content: entry.note.content,
       color: entry.note.color,
       status: entry.note.status,
+      priority: entry.note.priority,
+      date: entry.note.date,
       x: entry.note.x,
       y: entry.note.y,
     });
@@ -284,7 +332,7 @@ function validateEntryWrite(
     };
   }
 
-  return validatePatchFields(entry.pendingPatch);
+  return validatePatchFields(entry.pendingPatch, entry.note.status);
 }
 
 function isObsoleteValidationFailure(
@@ -303,7 +351,13 @@ function isObsoleteValidationFailure(
       case "content":
       case "color":
       case "status":
+      case "date":
         return entry.fieldRevisions[field] > sentRevisions[field];
+      case "priority":
+        return (
+          entry.fieldRevisions.priority > sentRevisions.priority ||
+          entry.fieldRevisions.status > sentRevisions.status
+        );
       case "x":
       case "y":
         return entry.fieldRevisions.position > sentRevisions.position;
@@ -541,6 +595,8 @@ export class NotesStore {
               content: 0,
               color: 0,
               status: 0,
+              priority: 0,
+              date: 0,
               position: 0,
             },
             revision: 0,
@@ -701,7 +757,9 @@ export class NotesStore {
       title: input.title ?? NOTE_DEFAULTS.title,
       content: input.content ?? NOTE_DEFAULTS.content,
       color: input.color ?? NOTE_DEFAULTS.color,
-      status: input.status ?? NOTE_DEFAULTS.status,
+      status: input.status !== undefined ? input.status : NOTE_DEFAULTS.status,
+      priority: input.priority !== undefined ? input.priority : NOTE_DEFAULTS.priority,
+      date: input.date !== undefined ? input.date : NOTE_DEFAULTS.date,
       x,
       y,
       zIndex: this.nextLocalZIndex(),
@@ -714,6 +772,8 @@ export class NotesStore {
       content: draft.content,
       color: draft.color,
       status: draft.status,
+      priority: draft.priority,
+      date: draft.date,
       x: draft.x,
       y: draft.y,
     });
@@ -740,6 +800,8 @@ export class NotesStore {
         content: 0,
         color: 0,
         status: 0,
+        priority: 0,
+        date: 0,
         position: 0,
       },
       revision: 0,
@@ -777,6 +839,19 @@ export class NotesStore {
       normalizedPatch.y = nextY;
     }
 
+    // Removing task status automatically clears priority unless the caller
+    // explicitly sent a priority value (in which case validation handles it).
+    if (
+      normalizedPatch.status === null &&
+      normalizedPatch.priority === undefined &&
+      (entry.note.priority !== null ||
+        (entry.confirmed !== null && entry.confirmed.priority !== null) ||
+        entry.pendingPatch?.priority !== undefined ||
+        entry.inFlightPatch?.priority !== undefined)
+    ) {
+      normalizedPatch.priority = null;
+    }
+
     // Apply optimistic local state immediately so typing & dragging feel instant
     const nextNote: NoteDTO = { ...entry.note };
     if (normalizedPatch.title !== undefined) {
@@ -798,6 +873,20 @@ export class NotesStore {
       nextNote.status = normalizedPatch.status;
       entry.revision += 1;
       entry.fieldRevisions.status = entry.revision;
+    }
+    if (normalizedPatch.priority !== undefined) {
+      nextNote.priority = normalizedPatch.priority;
+      entry.revision += 1;
+      entry.fieldRevisions.priority = entry.revision;
+    } else if (normalizedPatch.status === null && nextNote.priority !== null) {
+      nextNote.priority = null;
+      entry.revision += 1;
+      entry.fieldRevisions.priority = entry.revision;
+    }
+    if (normalizedPatch.date !== undefined) {
+      nextNote.date = normalizedPatch.date;
+      entry.revision += 1;
+      entry.fieldRevisions.date = entry.revision;
     }
     if (normalizedPatch.x !== undefined && normalizedPatch.y !== undefined) {
       nextNote.x = normalizedPatch.x;
@@ -1047,6 +1136,8 @@ export class NotesStore {
           content: entry.note.content,
           color: entry.note.color,
           status: entry.note.status,
+          priority: entry.note.priority,
+          date: entry.note.date,
           x: clampCoordinate(entry.note.x),
           y: clampCoordinate(entry.note.y),
         };
@@ -1083,7 +1174,7 @@ export class NotesStore {
 
           const hasMoreEdits = hasPatchFields(remainingPatch);
           if (hasMoreEdits) {
-            const nextValidation = validatePatchFields(remainingPatch);
+            const nextValidation = validatePatchFields(remainingPatch, entry.note.status);
             if (!nextValidation.valid) {
               entry.syncStatus = "error";
               entry.error = nextValidation.error;
@@ -1182,6 +1273,15 @@ export class NotesStore {
         }
         if (entry.fieldRevisions.status !== sentRevisions.status) {
           merged.status = entry.note.status;
+          if (merged.status === null && entry.fieldRevisions.priority === sentRevisions.priority) {
+            merged.priority = null;
+          }
+        }
+        if (entry.fieldRevisions.priority !== sentRevisions.priority) {
+          merged.priority = entry.note.priority;
+        }
+        if (entry.fieldRevisions.date !== sentRevisions.date) {
+          merged.date = entry.note.date;
         }
         if (entry.fieldRevisions.position !== sentRevisions.position) {
           merged.x = entry.note.x;
@@ -1196,7 +1296,7 @@ export class NotesStore {
 
         const hasMoreEdits = hasPatchFields(pendingAfterAwait);
         if (hasMoreEdits) {
-          const nextValidation = validatePatchFields(pendingAfterAwait);
+          const nextValidation = validatePatchFields(pendingAfterAwait, entry.note.status);
           if (!nextValidation.valid) {
             entry.syncStatus = "error";
             entry.error = nextValidation.error;

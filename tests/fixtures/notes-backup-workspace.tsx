@@ -2,13 +2,21 @@
 
 import * as React from "react";
 import {
+  isValidNoteDate,
+  NOTE_COLORS,
   NOTE_DEFAULTS,
+  NOTE_PRIORITIES,
+  NOTE_STATUSES,
   type CreateNoteRequest,
+  type NoteColor,
   type NoteDTO,
+  type NotePriority,
+  type NoteStatus,
   type UpdateNoteRequest,
 } from "@/lib/contracts/notes";
 import {
   NOTES_BACKUP_FORMAT,
+  NOTES_BACKUP_SUPPORTED_VERSIONS,
   NOTES_BACKUP_VERSION,
   NotesBackupError,
   type NotesBackupConflict,
@@ -16,7 +24,7 @@ import {
   type NotesBackupPreview,
   type NotesBackupRestoreResult,
   type NotesBackupService,
-  type NotesBackupV1,
+  type NotesBackupV2,
 } from "@/lib/contracts/notes-backup";
 import {
   NotesStorageError,
@@ -102,6 +110,8 @@ function sameNote(a: NoteDTO, b: NoteDTO): boolean {
     a.content === b.content &&
     a.color === b.color &&
     a.status === b.status &&
+    a.priority === b.priority &&
+    a.date === b.date &&
     a.x === b.x &&
     a.y === b.y &&
     a.zIndex === b.zIndex &&
@@ -110,7 +120,11 @@ function sameNote(a: NoteDTO, b: NoteDTO): boolean {
   );
 }
 
-function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV1 {
+function isOneOf<T extends string>(list: readonly T[], value: unknown): value is T {
+  return typeof value === "string" && (list as readonly string[]).includes(value);
+}
+
+function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV2 {
   let parsed: unknown;
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -127,7 +141,11 @@ function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV1 {
   if (record.format !== NOTES_BACKUP_FORMAT) {
     throw new NotesBackupError("INVALID_BACKUP", "File is not a Note It! backup.");
   }
-  if (record.version !== NOTES_BACKUP_VERSION) {
+  const version = record.version;
+  if (
+    typeof version !== "number" ||
+    !(NOTES_BACKUP_SUPPORTED_VERSIONS as readonly number[]).includes(version)
+  ) {
     throw new NotesBackupError(
       "UNSUPPORTED_VERSION",
       `Backup version ${String(record.version)} is not supported.`
@@ -149,8 +167,7 @@ function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV1 {
       typeof raw.id !== "string" ||
       typeof raw.title !== "string" ||
       typeof raw.content !== "string" ||
-      typeof raw.color !== "string" ||
-      typeof raw.status !== "string" ||
+      !isOneOf<NoteColor>(NOTE_COLORS, raw.color) ||
       typeof raw.x !== "number" ||
       typeof raw.y !== "number" ||
       typeof raw.zIndex !== "number" ||
@@ -159,6 +176,39 @@ function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV1 {
     ) {
       throw new NotesBackupError("INVALID_BACKUP", "Backup note is missing required fields.");
     }
+
+    let status: NoteStatus | null;
+    let priority: NotePriority | null;
+    let date: string | null;
+
+    if (version === 1) {
+      if (!isOneOf<NoteStatus>(NOTE_STATUSES, raw.status)) {
+        throw new NotesBackupError("INVALID_BACKUP", "Backup v1 note has invalid status.");
+      }
+      status = raw.status;
+      priority = null;
+      date = null;
+    } else {
+      if (raw.status !== null && !isOneOf<NoteStatus>(NOTE_STATUSES, raw.status)) {
+        throw new NotesBackupError("INVALID_BACKUP", "Backup note has invalid status.");
+      }
+      if (raw.priority !== null && !isOneOf<NotePriority>(NOTE_PRIORITIES, raw.priority)) {
+        throw new NotesBackupError("INVALID_BACKUP", "Backup note has invalid priority.");
+      }
+      if (raw.date !== null && (typeof raw.date !== "string" || !isValidNoteDate(raw.date))) {
+        throw new NotesBackupError("INVALID_BACKUP", "Backup note has invalid date.");
+      }
+      status = raw.status;
+      priority = raw.priority;
+      date = raw.date;
+      if (status === null && priority !== null) {
+        throw new NotesBackupError(
+          "INVALID_BACKUP",
+          "Backup note cannot have priority without a task status."
+        );
+      }
+    }
+
     const canonicalId = raw.id.toLowerCase();
     if (seenIds.has(canonicalId)) {
       throw new NotesBackupError("DUPLICATE_ID", `Duplicate note ID ${canonicalId} in backup.`);
@@ -175,8 +225,10 @@ function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV1 {
       id: canonicalId,
       title: raw.title,
       content: raw.content,
-      color: raw.color as NoteDTO["color"],
-      status: raw.status as NoteDTO["status"],
+      color: raw.color,
+      status,
+      priority,
+      date,
       x: raw.x,
       y: raw.y,
       zIndex: raw.zIndex,
@@ -195,7 +247,7 @@ function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV1 {
 function analyzeFixturePreview(
   stored: ReadonlyMap<string, NoteDTO>,
   retired: ReadonlySet<string>,
-  backup: NotesBackupV1
+  backup: NotesBackupV2
 ): { preview: NotesBackupPreview; toInsert: NoteDTO[] } {
   const storedByZ = new Map<number, NoteDTO>();
   for (const note of stored.values()) {
@@ -371,7 +423,9 @@ function createFixtureHarness() {
         title: payload.title ?? NOTE_DEFAULTS.title,
         content: payload.content ?? NOTE_DEFAULTS.content,
         color: payload.color ?? NOTE_DEFAULTS.color,
-        status: payload.status ?? NOTE_DEFAULTS.status,
+        status: payload.status !== undefined ? payload.status : NOTE_DEFAULTS.status,
+        priority: payload.priority !== undefined ? payload.priority : NOTE_DEFAULTS.priority,
+        date: payload.date !== undefined ? payload.date : NOTE_DEFAULTS.date,
         x: payload.x ?? NOTE_DEFAULTS.x,
         y: payload.y ?? NOTE_DEFAULTS.y,
         zIndex: nextZ++,
@@ -418,12 +472,24 @@ function createFixtureHarness() {
       if (!existing) {
         throw new NotesStorageError("Note not found", "NOT_FOUND");
       }
+      const nextStatus =
+        payload.status !== undefined ? payload.status : existing.status;
+      const nextPriority =
+        payload.priority !== undefined
+          ? payload.priority
+          : nextStatus === null
+            ? null
+            : existing.priority;
+      const nextDate =
+        payload.date !== undefined ? payload.date : existing.date;
       const updated: NoteDTO = {
         ...existing,
         ...(payload.title !== undefined ? { title: payload.title } : {}),
         ...(payload.content !== undefined ? { content: payload.content } : {}),
         ...(payload.color !== undefined ? { color: payload.color } : {}),
-        ...(payload.status !== undefined ? { status: payload.status } : {}),
+        status: nextStatus,
+        priority: nextPriority,
+        date: nextDate,
         ...(payload.x !== undefined && payload.y !== undefined
           ? { x: payload.x, y: payload.y }
           : {}),
@@ -537,7 +603,12 @@ function createFixtureHarness() {
       for (const note of notes) {
         const id = note.id.toLowerCase();
         retired.delete(id);
-        stored.set(id, { ...note, id });
+        stored.set(id, {
+          ...note,
+          id,
+          priority: note.priority ?? null,
+          date: note.date ?? null,
+        });
         nextZ = Math.max(nextZ, note.zIndex + 1);
       }
     },

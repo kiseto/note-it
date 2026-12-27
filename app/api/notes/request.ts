@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { NotesStorageError } from "@/lib/contracts/notes-storage";
 import type { NoteErrorResponse } from "@/lib/contracts/notes";
+import { noteFieldErrors } from "@/lib/contracts/notes-validation";
 import { DatabaseConfigurationError } from "@/lib/db";
 import { getNotesStorageProvider, NotesStorageConfigurationError } from "@/lib/notes-storage-provider";
 
@@ -13,8 +14,13 @@ export function json(data: unknown, status = 200) {
   return Response.json(data, { status, headers });
 }
 
-export function errorResponse(status: number, code: NoteErrorResponse["error"]["code"], message: string) {
-  return json({ error: { code, message } } satisfies NoteErrorResponse, status);
+export function errorResponse(
+  status: number,
+  code: NoteErrorResponse["error"]["code"],
+  message: string,
+  fieldErrors?: NoteErrorResponse["error"]["fieldErrors"],
+) {
+  return json({ error: { code, message, fieldErrors } } satisfies NoteErrorResponse, status);
 }
 
 export function postgresRouteError(): Response | undefined {
@@ -62,7 +68,11 @@ export async function readNote<T extends z.ZodType>(request: Request, schema: T)
       typeof payload === "object" && payload !== null && Object.hasOwn(payload, "id")) {
     return { response: errorResponse(400, "BAD_REQUEST", "Note ID must be a valid UUID.") };
   }
-  return { response: errorResponse(422, "VALIDATION_ERROR", "Check the note fields and try again.") };
+  return {
+    response: errorResponse(
+      422, "VALIDATION_ERROR", "Check the note fields and try again.", noteFieldErrors(result.error),
+    ),
+  };
 }
 
 const unavailableCodes = new Set([
@@ -87,6 +97,7 @@ export function isDatabaseUnavailable(error: unknown): boolean {
 
 export function databaseError(error: unknown): Response {
   if (error instanceof NotesStorageError) {
+    if (error.code === "VALIDATION_ERROR") return errorResponse(422, error.code, error.message, error.fieldErrors);
     if (error.code === "NOTE_DELETED") return errorResponse(410, error.code, error.message);
     if (error.code === "INTERNAL_ERROR") return errorResponse(500, error.code, error.message);
   }

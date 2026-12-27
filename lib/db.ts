@@ -53,6 +53,8 @@ export function withDatabaseTransaction<T>(
   return getDatabase().transaction(async (tx) => {
     // Transaction poolers can reject this as a startup parameter.
     await tx.execute(sql`set local statement_timeout = '5s'`);
+    // Calendar dates are read as text and must use the ISO format.
+    await tx.execute(sql`set local datestyle = 'ISO, YMD'`);
     return operation(tx);
   }, config);
 }

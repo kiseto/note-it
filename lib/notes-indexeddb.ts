@@ -7,6 +7,7 @@ import {
   createNoteInput,
   noteFieldErrors,
   noteId,
+  PRIORITY_REQUIRES_STATUS_MESSAGE,
   storedNote,
   updateNoteInput,
 } from "./contracts/notes-validation";
@@ -14,7 +15,7 @@ import {
 import { analyzeBackup, makeBackupExport, parseBackupBytes } from "./notes-backup-validation";
 
 const DATABASE_NAME = "note-it";
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const NATIVE_VERSION = SCHEMA_VERSION * 10; // Dexie expresses versions in tenths.
 const TOMBSTONES = "noteTombstones";
 const NOTES_PART = `idb://${DATABASE_NAME}/notes/`;
@@ -123,7 +124,10 @@ function createNotesDatabaseRunner() {
       };
       database = new Dexie(DATABASE_NAME, { autoOpen: false, indexedDB });
       database.version(1).stores({ notes: "id, &zIndex" });
-      database.version(SCHEMA_VERSION).stores({ [TOMBSTONES]: "id" });
+      database.version(2).stores({ [TOMBSTONES]: "id" });
+      database.version(SCHEMA_VERSION).stores({}).upgrade(async (tx) => {
+        await tx.table("notes").toCollection().modify({ priority: null, date: null });
+      });
     }
 
     const db = database;
@@ -198,13 +202,15 @@ export function createIndexedDbNotesStorage(): NotesStorage {
         const zIndex = await nextStackPosition(notes);
         const now = new Date().toISOString();
         // Undefined optional fields are valid input and still receive the create defaults.
-        const { title, content, color, status, x, y } = validated.data;
+        const { title, content, color, status, priority, date, x, y } = validated.data;
         const note: NoteDTO = {
           id,
           title: title ?? NOTE_DEFAULTS.title,
           content: content ?? NOTE_DEFAULTS.content,
           color: color ?? NOTE_DEFAULTS.color,
-          status: status ?? NOTE_DEFAULTS.status,
+          status: status !== undefined ? status : NOTE_DEFAULTS.status,
+          priority: priority !== undefined ? priority : NOTE_DEFAULTS.priority,
+          date: date !== undefined ? date : NOTE_DEFAULTS.date,
           x: x ?? NOTE_DEFAULTS.x,
           y: y ?? NOTE_DEFAULTS.y,
           zIndex,
@@ -234,13 +240,22 @@ export function createIndexedDbNotesStorage(): NotesStorage {
         if (existing === undefined) throw new NotesStorageError("Note was not found.", "NOT_FOUND");
 
         const current = readStoredNote(existing);
-        const { title, content, color, status, x, y } = fields;
+        const { title, content, color, status, priority, date, x, y } = fields;
+        const nextStatus = status !== undefined ? status : current.status;
+        const nextPriority = priority !== undefined ? priority : current.priority;
+        if (nextStatus === null && priority !== undefined && priority !== null) {
+          throw new NotesStorageError("Check the note fields and try again.", "VALIDATION_ERROR", {
+            priority: [PRIORITY_REQUIRES_STATUS_MESSAGE],
+          });
+        }
         const next: NoteDTO = {
           ...current,
           title: title ?? current.title,
           content: content ?? current.content,
           color: color ?? current.color,
-          status: status ?? current.status,
+          status: nextStatus,
+          priority: nextStatus === null ? null : nextPriority,
+          date: date !== undefined ? date : current.date,
           x: x ?? current.x,
           y: y ?? current.y,
           zIndex: bringToFront ? await nextStackPosition(notes) : current.zIndex,

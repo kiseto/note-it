@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { NotesBackupV1 } from "../../lib/contracts/notes-backup";
+import type { NotesBackupV2 } from "../../lib/contracts/notes-backup";
 import type { NoteDTO } from "../../lib/contracts/notes";
 import {
   BackupDownloadUrlRegistry,
@@ -25,6 +25,8 @@ const sampleNote: NoteDTO = {
   content: "Verify backup export",
   color: "yellow",
   status: "todo",
+  priority: "medium",
+  date: "2026-12-27",
   x: 100,
   y: 120,
   zIndex: 1,
@@ -34,9 +36,9 @@ const sampleNote: NoteDTO = {
 
 describe("notes-backup-flow serialization and download lifecycle", () => {
   it("serializes backups with compact JSON and Asia/Manila calendar date filename", () => {
-    const doc: NotesBackupV1 = {
+    const doc: NotesBackupV2 = {
       format: "note-it-backup",
-      version: 1,
+      version: 2,
       notes: [sampleNote],
     };
     // 2026-11-28T17:30:00.000Z is 2026-11-29 in Asia/Manila (UTC+8)
@@ -67,9 +69,9 @@ describe("notes-backup-flow serialization and download lifecycle", () => {
         zIndex: i + 1,
       });
     }
-    const oversized: NotesBackupV1 = {
+    const oversized: NotesBackupV2 = {
       format: "note-it-backup",
-      version: 1,
+      version: 2,
       notes,
     };
 
@@ -82,7 +84,7 @@ describe("notes-backup-flow serialization and download lifecycle", () => {
   it("rejects malformed export payloads before creating a download", () => {
     const result = serializeBackupForDownload({
       format: "other" as "note-it-backup",
-      version: 1,
+      version: 2,
       notes: [],
     });
     assert.equal(result.ok, false);

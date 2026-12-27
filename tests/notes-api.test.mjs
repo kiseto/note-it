@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { PRIORITY_REQUIRES_STATUS_MESSAGE } from "../lib/contracts/notes-validation.ts";
+
 // Run against a local Next.js server backed by a disposable database.
 const base = process.env.NOTES_TEST_ORIGIN ?? "http://127.0.0.1:3000";
 assert.equal(new URL(base).hostname, "127.0.0.1");
@@ -50,7 +52,10 @@ test("concurrent create, replay, partial edit, move and fresh list", async () =>
   const [a, replay] = await Promise.all(initial.map(async (response) => (await response.json()).data));
   assert.deepEqual(a, replay);
   assert.equal(a.id, first);
-  assert.deepEqual([a.title, a.content, a.color, a.status, a.x, a.y], ["", "", "yellow", "todo", 0, 0]);
+  assert.deepEqual(
+    [a.title, a.content, a.color, a.status, a.priority, a.date, a.x, a.y],
+    ["", "", "yellow", null, null, null, 0, 0],
+  );
   assert.equal(new Date(a.createdAt).toISOString(), a.createdAt);
 
   const [{ data: b }, { data: c }] = await Promise.all([
@@ -84,4 +89,44 @@ test("concurrent create, replay, partial edit, move and fresh list", async () =>
   const { data: listed } = await request("GET", "", 200);
   const fixtures = listed.filter(({ id }) => [first, second, third].includes(id));
   assert.deepEqual(fixtures, [current, broughtForward, positionOnly].sort((left, right) => left.zIndex - right.zIndex));
+});
+
+test("metadata validation has field errors and calendar dates round-trip exactly", async () => {
+  const id = randomUUID();
+  const path = "/" + id;
+  const priorityFields = { priority: [PRIORITY_REQUIRES_STATUS_MESSAGE] };
+  const dateFields = { date: ["Enter a valid calendar date in YYYY-MM-DD format."] };
+  for (const [payload, fieldErrors] of [
+    [{ id, priority: "high" }, priorityFields],
+    [{ id, status: null, priority: "high" }, priorityFields],
+    [{ id, date: "2026-02-29" }, dateFields],
+  ]) {
+    const { error } = await request("POST", "", 422, payload);
+    assert.equal(error.code, "VALIDATION_ERROR");
+    assert.deepEqual(error.fieldErrors, fieldErrors);
+  }
+
+  const { data: task } = await request("POST", "", 201, {
+    id, status: "todo", priority: "high", date: "0001-01-01",
+  });
+  assert.deepEqual([task.status, task.priority, task.date], ["todo", "high", "0001-01-01"]);
+  for (const date of ["2024-02-29", "9999-12-31"]) {
+    const { data } = await request("PATCH", path, 200, { date });
+    assert.deepEqual([data.status, data.priority, data.date], ["todo", "high", date]);
+    const { data: listed } = await request("GET", "", 200);
+    assert.deepEqual(listed.find((row) => row.id === id), data);
+  }
+
+  const { data: plain } = await request("PATCH", path, 200, { status: null, date: null });
+  assert.deepEqual([plain.status, plain.priority, plain.date], [null, null, null]);
+  for (const [payload, fieldErrors] of [
+    [{ priority: "high", title: "Rejected edit", bringToFront: true }, priorityFields],
+    [{ status: null, priority: "low" }, priorityFields],
+    [{ date: "2026-02-29" }, dateFields],
+  ]) {
+    const { error } = await request("PATCH", path, 422, payload);
+    assert.equal(error.code, "VALIDATION_ERROR");
+    assert.deepEqual(error.fieldErrors, fieldErrors);
+  }
+  assert.deepEqual((await request("POST", "", 200, { id })).data, plain);
 });

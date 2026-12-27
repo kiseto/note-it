@@ -1,5 +1,6 @@
 import { NOTE_LIMITS } from "./contracts/notes";
 import type { NotesStorageProvider } from "./contracts/notes-storage";
+import { PRIORITY_REQUIRES_STATUS_MESSAGE } from "./contracts/notes-validation";
 import { countCodePoints } from "./note-text-limits";
 import type { NoteErrorState, NoteRecord } from "./notes-store";
 
@@ -13,6 +14,9 @@ export const SAFE_VALIDATION_MESSAGES = {
   position: `Canvas position must be whole numbers between ${NOTE_LIMITS.coordinateMin} and ${NOTE_LIMITS.coordinateMax}.`,
   color: "Choose one of the available note colors.",
   status: "Choose a valid note status.",
+  priorityRequiresStatus: PRIORITY_REQUIRES_STATUS_MESSAGE,
+  priority: "Choose a valid priority.",
+  date: "Enter a valid calendar date.",
   multipleLimits: "Title and note content exceed the character limit.",
   generic: "Check the highlighted fields and try again.",
 } as const;
@@ -123,6 +127,21 @@ function classifyTextFieldError(
     : SAFE_VALIDATION_MESSAGES.contentInvalid;
 }
 
+function classifyPriorityFieldError(
+  rawMessages: readonly string[] | undefined
+): string {
+  const messages = (rawMessages ?? []).map(normalizeLookupKey);
+  if (
+    messages.some(
+      (message) =>
+        message === normalizeLookupKey(SAFE_VALIDATION_MESSAGES.priorityRequiresStatus)
+    )
+  ) {
+    return SAFE_VALIDATION_MESSAGES.priorityRequiresStatus;
+  }
+  return SAFE_VALIDATION_MESSAGES.priority;
+}
+
 export function sanitizeValidationError(
   fieldErrors?: Record<string, string[]>,
   values?: { title?: string; content?: string }
@@ -155,6 +174,14 @@ export function sanitizeValidationError(
   }
   if (fieldErrors?.status && fieldErrors.status.length > 0) {
     safeFieldErrors.status = [SAFE_VALIDATION_MESSAGES.status];
+  }
+  if (fieldErrors?.priority && fieldErrors.priority.length > 0) {
+    safeFieldErrors.priority = [
+      classifyPriorityFieldError(fieldErrors.priority),
+    ];
+  }
+  if (fieldErrors?.date && fieldErrors.date.length > 0) {
+    safeFieldErrors.date = [SAFE_VALIDATION_MESSAGES.date];
   }
 
   const keys = Object.keys(safeFieldErrors);
@@ -239,7 +266,7 @@ export function getSafeSaveErrorMessage(
 }
 
 export function getSafeFieldErrorMessage(
-  field: "title" | "content" | "position",
+  field: "title" | "content" | "position" | "priority" | "date",
   error: NoteErrorState | null | undefined,
   currentValue?: string
 ): string | null {
@@ -250,6 +277,21 @@ export function getSafeFieldErrorMessage(
   if (field === "position") {
     if (error.fieldErrors?.x?.length || error.fieldErrors?.y?.length) {
       return SAFE_VALIDATION_MESSAGES.position;
+    }
+    return null;
+  }
+
+  if (field === "priority") {
+    const raw = error.fieldErrors?.priority;
+    if (!raw || raw.length === 0) {
+      return null;
+    }
+    return classifyPriorityFieldError(raw);
+  }
+
+  if (field === "date") {
+    if (error.fieldErrors?.date?.length) {
+      return SAFE_VALIDATION_MESSAGES.date;
     }
     return null;
   }

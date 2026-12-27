@@ -1,4 +1,4 @@
-import type { NoteColor, NoteStatus } from "@/lib/contracts/notes";
+import type { NoteColor, NotePriority, NoteStatus } from "@/lib/contracts/notes";
 
 export interface NoteColorTheme {
   id: NoteColor;
@@ -88,3 +88,43 @@ export function nextNoteStatus(current: NoteStatus): NoteStatus {
       return "todo";
   }
 }
+
+export interface NotePriorityMeta {
+  id: NotePriority;
+  label: string;
+  shortLabel: string;
+  /** Accessible badge styling classes on pastel note surfaces. */
+  cardChipClassName: string;
+  /** Whether the chip uses primary note ink or muted note ink (both >= 4.5:1). */
+  tone: "ink" | "muted";
+}
+
+export const NOTE_PRIORITY_DISPLAY_ORDER: readonly NotePriority[] = [
+  "high",
+  "medium",
+  "low",
+] as const;
+
+export const NOTE_PRIORITY_META: Record<NotePriority, NotePriorityMeta> = {
+  low: {
+    id: "low",
+    label: "Low",
+    shortLabel: "Low",
+    cardChipClassName: "border-black/15 bg-transparent font-medium",
+    tone: "muted",
+  },
+  medium: {
+    id: "medium",
+    label: "Medium",
+    shortLabel: "Medium",
+    cardChipClassName: "border-black/18 bg-black/[0.06] font-medium",
+    tone: "ink",
+  },
+  high: {
+    id: "high",
+    label: "High",
+    shortLabel: "High",
+    cardChipClassName: "border-black/26 bg-black/[0.11] font-semibold",
+    tone: "ink",
+  },
+};

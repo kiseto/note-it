@@ -15,6 +15,13 @@
       "when": 1796017739743,
       "tag": "0001_note_tombstones",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798365918076,
+      "tag": "0002_note_metadata",
+      "breakpoints": true
     }
   ]
 }

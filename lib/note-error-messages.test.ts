@@ -56,6 +56,44 @@ describe("note-error-messages (safe allowlisted save error explanations)", () =>
     );
   });
 
+  it("sanitizes priority and calendar date validation errors into safe copy", () => {
+    const priorityWithoutStatus = sanitizeValidationError({
+      priority: ["Add a task status before setting priority."],
+    });
+    assert.equal(priorityWithoutStatus.code, "VALIDATION_ERROR");
+    assert.equal(
+      priorityWithoutStatus.message,
+      SAFE_VALIDATION_MESSAGES.priorityRequiresStatus
+    );
+    assert.deepEqual(priorityWithoutStatus.fieldErrors?.priority, [
+      SAFE_VALIDATION_MESSAGES.priorityRequiresStatus,
+    ]);
+    assert.equal(
+      getSafeFieldErrorMessage("priority", priorityWithoutStatus),
+      SAFE_VALIDATION_MESSAGES.priorityRequiresStatus
+    );
+
+    const invalidPriority = sanitizeValidationError({
+      priority: ["Invalid enum value 'urgent'"],
+    });
+    assert.equal(invalidPriority.message, SAFE_VALIDATION_MESSAGES.priority);
+    assert.equal(invalidPriority.message.includes("urgent"), false);
+    assert.equal(
+      getSafeFieldErrorMessage("priority", invalidPriority),
+      SAFE_VALIDATION_MESSAGES.priority
+    );
+
+    const invalidDate = sanitizeValidationError({
+      date: ["Enter a valid calendar date in YYYY-MM-DD format."],
+    });
+    assert.equal(invalidDate.message, SAFE_VALIDATION_MESSAGES.date);
+    assert.deepEqual(invalidDate.fieldErrors?.date, [SAFE_VALIDATION_MESSAGES.date]);
+    assert.equal(
+      getSafeFieldErrorMessage("date", invalidDate),
+      SAFE_VALIDATION_MESSAGES.date
+    );
+  });
+
   it("does not infer a length or character problem from an unknown field error", () => {
     const error = sanitizeValidationError({ title: ["Unexpected character column failure 120"] });
     assert.equal(error.message, SAFE_VALIDATION_MESSAGES.titleInvalid);

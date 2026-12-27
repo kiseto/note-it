@@ -5,9 +5,12 @@ import Link from "next/link";
 import {
   AlertTriangle,
   BookOpen,
+  Calendar,
   Check,
+  CircleOff,
   Compass,
   DatabaseBackup,
+  Flag,
   Home,
   Info,
   Layers,
@@ -32,6 +35,7 @@ import {
   NOTE_COLORS,
   NOTE_STATUSES,
   type NoteColor,
+  type NotePriority,
   type NoteStatus,
   type UpdateNoteRequest,
 } from "@/lib/contracts/notes";
@@ -119,6 +123,7 @@ import {
   subscribeOffscreenAlertsEnabled,
   writeOffscreenAlertsEnabled,
 } from "@/lib/workspace-preferences";
+import { getTodayManilaDate } from "@/lib/notes-client";
 import {
   formatAggregateSaveErrorMessage,
   SAFE_VALIDATION_MESSAGES,
@@ -136,8 +141,14 @@ import {
   NotesBackupDialog,
   type BackupRestoreRefreshResult,
 } from "./notes-backup-dialog";
+import { NotePriorityIcon } from "./note-priority-icon";
 import { NoteStatusIcon } from "./note-status-icon";
-import { NOTE_COLOR_THEMES, NOTE_STATUS_META } from "./note-theme";
+import {
+  NOTE_COLOR_THEMES,
+  NOTE_PRIORITY_DISPLAY_ORDER,
+  NOTE_PRIORITY_META,
+  NOTE_STATUS_META,
+} from "./note-theme";
 import { cn } from "@/lib/utils";
 
 export interface NoteCanvasProps {
@@ -535,7 +546,10 @@ export function NoteCanvas({
     getReducedMotionServerSnapshot
   );
   const [nextColorIndex, setNextColorIndex] = React.useState(0);
-  const [editingNoteId, setEditingNoteId] = React.useState<string | null>(null);
+  const [editingSession, setEditingSession] = React.useState<{
+    id: string;
+    focusField?: "title" | "date" | "priority";
+  } | null>(null);
   const [backupOpen, setBackupOpen] = React.useState(false);
 
   const isNarrow = React.useSyncExternalStore(
@@ -1115,10 +1129,13 @@ export function NoteCanvas({
     onMoveEnd(noteId, centered.x, centered.y);
   };
 
-  const handleOpenEditorForNote = React.useCallback((noteId: string) => {
-    draftFlushMapRef.current.get(noteId)?.();
-    setEditingNoteId(noteId);
-  }, []);
+  const handleOpenEditorForNote = React.useCallback(
+    (noteId: string, focusField?: "title" | "date" | "priority") => {
+      draftFlushMapRef.current.get(noteId)?.();
+      setEditingSession({ id: noteId, focusField });
+    },
+    []
+  );
 
   const handleBringOffscreenIntoView = () => {
     const targetIds = new Set(offscreenNoteIds);
@@ -1137,8 +1154,8 @@ export function NoteCanvas({
   };
 
   const editingRecord =
-    editingNoteId !== null
-      ? snapshot.notes.find((r) => r.note.id === editingNoteId) ?? null
+    editingSession !== null
+      ? snapshot.notes.find((r) => r.note.id === editingSession.id) ?? null
       : null;
 
   const deleteConfirmRecord =
@@ -1722,7 +1739,7 @@ export function NoteCanvas({
                 onMoveEnd={onMoveEnd}
                 onBringToFront={onBringToFront}
                 onRetry={onRetryNote}
-                onOpenEditor={setEditingNoteId}
+                onOpenEditor={handleOpenEditorForNote}
                 onRequestDelete={onDeleteNote ? setDeleteConfirmNoteId : undefined}
                 onRetryDelete={onRetryDeleteNote ? handleRetryDelete : undefined}
                 onDismissDeleteError={onDismissDeleteError}
@@ -1814,7 +1831,7 @@ export function NoteCanvas({
                 onMoveEnd={onMoveEnd}
                 onBringToFront={onBringToFront}
                 onRetry={onRetryNote}
-                onOpenEditor={setEditingNoteId}
+                onOpenEditor={handleOpenEditorForNote}
                 onRequestDelete={onDeleteNote ? setDeleteConfirmNoteId : undefined}
                 onRetryDelete={onRetryDeleteNote ? handleRetryDelete : undefined}
                 onDismissDeleteError={onDismissDeleteError}
@@ -2069,11 +2086,12 @@ export function NoteCanvas({
                     <Tag className="size-3.5" />
                     Status
                   </ContextMenuSubTrigger>
-                  <ContextMenuSubContent className="w-40" data-workspace-context-menu="">
+                  <ContextMenuSubContent className="w-44" data-workspace-context-menu="">
                     <ContextMenuRadioGroup
-                      value={contextMenuNoteRecord.note.status}
+                      value={contextMenuNoteRecord.note.status ?? "__none__"}
                       onValueChange={(value) => {
-                        const nextStatus = value as NoteStatus;
+                        const nextStatus: NoteStatus | null =
+                          value === "__none__" ? null : (value as NoteStatus);
                         if (nextStatus !== contextMenuNoteRecord.note.status) {
                           onUpdateNote(contextMenuNoteRecord.note.id, {
                             status: nextStatus,
@@ -2081,6 +2099,14 @@ export function NoteCanvas({
                         }
                       }}
                     >
+                      <ContextMenuRadioItem
+                        value="__none__"
+                        closeOnClick
+                        disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                      >
+                        <CircleOff className="size-3.5" />
+                        <span>None (plain note)</span>
+                      </ContextMenuRadioItem>
                       {NOTE_STATUSES.map((statusId) => (
                         <ContextMenuRadioItem
                           key={statusId}
@@ -2097,6 +2123,102 @@ export function NoteCanvas({
                         </ContextMenuRadioItem>
                       ))}
                     </ContextMenuRadioGroup>
+                  </ContextMenuSubContent>
+                </ContextMenuSub>
+                <ContextMenuSub>
+                  <ContextMenuSubTrigger
+                    disabled={
+                      contextMenuNoteRecord.deleteStatus === "deleting" ||
+                      contextMenuNoteRecord.note.status === null
+                    }
+                  >
+                    <Flag className="size-3.5" />
+                    Priority
+                  </ContextMenuSubTrigger>
+                  {contextMenuNoteRecord.note.status !== null && (
+                    <ContextMenuSubContent className="w-40" data-workspace-context-menu="">
+                      <ContextMenuRadioGroup
+                        value={contextMenuNoteRecord.note.priority ?? "__none__"}
+                        onValueChange={(value) => {
+                          const nextPriority: NotePriority | null =
+                            value === "__none__" ? null : (value as NotePriority);
+                          if (nextPriority !== contextMenuNoteRecord.note.priority) {
+                            onUpdateNote(contextMenuNoteRecord.note.id, {
+                              priority: nextPriority,
+                            });
+                          }
+                        }}
+                      >
+                        {NOTE_PRIORITY_DISPLAY_ORDER.map((priorityId) => (
+                          <ContextMenuRadioItem
+                            key={priorityId}
+                            value={priorityId}
+                            closeOnClick
+                            disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                          >
+                            <NotePriorityIcon
+                              priority={priorityId}
+                              className="size-3.5"
+                            />
+                            <span>{NOTE_PRIORITY_META[priorityId].label}</span>
+                          </ContextMenuRadioItem>
+                        ))}
+                        <ContextMenuRadioItem
+                          value="__none__"
+                          closeOnClick
+                          disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                        >
+                          <X className="size-3.5" />
+                          <span>None</span>
+                        </ContextMenuRadioItem>
+                      </ContextMenuRadioGroup>
+                    </ContextMenuSubContent>
+                  )}
+                </ContextMenuSub>
+                <ContextMenuSub>
+                  <ContextMenuSubTrigger
+                    disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                  >
+                    <Calendar className="size-3.5" />
+                    Date
+                  </ContextMenuSubTrigger>
+                  <ContextMenuSubContent className="w-40" data-workspace-context-menu="">
+                    <ContextMenuItem
+                      disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                      onClick={() => {
+                        suppressContextMenuReturnFocusRef.current = true;
+                        handleOpenEditorForNote(contextMenuNoteRecord.note.id, "date");
+                      }}
+                    >
+                      <Calendar className="size-3.5" />
+                      {contextMenuNoteRecord.note.date ? "Edit date…" : "Set date…"}
+                    </ContextMenuItem>
+                    {contextMenuNoteRecord.note.date !== getTodayManilaDate() && (
+                      <ContextMenuItem
+                        disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                        onClick={() =>
+                          onUpdateNote(contextMenuNoteRecord.note.id, {
+                            date: getTodayManilaDate(),
+                          })
+                        }
+                      >
+                        <Calendar className="size-3.5" />
+                        Set to today
+                      </ContextMenuItem>
+                    )}
+                    {contextMenuNoteRecord.note.date !== null && (
+                      <ContextMenuItem
+                        disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                        onClick={() =>
+                          onUpdateNote(contextMenuNoteRecord.note.id, {
+                            date: null,
+                          })
+                        }
+                      >
+                        <X className="size-3.5" />
+                        Clear date
+                      </ContextMenuItem>
+                    )}
                   </ContextMenuSubContent>
                 </ContextMenuSub>
                 <ContextMenuSub>
@@ -2194,8 +2316,9 @@ export function NoteCanvas({
         record={editingRecord}
         provider={provider}
         open={Boolean(editingRecord)}
+        initialFocusField={editingSession?.focusField}
         onOpenChange={(open) => {
-          if (!open) setEditingNoteId(null);
+          if (!open) setEditingSession(null);
         }}
         onUpdate={onUpdateNote}
         onRetry={onRetryNote}

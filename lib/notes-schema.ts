@@ -1,11 +1,12 @@
 import { sql } from "drizzle-orm";
-import { bigint, check, customType, integer, pgEnum, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, check, customType, date, integer, pgEnum, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { types } from "pg";
 
-import { NOTE_COLORS, NOTE_DEFAULTS, NOTE_LIMITS, NOTE_STATUSES } from "./contracts/notes";
+import { NOTE_COLORS, NOTE_DEFAULTS, NOTE_LIMITS, NOTE_PRIORITIES, NOTE_STATUSES } from "./contracts/notes";
 
 export const noteColor = pgEnum("note_color", NOTE_COLORS);
 export const noteStatus = pgEnum("note_status", NOTE_STATUSES);
+export const notePriority = pgEnum("note_priority", NOTE_PRIORITIES);
 
 const parseTimestamp = types.getTypeParser(types.builtins.TIMESTAMPTZ);
 const yearZeroOffset = Date.UTC(2000, 0, 1) - Date.parse("0000-01-01T00:00:00.000Z");
@@ -33,13 +34,17 @@ export const notes = pgTable("notes", {
   title: text().notNull().default(NOTE_DEFAULTS.title),
   content: text().notNull().default(NOTE_DEFAULTS.content),
   color: noteColor().notNull().default(NOTE_DEFAULTS.color),
-  status: noteStatus().notNull().default(NOTE_DEFAULTS.status),
+  status: noteStatus(),
+  priority: notePriority(),
+  // The Drizzle node-postgres adapter returns DATE values as text.
+  date: date({ mode: "string" }),
   x: integer().notNull().default(NOTE_DEFAULTS.x),
   y: integer().notNull().default(NOTE_DEFAULTS.y),
   zIndex: bigint("z_index", { mode: "number" }).notNull(),
   createdAt: noteTimestamp("created_at").notNull().default(sql`now()`),
   updatedAt: noteTimestamp("updated_at").notNull().default(sql`now()`),
 }, (note) => [
+  check("notes_priority_requires_status", sql`${note.priority} is null or ${note.status} is not null`),
   check("notes_title_length", sql`char_length(${note.title}) <= ${sql.raw(String(NOTE_LIMITS.titleLength))}`),
   check("notes_content_length", sql`char_length(${note.content}) <= ${sql.raw(String(NOTE_LIMITS.contentLength))}`),
   check("notes_position_bounds", sql`

@@ -6,6 +6,11 @@ import { Draggable } from "gsap/Draggable";
 import { useGSAP } from "@gsap/react";
 import {
   AlertCircle,
+  Calendar,
+  Check,
+  CircleOff,
+  CirclePlus,
+  Flag,
   GripHorizontal,
   Layers,
   Loader2,
@@ -33,7 +38,11 @@ import {
   WORLD_WIDTH,
   clampNoteToWorldBounds,
 } from "@/lib/canvas-viewport";
-import { formatManilaTimestamp } from "@/lib/notes-client";
+import {
+  formatCalendarDate,
+  formatManilaTimestamp,
+  getTodayManilaDate,
+} from "@/lib/notes-client";
 import {
   getSafeFieldErrorMessage,
   getSafeSaveErrorMessage,
@@ -65,9 +74,13 @@ import {
 } from "@/components/ui/popover";
 import { SaveStatus } from "@/components/shared/save-status";
 import { NoteColorPicker } from "./note-color-picker";
+import { NoteDatePicker } from "./note-date-picker";
+import { NotePriorityIcon } from "./note-priority-icon";
 import { NoteStatusIcon } from "./note-status-icon";
 import {
   NOTE_COLOR_THEMES,
+  NOTE_PRIORITY_DISPLAY_ORDER,
+  NOTE_PRIORITY_META,
   NOTE_STATUS_META,
   nextNoteStatus,
 } from "./note-theme";
@@ -90,7 +103,7 @@ export interface StickyNoteProps {
   onMoveEnd: (id: string, x: number, y: number) => void;
   onBringToFront: (id: string) => void;
   onRetry: (id: string) => void;
-  onOpenEditor: (id: string) => void;
+  onOpenEditor: (id: string, focusField?: "title" | "date" | "priority") => void;
   onRequestDelete?: (id: string) => void;
   onRetryDelete?: (id: string) => void;
   onDismissDeleteError?: (id: string) => void;
@@ -135,7 +148,13 @@ export function StickyNote({
   const { note, syncStatus, error, deleteStatus, deleteError } = record;
   const isDeleting = deleteStatus === "deleting";
   const theme = NOTE_COLOR_THEMES[note.color];
-  const statusMeta = NOTE_STATUS_META[note.status];
+  const statusMeta = note.status !== null ? NOTE_STATUS_META[note.status] : null;
+  const priorityMeta =
+    note.status !== null && note.priority !== null
+      ? NOTE_PRIORITY_META[note.priority]
+      : null;
+  const formattedDate = note.date !== null ? formatCalendarDate(note.date) : "";
+  const [datePopoverOpen, setDatePopoverOpen] = React.useState(false);
 
   // Outer cardRef owns ONLY x/y positioning (Draggable + canonical sync).
   // Inner innerRef owns decorative entrance & drag-lift scale animations so
@@ -279,10 +298,13 @@ export function StickyNote({
     };
   }, [flushPendingDrafts]);
 
-  const openEditorWithFlush = React.useCallback(() => {
-    flushPendingDrafts();
-    onOpenEditor(latestNoteRef.current.id);
-  }, [flushPendingDrafts, onOpenEditor]);
+  const openEditorWithFlush = React.useCallback(
+    (focusField?: "title" | "date" | "priority") => {
+      flushPendingDrafts();
+      onOpenEditor(latestNoteRef.current.id, focusField);
+    },
+    [flushPendingDrafts, onOpenEditor]
+  );
 
   // Subtle entrance animation on inner wrapper (mount only, respects prefers-reduced-motion)
   useGSAP(
@@ -334,6 +356,7 @@ export function StickyNote({
         trigger: handleRef.current,
         dragClickables: false,
         allowContextMenu: true,
+        zIndexBoost: false,
         minimumMovement: 1,
         clickableTest: (element: Element) => {
           return isClickableHeaderTarget(element);
@@ -667,7 +690,10 @@ export function StickyNote({
       ? getSafeFieldErrorMessage("content", error, contentDraft)
       : null;
 
-  const fieldCorrectionMessage = titleFieldError ?? contentFieldError ?? null;
+  const priorityFieldError = getSafeFieldErrorMessage("priority", error);
+  const dateFieldError = getSafeFieldErrorMessage("date", error);
+  const fieldCorrectionMessage =
+    titleFieldError ?? contentFieldError ?? priorityFieldError ?? dateFieldError ?? null;
 
   const draftPendingStatus: InlineDraftStatus = isDeleting
     ? "idle"
@@ -709,6 +735,9 @@ export function StickyNote({
       ref={cardRef}
       data-note-id={note.id}
       data-note-color={note.color}
+      data-note-has-status={note.status !== null ? "true" : "false"}
+      data-note-priority={priorityMeta?.id}
+      data-note-date={note.date ?? undefined}
       data-dragging={isDragging ? "true" : "false"}
       data-delete-status={deleteStatus}
       aria-label={note.title.trim() ? `Note: ${note.title}` : "Untitled note"}
@@ -790,27 +819,53 @@ export function StickyNote({
               <GripHorizontal className="size-3.5" aria-hidden="true" />
             </button>
 
-            <button
-              type="button"
-              data-clickable="true"
-              data-note-status={note.status}
-              disabled={isDeleting}
-              onClick={(e) => {
-                e.stopPropagation();
-                onUpdate(note.id, { status: nextNoteStatus(note.status) });
-              }}
-              title={`Status: ${statusMeta.label}. Click to cycle status.`}
-              aria-label={`Status: ${statusMeta.label}. Activate to change status.`}
-              className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors hover:bg-black/8 active:bg-black/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
-              style={{ color: theme.inkVar }}
-            >
-              <NoteStatusIcon
-                status={note.status}
-                className="size-3.5"
-                checkColor={theme.headerVar}
-              />
-              <span>{statusMeta.label}</span>
-            </button>
+            {note.status !== null && statusMeta ? (
+              <button
+                type="button"
+                data-clickable="true"
+                data-note-status={note.status}
+                disabled={isDeleting}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (note.status !== null) {
+                    onUpdate(note.id, { status: nextNoteStatus(note.status) });
+                  }
+                }}
+                title={`Status: ${statusMeta.label}. Click to cycle status.`}
+                aria-label={`Status: ${statusMeta.label}. Activate to change status.`}
+                className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors hover:bg-black/8 active:bg-black/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
+                style={{ color: theme.inkVar }}
+              >
+                <NoteStatusIcon
+                  status={note.status}
+                  className="size-3.5"
+                  checkColor={theme.headerVar}
+                />
+                <span>{statusMeta.label}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-clickable="true"
+                data-testid="note-add-status-chip"
+                disabled={isDeleting}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onUpdate(note.id, { status: "todo" });
+                }}
+                title="Add task status"
+                aria-label="Add task status"
+                className="inline-flex items-center gap-1 rounded-md border border-dashed border-black/22 bg-transparent px-1.5 py-0.5 text-[11px] font-medium leading-tight transition-colors hover:border-black/32 hover:bg-black/[0.06] active:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
+                style={{ color: theme.mutedVar }}
+              >
+                <CirclePlus
+                  className="size-3 shrink-0"
+                  strokeWidth={1.6}
+                  aria-hidden="true"
+                />
+                <span>Add status</span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
@@ -876,9 +931,9 @@ export function StickyNote({
               >
                 <MoreHorizontal className="size-3.5" aria-hidden="true" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuContent align="end" className="w-48">
                 <DropdownMenuGroup>
-                  <DropdownMenuItem onClick={openEditorWithFlush} disabled={isDeleting}>
+                  <DropdownMenuItem onClick={() => openEditorWithFlush()} disabled={isDeleting}>
                     <Pencil className="size-3.5" />
                     Edit note
                   </DropdownMenuItem>
@@ -915,6 +970,81 @@ export function StickyNote({
                       )}
                     </DropdownMenuItem>
                   ))}
+                  {note.status !== null && (
+                    <DropdownMenuItem
+                      disabled={isDeleting}
+                      onClick={() => onUpdate(note.id, { status: null })}
+                    >
+                      <CircleOff className="size-3.5" />
+                      <span className="flex-1">Remove task status</span>
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuGroup>
+                {note.status !== null && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>Priority</DropdownMenuLabel>
+                      {NOTE_PRIORITY_DISPLAY_ORDER.map((priorityId) => (
+                        <DropdownMenuItem
+                          key={priorityId}
+                          disabled={isDeleting}
+                          onClick={() => {
+                            if (priorityId !== note.priority) {
+                              onUpdate(note.id, { priority: priorityId });
+                            }
+                          }}
+                        >
+                          <NotePriorityIcon
+                            priority={priorityId}
+                            className="size-3.5"
+                          />
+                          <span className="flex-1">{NOTE_PRIORITY_META[priorityId].label}</span>
+                          {note.priority === priorityId && (
+                            <span className="text-xs text-muted-foreground">Active</span>
+                          )}
+                        </DropdownMenuItem>
+                      ))}
+                      {note.priority !== null && (
+                        <DropdownMenuItem
+                          disabled={isDeleting}
+                          onClick={() => onUpdate(note.id, { priority: null })}
+                        >
+                          <X className="size-3.5" />
+                          <span className="flex-1">Clear priority</span>
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuGroup>
+                  </>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>Date</DropdownMenuLabel>
+                  <DropdownMenuItem
+                    disabled={isDeleting}
+                    onClick={() => openEditorWithFlush("date")}
+                  >
+                    <Calendar className="size-3.5" />
+                    <span className="flex-1">{note.date ? "Edit date…" : "Set date…"}</span>
+                  </DropdownMenuItem>
+                  {note.date !== getTodayManilaDate() && (
+                    <DropdownMenuItem
+                      disabled={isDeleting}
+                      onClick={() => onUpdate(note.id, { date: getTodayManilaDate() })}
+                    >
+                      <Calendar className="size-3.5" />
+                      <span className="flex-1">Set to today</span>
+                    </DropdownMenuItem>
+                  )}
+                  {note.date !== null && (
+                    <DropdownMenuItem
+                      disabled={isDeleting}
+                      onClick={() => onUpdate(note.id, { date: null })}
+                    >
+                      <X className="size-3.5" />
+                      <span className="flex-1">Clear date</span>
+                    </DropdownMenuItem>
+                  )}
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
                 <DropdownMenuGroup>
@@ -1014,6 +1144,164 @@ export function StickyNote({
               } as React.CSSProperties
             }
           />
+
+          <div
+            data-testid="note-metadata-chips"
+            data-clickable="true"
+            className="flex flex-wrap items-center gap-1.5 pt-0.5"
+          >
+            {note.status !== null && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    priorityMeta ? (
+                      <button
+                        type="button"
+                        data-clickable="true"
+                        data-testid="note-priority-badge"
+                        data-priority={priorityMeta.id}
+                        disabled={isDeleting}
+                        onClick={(e) => e.stopPropagation()}
+                        title={`Priority: ${priorityMeta.label}. Click to change priority.`}
+                        aria-label={`Priority: ${priorityMeta.label}. Activate to change priority.`}
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] leading-tight transition-colors hover:bg-black/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50",
+                          priorityMeta.cardChipClassName
+                        )}
+                        style={{
+                          color:
+                            priorityMeta.tone === "muted"
+                              ? theme.mutedVar
+                              : theme.inkVar,
+                        }}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        data-clickable="true"
+                        data-testid="note-add-priority-chip"
+                        disabled={isDeleting}
+                        onClick={(e) => e.stopPropagation()}
+                        title="Add priority"
+                        aria-label="Add priority"
+                        className="inline-flex items-center gap-1 rounded-md border border-dashed border-black/22 bg-transparent px-1.5 py-0.5 text-[11px] font-medium leading-tight transition-colors hover:border-black/32 hover:bg-black/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
+                        style={{ color: theme.mutedVar }}
+                      />
+                    )
+                  }
+                >
+                  {priorityMeta ? (
+                    <>
+                      <NotePriorityIcon priority={priorityMeta.id} className="size-3" />
+                      <span>{priorityMeta.label}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Flag
+                        className="size-3 shrink-0"
+                        strokeWidth={1.6}
+                        aria-hidden="true"
+                      />
+                      <span>Add priority</span>
+                    </>
+                  )}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="start"
+                  className="w-40"
+                  data-testid="note-priority-menu"
+                  onClick={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  <DropdownMenuGroup>
+                    {NOTE_PRIORITY_DISPLAY_ORDER.map((priorityId) => (
+                      <DropdownMenuItem
+                        key={priorityId}
+                        disabled={isDeleting}
+                        onClick={() => {
+                          if (priorityId !== note.priority) {
+                            onUpdate(note.id, { priority: priorityId });
+                          }
+                        }}
+                      >
+                        <NotePriorityIcon
+                          priority={priorityId}
+                          className="size-3.5"
+                        />
+                        <span className="flex-1">
+                          {NOTE_PRIORITY_META[priorityId].label}
+                        </span>
+                        {note.priority === priorityId && (
+                          <Check
+                            className="size-3.5 text-muted-foreground"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuGroup>
+                  {note.priority !== null && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuGroup>
+                        <DropdownMenuItem
+                          disabled={isDeleting}
+                          onClick={() => onUpdate(note.id, { priority: null })}
+                        >
+                          <X className="size-3.5" />
+                          <span>Clear priority</span>
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+
+            <NoteDatePicker
+              value={note.date}
+              onChange={(nextDate) => {
+                if (nextDate !== note.date) {
+                  onUpdate(note.id, { date: nextDate });
+                }
+              }}
+              disabled={isDeleting}
+              align="start"
+              open={datePopoverOpen}
+              onOpenChange={setDatePopoverOpen}
+              trigger={
+                formattedDate && note.date ? (
+                  <button
+                    type="button"
+                    data-clickable="true"
+                    data-testid="note-date-badge"
+                    data-date={note.date}
+                    disabled={isDeleting}
+                    onClick={(e) => e.stopPropagation()}
+                    title={`Date: ${formattedDate}. Click to edit date.`}
+                    aria-label={`Date: ${formattedDate}. Activate to edit date.`}
+                    className="inline-flex items-center gap-1 rounded-md border border-black/16 bg-black/[0.05] px-1.5 py-0.5 text-[11px] font-medium leading-tight transition-colors hover:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
+                    style={{ color: theme.inkVar }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    data-clickable="true"
+                    data-testid="note-add-date-chip"
+                    disabled={isDeleting}
+                    onClick={(e) => e.stopPropagation()}
+                    title="Add date"
+                    aria-label="Add date"
+                    className="inline-flex items-center gap-1 rounded-md border border-dashed border-black/22 bg-transparent px-1.5 py-0.5 text-[11px] font-medium leading-tight transition-colors hover:border-black/32 hover:bg-black/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
+                    style={{ color: theme.mutedVar }}
+                  />
+                )
+              }
+            >
+              <Calendar className="size-3 shrink-0" aria-hidden="true" />
+              <span>{formattedDate || "Add date"}</span>
+            </NoteDatePicker>
+          </div>
 
           {deleteStatus === "error" && (
             <div

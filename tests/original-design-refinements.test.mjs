@@ -213,7 +213,8 @@ test("workspace: placeholder, footer, in-progress dot contrast, inner radii, men
       await page.getByRole("button", { name: `New ${color} note` }).click();
       const card = page.locator(`article[data-note-color="${color}"]`).first();
       await card.waitFor();
-      await card.locator('button[aria-label^="Status:"]').click();
+      await card.getByRole("button", { name: "More note actions" }).click();
+      await page.locator('[data-slot="dropdown-menu-content"]').getByRole("menuitem", { name: /In progress/ }).click();
       await card.getByText("In progress").waitFor();
       await card.getByText("Saved", { exact: true }).waitFor();
     }

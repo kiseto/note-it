@@ -4,7 +4,7 @@ import test from "node:test";
 import { NOTES_BACKUP_MAX_BYTES } from "../lib/contracts/notes-backup.ts";
 import { analyzeBackup, makeBackupExport, parseBackupBytes } from "../lib/notes-backup-validation.ts";
 import { createHttpNotesBackup, createNotesBackupService } from "../lib/notes-backup.ts";
-import { backupBytes, backupFile, backupNote } from "./notes-backup-contract.mjs";
+import { backupBytes, backupFile, backupNote, legacyBackupFile } from "./notes-backup-contract.mjs";
 
 const a = backupNote(10);
 const b = backupNote(11);
@@ -15,12 +15,17 @@ test("backup validation rejects malformed UTF-8 and JSON and distinguishes docum
     [raw("{"), "INVALID_BACKUP"],
     [raw("\ufeff{}"), "INVALID_BACKUP"],
     [Uint8Array.of(0xc3, 0x28).buffer, "INVALID_BACKUP"],
-    [backupBytes({ ...backupFile([]), version: 2 }), "UNSUPPORTED_VERSION"],
+    [backupBytes({ ...backupFile([]), version: 3 }), "UNSUPPORTED_VERSION"],
     [backupBytes({ ...backupFile([]), version: "1" }), "INVALID_BACKUP"],
     [backupBytes({ ...backupFile([]), other: [] }), "INVALID_BACKUP"],
     [backupBytes({ format: "note-it-backup", version: 1 }), "INVALID_BACKUP"],
     [backupBytes(backupFile([{ ...a, updatedAt: undefined }])), "INVALID_BACKUP"],
     [backupBytes(backupFile([{ ...a, other: 0 }])), "INVALID_BACKUP"],
+    [backupBytes(backupFile([{ ...a, priority: undefined }])), "INVALID_BACKUP"],
+    [backupBytes(backupFile([{ ...a, date: undefined }])), "INVALID_BACKUP"],
+    [backupBytes(backupFile([{ ...a, status: undefined }])), "INVALID_BACKUP"],
+    [backupBytes(backupFile([{ ...a, status: null, priority: "high" }])), "INVALID_BACKUP"],
+    [backupBytes(backupFile([{ ...a, date: "2026-02-29" }])), "INVALID_BACKUP"],
     [backupBytes(backupFile([{ ...a, title: "a\0b" }])), "INVALID_BACKUP"],
     [backupBytes(backupFile([{ ...a, content: "\ud800" }])), "INVALID_BACKUP"],
     [backupBytes(backupFile([{ ...a, title: "🎵".repeat(121) }])), "INVALID_BACKUP"],
@@ -44,8 +49,32 @@ test("backup validation rejects malformed UTF-8 and JSON and distinguishes docum
   assert.deepEqual(parseBackupBytes(backupBytes(backupFile([edge]))), backupFile([edge]));
 });
 
+test("legacy records accept only v1 fields and normalize to v2 without losing task status", () => {
+  const notes = ["todo", "in_progress", "done"].map((status, index) => backupNote(index, { status }));
+  const legacy = legacyBackupFile(notes);
+  const parsed = parseBackupBytes(backupBytes(legacy));
+  assert.deepEqual(parsed, backupFile(notes));
+  assert.equal(analyzeBackup(parsed.notes, notes, new Set()).preview.unchanged, notes.length);
+  for (const changed of [
+    { priority: "medium" }, { date: "2024-02-29" }, { status: null },
+  ]) {
+    const stored = [{ ...notes[0], ...changed }, ...notes.slice(1)];
+    const { preview } = analyzeBackup(parsed.notes, stored, new Set());
+    assert.equal(preview.unchanged, 2);
+    assert.deepEqual(preview.conflicts, [{ type: "id", id: notes[0].id }]);
+  }
+  for (const fields of [{ priority: null }, { date: null }, { other: 0 }, { status: null }, { status: undefined }]) {
+    const invalid = { ...legacy, notes: [{ ...legacy.notes[0], ...fields }] };
+    assert.throws(() => parseBackupBytes(backupBytes(invalid)), { code: "INVALID_BACKUP" });
+  }
+});
+
 test("confirmed export rejects invalid existing records and compact UTF-8 over the byte limit", () => {
-  assert.deepEqual(makeBackupExport([b, a]), backupFile([a, b]));
+  const plain = { ...a, status: null, date: "2024-02-29" };
+  const task = { ...b, priority: "high", date: "0001-01-01" };
+  assert.deepEqual(makeBackupExport([task, plain]), backupFile([plain, task]));
+  assert.deepEqual(parseBackupBytes(backupBytes(backupFile([plain, task]))), backupFile([plain, task]));
+  assert.throws(() => makeBackupExport([{ ...plain, priority: "low" }]), { code: "INTERNAL_ERROR" });
   assert.throws(() => makeBackupExport([{ ...a, zIndex: Number.MAX_SAFE_INTEGER + 1 }]), { code: "INTERNAL_ERROR" });
   const largeText = "🎵".repeat(10000);
   const rows = Array.from({ length: 420 }, (_, i) => backupNote(i, { content: largeText }));
@@ -54,7 +83,8 @@ test("confirmed export rejects invalid existing records and compact UTF-8 over t
 
 test("conflict comparison checks every persisted field after ID normalization", () => {
   for (const patch of [
-    { title: "Other" }, { content: "" }, { color: "peach" }, { status: "todo" }, { x: 0 }, { y: 1 },
+    { title: "Other" }, { content: "" }, { color: "peach" }, { status: "todo" },
+    { priority: "low" }, { date: "2024-02-29" }, { x: 0 }, { y: 1 },
     { zIndex: b.zIndex }, { createdAt: a.updatedAt }, { updatedAt: a.createdAt },
   ]) {
     const { preview } = analyzeBackup([{ ...a, ...patch }], [a, b], new Set());
@@ -64,7 +94,7 @@ test("conflict comparison checks every persisted field after ID normalization", 
 });
 
 test("backup HTTP sends original bytes and rejects false confirmation responses", async () => {
-  const bytes = raw(JSON.stringify(backupFile([a]), null, 2));
+  const bytes = raw(JSON.stringify(legacyBackupFile([a]), null, 2));
   const client = (body, status = 200) => createHttpNotesBackup(async (path, init) => {
     assert.equal(init.cache, "no-store");
     if (init.method === "POST") {
@@ -74,6 +104,7 @@ test("backup HTTP sends original bytes and rejects false confirmation responses"
     return new Response(JSON.stringify(body), { status });
   });
   await assert.rejects(client({ data: backupFile([b, a]) }).exportBackup(), { code: "INTERNAL_ERROR" });
+  await assert.rejects(client({ data: legacyBackupFile([a]) }).exportBackup(), { code: "INTERNAL_ERROR" });
   await assert.rejects(client({ data: backupFile([{ ...a, id: a.id.toUpperCase() }]) }).exportBackup(), { code: "INTERNAL_ERROR" });
   await assert.rejects(client({ data: backupFile([a]) }, 201).exportBackup(), { code: "INTERNAL_ERROR" });
   await assert.rejects(client({ data: { total: 2, added: 2, unchanged: 0, conflicts: [] } }).previewBackup(bytes), { code: "INTERNAL_ERROR" });

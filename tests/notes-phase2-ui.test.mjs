@@ -205,6 +205,12 @@ test("workspace: unified status icons across all 4 colors x 3 statuses, menus, e
       await card.getByRole("textbox", { name: "Note title" }).fill(`Palette ${color}`);
       await card.getByRole("textbox", { name: "Note title" }).blur();
       await card.getByText("Saved", { exact: true }).waitFor();
+      // New notes start as plain notes without a status button in the header
+      assert.equal(await card.locator('button[aria-label^="Status:"]').count(), 0);
+      await card.getByRole("button", { name: "More note actions" }).click();
+      await page.locator('[data-slot="dropdown-menu-content"]').getByRole("menuitem", { name: /To do/ }).click();
+      await card.locator('button[data-note-status="todo"]').waitFor();
+      await card.getByText("Saved", { exact: true }).waitFor();
       await verifyAllStatusesOnCard(card, "Canvas", color);
     }
 
@@ -246,33 +252,25 @@ test("workspace: unified status icons across all 4 colors x 3 statuses, menus, e
     await noteMenu.waitFor({ state: "hidden" });
     await lavender.getByText("Saved", { exact: true }).waitFor();
 
-    // Verify NoteEditorDialog status radiogroup icons & Done selection
+    // Verify NoteEditorDialog status dropdown icons & Done selection
     await lavender.getByRole("button", { name: "Edit note details and position" }).click();
     const editor = page.getByRole("dialog", { name: "Edit note" });
     await editor.waitFor();
+    const statusTrigger = editor.getByTestId("editor-status-trigger");
+    await statusTrigger.click();
+    const editorStatusMenu = page.getByTestId("editor-status-menu");
+    await editorStatusMenu.waitFor();
     assert.deepEqual(
-      await editor.locator("svg[data-status-icon]").evaluateAll((els) => els.map((e) => e.getAttribute("data-status-icon"))),
+      await editorStatusMenu.locator("svg[data-status-icon]").evaluateAll((els) => els.map((e) => e.getAttribute("data-status-icon"))),
       ["todo", "in_progress", "done"],
     );
-    const statusChoices = editor.getByRole("radiogroup", { name: "Note status" });
-    const doneChoice = statusChoices.getByRole("radio", { name: "Done" });
-    await doneChoice.click();
-    await editor.getByRole("heading", { name: "Edit note" }).hover();
-    assert.equal(await doneChoice.getAttribute("aria-checked"), "true");
-    await page.waitForFunction(
-      (el) => getComputedStyle(el).backgroundColor === "rgba(0, 0, 0, 0)",
-      await doneChoice.elementHandle(),
+    await editorStatusMenu.getByRole("menuitem", { name: "Done" }).click();
+    await editorStatusMenu.waitFor({ state: "hidden" });
+    assert.equal(
+      await statusTrigger.locator("svg[data-status-icon]").getAttribute("data-status-icon"),
+      "done",
     );
-    for (const radio of await statusChoices.getByRole("radio").all()) {
-      const restingStyle = await radio.evaluate((el) => ({
-        background: getComputedStyle(el).backgroundColor,
-        border: getComputedStyle(el).borderTopColor,
-        labelDecoration: getComputedStyle(el.querySelector("span")).textDecorationLine,
-      }));
-      assert.equal(restingStyle.background, "rgba(0, 0, 0, 0)");
-      assert.equal(restingStyle.border, "rgba(0, 0, 0, 0)");
-      assert.equal(restingStyle.labelDecoration, (await radio.getAttribute("aria-checked")) === "true" ? "underline" : "none");
-    }
+    assert.match((await statusTrigger.textContent()) ?? "", /Done/);
     await editor.getByRole("button", { name: "Close" }).first().click();
     await editor.waitFor({ state: "hidden" });
     await lavender.getByText("Saved", { exact: true }).waitFor();

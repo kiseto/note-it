@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import {
+  isValidNoteDate,
   NOTE_ERROR_CODES,
   type CreateNoteRequest,
   type NoteDTO,
@@ -258,4 +259,67 @@ export function formatManilaTimestamp(isoString: string): string {
   } catch {
     return date.toISOString().slice(0, 16).replace("T", " ");
   }
+}
+
+const SHORT_MONTH_NAMES = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+/**
+ * Format a canonical YYYY-MM-DD calendar date for display without timezone shift.
+ * Always pins formatting to UTC so local timezone offsets can never shift the calendar day.
+ */
+export function formatCalendarDate(isoDate: string): string {
+  if (!isValidNoteDate(isoDate)) {
+    return "";
+  }
+  const year = Number(isoDate.slice(0, 4));
+  const month = Number(isoDate.slice(5, 7));
+  const day = Number(isoDate.slice(8, 10));
+  const utcDate = new Date(0);
+  utcDate.setUTCFullYear(year, month - 1, day);
+  utcDate.setUTCHours(0, 0, 0, 0);
+
+  try {
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: "UTC",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    }).format(utcDate);
+  } catch {
+    return `${SHORT_MONTH_NAMES[month - 1]} ${day}, ${year}`;
+  }
+}
+
+/** Return today's canonical YYYY-MM-DD calendar date in Asia/Manila time. */
+export function getTodayManilaDate(now: Date = new Date()): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Manila",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(now);
+    const year = parts.find((part) => part.type === "year")?.value;
+    const month = parts.find((part) => part.type === "month")?.value;
+    const day = parts.find((part) => part.type === "day")?.value;
+    if (year && month && day) {
+      return `${year}-${month}-${day}`;
+    }
+  } catch {
+    // Fall back to UTC ISO calendar date if Intl timezone data is unavailable
+  }
+  return now.toISOString().slice(0, 10);
 }
