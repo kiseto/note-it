@@ -425,7 +425,212 @@ export default function DocsPage() {
             </div>
           </section>
 
-          {/* 4. Canvas & List views */}
+          {/* 4. Search, tags & filters */}
+          <section aria-labelledby="search-and-filters" className="space-y-5">
+            <SectionHeading id="search-and-filters">
+              Search, tags &amp; filters
+            </SectionHeading>
+            <p>
+              Use the search bar and{" "}
+              <strong className="font-medium text-[var(--pub-fg)]">
+                Filters
+              </strong>{" "}
+              panel in the top workspace bar to narrow your board in real time.
+              Press <KeyCap>/</KeyCap> or{" "}
+              <span className="inline-flex items-center gap-1">
+                <KeyCap>Ctrl</KeyCap>/<KeyCap>Cmd</KeyCap>+<KeyCap>K</KeyCap>
+              </span>{" "}
+              outside text inputs to jump straight to search. Filtering runs
+              completely client-side and never deletes notes or changes their
+              saved canvas coordinates.
+            </p>
+
+            <div className="space-y-2">
+              <h3 className="text-base font-semibold text-[var(--pub-fg)]">
+                Inline hashtags
+              </h3>
+              <ul className="list-disc space-y-1.5 pl-5">
+                <li>
+                  Type <InlineCode>#tag</InlineCode> at the start of a line,
+                  after whitespace, or after <InlineCode>(</InlineCode> or{" "}
+                  <InlineCode>[</InlineCode> in a note&apos;s body (starting
+                  with a letter, up to 32 letters, numbers,{" "}
+                  <InlineCode>_</InlineCode>, or <InlineCode>-</InlineCode>,
+                  case-insensitive). As you type <InlineCode>#</InlineCode>,
+                  existing workspace tags appear as quick suggestions you can
+                  accept with <KeyCap>Enter</KeyCap>, <KeyCap>Tab</KeyCap>, or
+                  click.
+                </li>
+                <li>
+                  Hashtags inside inline code (<InlineCode>`#code`</InlineCode>
+                  ), fenced code blocks (<InlineCode>```</InlineCode> or{" "}
+                  <InlineCode>~~~</InlineCode>), URL fragments (
+                  <InlineCode>https://example.com#anchor</InlineCode>),
+                  mid-word hashes (<InlineCode>foo#bar</InlineCode>), pure
+                  numeric tokens (<InlineCode>#123</InlineCode>), and 6- or
+                  8-digit CSS hex colors (<InlineCode>#151619</InlineCode>,{" "}
+                  <InlineCode>#aabbcc</InlineCode>,{" "}
+                  <InlineCode>#ff00aa88</InlineCode>) are automatically ignored.
+                </li>
+                <li>
+                  Extracted tags appear as clickable links on each note card.
+                  Clicking any <InlineCode>#tag</InlineCode> chip toggles{" "}
+                  <InlineCode>tag:#name</InlineCode> in the search bar
+                  immediately.
+                </li>
+              </ul>
+            </div>
+
+            <div className="space-y-2.5">
+              <h3 className="text-base font-semibold text-[var(--pub-fg)]">
+                Search syntax &amp; operators
+              </h3>
+              <div
+                className="overflow-x-auto rounded-xl border"
+                style={{ borderColor: "var(--pub-border)" }}
+              >
+                <table className="w-full min-w-[460px] border-collapse text-left text-xs sm:text-sm">
+                  <thead>
+                    <tr
+                      className="border-b"
+                      style={{
+                        backgroundColor: "var(--pub-surface)",
+                        borderColor: "var(--pub-border)",
+                      }}
+                    >
+                      <th className="px-4 py-2.5 font-semibold text-[var(--pub-fg)]">
+                        Query
+                      </th>
+                      <th className="px-4 py-2.5 font-semibold text-[var(--pub-fg)]">
+                        Matches
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody
+                    className="divide-y"
+                    style={{ borderColor: "var(--pub-border)" }}
+                  >
+                    {[
+                      {
+                        syntax: <InlineCode>keyword</InlineCode>,
+                        meaning:
+                          "Case-insensitive match in note title, body, or extracted tags",
+                      },
+                      {
+                        syntax: <InlineCode>&quot;exact phrase&quot;</InlineCode>,
+                        meaning:
+                          "Exact phrase match in note title or body",
+                      },
+                      {
+                        syntax: <InlineCode>tag:#development</InlineCode>,
+                        meaning:
+                          "Notes containing that hashtag (tag:development also works)",
+                      },
+                      {
+                        syntax: (
+                          <span className="inline-flex flex-wrap gap-1">
+                            <InlineCode>status:todo</InlineCode>{" "}
+                            <InlineCode>status:in_progress</InlineCode>{" "}
+                            <InlineCode>status:done</InlineCode>{" "}
+                            <InlineCode>status:none</InlineCode>
+                          </span>
+                        ),
+                        meaning:
+                          "Notes with a specific task status, or plain notes with no status",
+                      },
+                      {
+                        syntax: (
+                          <span className="inline-flex flex-wrap gap-1">
+                            <InlineCode>color:yellow</InlineCode>{" "}
+                            <InlineCode>peach</InlineCode>{" "}
+                            <InlineCode>sage</InlineCode>{" "}
+                            <InlineCode>lavender</InlineCode>
+                          </span>
+                        ),
+                        meaning: "Notes using one of the four pastel surfaces",
+                      },
+                      {
+                        syntax: (
+                          <span className="inline-flex flex-wrap gap-1">
+                            <InlineCode>priority:high</InlineCode>{" "}
+                            <InlineCode>medium</InlineCode>{" "}
+                            <InlineCode>low</InlineCode>{" "}
+                            <InlineCode>none</InlineCode>
+                          </span>
+                        ),
+                        meaning:
+                          "Task notes by priority, or notes with no priority set",
+                      },
+                      {
+                        syntax: (
+                          <span className="inline-flex flex-wrap gap-1">
+                            <InlineCode>date:2026-12-06</InlineCode>{" "}
+                            <InlineCode>date:2026-12-01..2026-12-31</InlineCode>{" "}
+                            <InlineCode>date:none</InlineCode>
+                          </span>
+                        ),
+                        meaning:
+                          "Exact calendar date, inclusive date range, or notes without a date",
+                      },
+                    ].map((row, idx) => (
+                      <tr
+                        key={idx}
+                        style={{ borderColor: "var(--pub-border)" }}
+                      >
+                        <td className="px-4 py-2.5 align-top">{row.syntax}</td>
+                        <td className="px-4 py-2.5 align-top">{row.meaning}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-base font-semibold text-[var(--pub-fg)]">
+                Combining filters &amp; the Filters panel
+              </h3>
+              <ul className="list-disc space-y-1.5 pl-5">
+                <li>
+                  <strong className="font-medium text-[var(--pub-fg)]">
+                    OR within a category, AND across categories:
+                  </strong>{" "}
+                  Multiple filters of the same kind widen results—for example,{" "}
+                  <InlineCode>tag:#website tag:#dev</InlineCode> matches notes
+                  with <InlineCode>#website</InlineCode> or{" "}
+                  <InlineCode>#dev</InlineCode>. Combining different categories
+                  or keywords narrows results—for example,{" "}
+                  <InlineCode>
+                    tag:#website priority:high &quot;landing page&quot;
+                  </InlineCode>{" "}
+                  requires all three.
+                </li>
+                <li>
+                  <strong className="font-medium text-[var(--pub-fg)]">
+                    Two-way Filters panel:
+                  </strong>{" "}
+                  Open the Filters button beside the search bar to browse{" "}
+                  <InlineCode>Tags</InlineCode>, <InlineCode>Status</InlineCode>
+                  , <InlineCode>Color</InlineCode>,{" "}
+                  <InlineCode>Priority</InlineCode>, and{" "}
+                  <InlineCode>Date</InlineCode> (including a visual calendar
+                  range picker). Toggling checkboxes updates the search bar
+                  while preserving any typed keywords or phrases, and typing
+                  operators updates the panel checkboxes automatically.
+                </li>
+                <li>
+                  Active filters persist when switching between Canvas and List
+                  views, update the header counter to{" "}
+                  <InlineCode>M of N notes</InlineCode>, scope off-screen alerts
+                  to matching notes, and offer a one-click{" "}
+                  <InlineCode>Clear all</InlineCode> button whenever no notes
+                  match.
+                </li>
+              </ul>
+            </div>
+          </section>
+
+          {/* 5. Canvas & List views */}
           <section aria-labelledby="canvas-and-list" className="space-y-4">
             <SectionHeading id="canvas-and-list">
               Canvas &amp; List views

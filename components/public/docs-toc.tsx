@@ -9,6 +9,7 @@ export const DOCS_SECTIONS: readonly DocsSectionLink[] = [
   { id: "overview", label: "What Note It! is" },
   { id: "getting-started", label: "Getting started" },
   { id: "notes", label: "Creating, editing & deleting" },
+  { id: "search-and-filters", label: "Search, tags & filters" },
   { id: "canvas-and-list", label: "Canvas & List views" },
   { id: "navigation-and-menus", label: "Pan, zoom & context menus" },
   { id: "controls", label: "Keyboard & mobile controls" },

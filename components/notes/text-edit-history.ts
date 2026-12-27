@@ -187,7 +187,13 @@ export function computePasteSnapshot(
 export function applyEditableValueChange(
   el: EditableTextElement,
   next: TextEditSnapshot,
-  inputType: "historyUndo" | "historyRedo" | "deleteByCut" | "insertFromPaste" | "insertText",
+  inputType:
+    | "historyUndo"
+    | "historyRedo"
+    | "deleteByCut"
+    | "insertFromPaste"
+    | "insertText"
+    | "insertReplacementText",
   data: string | null = null
 ): void {
   const proto =
@@ -215,6 +221,37 @@ export function applyEditableValueChange(
     event = new Event("input", { bubbles: true, composed: true });
   }
   el.dispatchEvent(event);
+}
+
+/**
+ * Apply a programmatic discrete replacement (such as hashtag autocomplete) through
+ * non-cancelable `beforeinput` + `input` events so `TextEditContextMenu`'s
+ * `FieldHistoryManager` records an undoable/redoable history entry and React
+ * controlled inputs stay in sync.
+ */
+export function applyDiscreteEditableValueChange(
+  el: EditableTextElement,
+  next: TextEditSnapshot,
+  data: string | null = null
+): void {
+  let beforeEvent: Event;
+  try {
+    beforeEvent = new InputEvent("beforeinput", {
+      bubbles: true,
+      composed: true,
+      cancelable: false,
+      inputType: "insertReplacementText",
+      data,
+    });
+  } catch {
+    beforeEvent = new Event("beforeinput", {
+      bubbles: true,
+      composed: true,
+      cancelable: false,
+    });
+  }
+  el.dispatchEvent(beforeEvent);
+  applyEditableValueChange(el, next, "insertReplacementText", data);
 }
 
 function classifyInputType(

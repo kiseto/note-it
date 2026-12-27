@@ -25,6 +25,8 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
+  SearchX,
   Settings,
   Sun,
   Tag,
@@ -123,6 +125,14 @@ import {
   subscribeOffscreenAlertsEnabled,
   writeOffscreenAlertsEnabled,
 } from "@/lib/workspace-preferences";
+import {
+  clearAllFilters,
+  collectWorkspaceTags,
+  filterNotes,
+  hasActiveSearchOrFilters,
+  parseNoteSearchQuery,
+  toggleFilterToken,
+} from "@/lib/note-search";
 import { getTodayManilaDate } from "@/lib/notes-client";
 import {
   formatAggregateSaveErrorMessage,
@@ -137,6 +147,8 @@ import { NoteDeleteDialog } from "./note-delete-dialog";
 import { NoteEditorDialog } from "./note-editor-dialog";
 import { TextEditContextMenu } from "./text-edit-context-menu";
 import { WorkspaceBrandLogo } from "./workspace-brand-logo";
+import { WorkspaceFilterPanel } from "./workspace-filter-panel";
+import { WorkspaceSearchBar } from "./workspace-search-bar";
 import {
   NotesBackupDialog,
   type BackupRestoreRefreshResult,
@@ -336,10 +348,29 @@ export function NoteCanvas({
   }
   const hasShownOffscreenDismissToastRef = React.useRef(false);
   const offscreenDismissToastIdRef = React.useRef<string | null>(null);
+  const createdUnderFilterToastIdRef = React.useRef<string | null>(null);
+  const lastHandledCreatedIdRef = React.useRef<string | null>(null);
   const toastManager = useToastManager();
 
   const [deleteConfirmNoteId, setDeleteConfirmNoteId] = React.useState<string | null>(null);
   const [deleteConfirmedNotice, setDeleteConfirmedNotice] = React.useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = React.useState("");
+  const [mobileSearchOpen, setMobileSearchOpen] = React.useState(false);
+  const desktopSearchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const mobileSearchInputRef = React.useRef<HTMLInputElement | null>(null);
+  const mobileSearchToggleRef = React.useRef<HTMLButtonElement | null>(null);
+  const [editingNoteIds, setEditingNoteIds] = React.useState<ReadonlySet<string>>(
+    () => new Set()
+  );
+  const [pinnedCreatedNoteIds, setPinnedCreatedNoteIds] = React.useState<ReadonlySet<string>>(
+    () => new Set()
+  );
+  const [pendingCreateUnderFilter, setPendingCreateUnderFilter] = React.useState<{
+    baselineIds: ReadonlySet<string>;
+  } | null>(null);
+  const [lastCreatedUnderFilterId, setLastCreatedUnderFilterId] = React.useState<string | null>(
+    null
+  );
   const [inlineDraftStates, setInlineDraftStates] = React.useState<
     Record<string, Exclude<InlineDraftStatus, "idle">>
   >({});
@@ -407,6 +438,7 @@ export function NoteCanvas({
         description: "You can turn off these alerts in Settings.",
         timeout: 5000,
         priority: "low",
+        data: { kind: "offscreen-dismiss" as const },
         onRemove: () => {
           offscreenDismissToastIdRef.current = null;
         },
@@ -1050,10 +1082,251 @@ export function NoteCanvas({
     }
   };
 
+  const handleNoteEditingChange = React.useCallback((id: string, editing: boolean) => {
+    setEditingNoteIds((prev) => {
+      if (editing) {
+        if (prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.add(id);
+        return next;
+      }
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+  }, []);
+
+  React.useEffect(() => {
+    if (editingNoteIds.size === 0) return;
+    const syncActiveEditingFromDom = () => {
+      const active = document.activeElement;
+      if (
+        active instanceof Element &&
+        active.closest(
+          '[data-slot="context-menu-content"], [data-slot="context-menu-sub-content"], [data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-testid="body-tag-suggestions"]'
+        )
+      ) {
+        return;
+      }
+      const activeArticleId =
+        active instanceof Element
+          ? active.closest<HTMLElement>("[data-note-id]")?.dataset.noteId ?? null
+          : null;
+      setEditingNoteIds((prev) => {
+        if (prev.size === 0) return prev;
+        if (activeArticleId && prev.size === 1 && prev.has(activeArticleId)) {
+          return prev;
+        }
+        const next = new Set<string>();
+        if (activeArticleId && prev.has(activeArticleId)) {
+          next.add(activeArticleId);
+        }
+        return next;
+      });
+    };
+    document.addEventListener("focusin", syncActiveEditingFromDom, { capture: true });
+    return () => {
+      document.removeEventListener("focusin", syncActiveEditingFromDom, { capture: true });
+    };
+  }, [editingNoteIds.size]);
+
   const notesList = React.useMemo(
     () => snapshot.notes.map((r) => r.note),
     [snapshot.notes]
   );
+
+  const parsedSearch = React.useMemo(
+    () => parseNoteSearchQuery(searchQuery),
+    [searchQuery]
+  );
+  const hasActiveSearch = hasActiveSearchOrFilters(parsedSearch);
+  const workspaceTags = React.useMemo(
+    () => collectWorkspaceTags(notesList),
+    [notesList]
+  );
+
+  // Detect notes created while a search/filter is active and pin them synchronously
+  // during render so the card mounts immediately without flashing hidden.
+  if (pendingCreateUnderFilter !== null) {
+    const newlyCreated = snapshot.notes.filter(
+      (record) => !pendingCreateUnderFilter.baselineIds.has(record.note.id)
+    );
+    if (newlyCreated.length > 0) {
+      setPendingCreateUnderFilter(null);
+      const createdId = newlyCreated[newlyCreated.length - 1].note.id;
+      setPinnedCreatedNoteIds((prev) => {
+        const next = new Set(prev);
+        for (const rec of newlyCreated) {
+          next.add(rec.note.id);
+        }
+        return next;
+      });
+      setLastCreatedUnderFilterId(createdId);
+    }
+  }
+
+  const matchingNoteIds = React.useMemo(() => {
+    if (!hasActiveSearch) {
+      return new Set(notesList.map((note) => note.id));
+    }
+    return new Set(filterNotes(notesList, parsedSearch).map((note) => note.id));
+  }, [hasActiveSearch, notesList, parsedSearch]);
+
+  const matchingNotesCount = matchingNoteIds.size;
+
+  const filteredRecords = React.useMemo(() => {
+    if (!hasActiveSearch) return snapshot.notes;
+    return snapshot.notes.filter((record) => {
+      const id = record.note.id;
+      return (
+        matchingNoteIds.has(id) ||
+        editingNoteIds.has(id) ||
+        pinnedCreatedNoteIds.has(id) ||
+        editingSession?.id === id
+      );
+    });
+  }, [
+    editingNoteIds,
+    editingSession?.id,
+    hasActiveSearch,
+    matchingNoteIds,
+    pinnedCreatedNoteIds,
+    snapshot.notes,
+  ]);
+
+  const filteredNotesList = React.useMemo(
+    () => filteredRecords.map((r) => r.note),
+    [filteredRecords]
+  );
+  const hasNoSearchMatches =
+    hasNotes && hasActiveSearch && filteredRecords.length === 0;
+
+  React.useEffect(() => {
+    if (
+      !lastCreatedUnderFilterId ||
+      lastHandledCreatedIdRef.current === lastCreatedUnderFilterId
+    ) {
+      return;
+    }
+    lastHandledCreatedIdRef.current = lastCreatedUnderFilterId;
+    const targetId = lastCreatedUnderFilterId;
+    const titleInput = viewportRef.current?.querySelector<HTMLInputElement>(
+      `article[data-note-id="${targetId}"] input[aria-label="Note title"]`
+    );
+    titleInput?.focus({ preventScroll: true });
+
+    if (hasActiveSearch && !matchingNoteIds.has(targetId)) {
+      const previousToastId = createdUnderFilterToastIdRef.current;
+      if (previousToastId) {
+        createdUnderFilterToastIdRef.current = null;
+        toastManager.close(previousToastId);
+      }
+      let currentToastId: string | null = null;
+      currentToastId = toastManager.add({
+        type: "info",
+        title: "New note created",
+        description: "Shown temporarily while filters are active.",
+        timeout: 6000,
+        priority: "low",
+        data: { kind: "created-under-filter" as const },
+        onRemove: () => {
+          // Only clear refs and temporary creation pins if this is still the active toast
+          // (so closing an older toast on rapid creation never clears the newer toast).
+          if (currentToastId && createdUnderFilterToastIdRef.current === currentToastId) {
+            createdUnderFilterToastIdRef.current = null;
+            setPinnedCreatedNoteIds((prev) => (prev.size === 0 ? prev : new Set()));
+          }
+        },
+      });
+      createdUnderFilterToastIdRef.current = currentToastId;
+    }
+  }, [hasActiveSearch, lastCreatedUnderFilterId, matchingNoteIds, toastManager]);
+
+  const clearPinnedCreatedNotes = React.useCallback(() => {
+    setPinnedCreatedNoteIds((prev) => (prev.size === 0 ? prev : new Set()));
+    setPendingCreateUnderFilter(null);
+    setLastCreatedUnderFilterId(null);
+    if (createdUnderFilterToastIdRef.current) {
+      toastManager.close(createdUnderFilterToastIdRef.current);
+      createdUnderFilterToastIdRef.current = null;
+    }
+  }, [toastManager]);
+
+  const handleSearchQueryChange = React.useCallback(
+    (nextQuery: string) => {
+      setSearchQuery(nextQuery);
+      clearPinnedCreatedNotes();
+    },
+    [clearPinnedCreatedNotes]
+  );
+
+  const handleClearAllSearch = React.useCallback(() => {
+    setSearchQuery(clearAllFilters());
+    clearPinnedCreatedNotes();
+  }, [clearPinnedCreatedNotes]);
+
+  const handleTagClick = React.useCallback(
+    (tag: string) => {
+      setSearchQuery((prev) =>
+        toggleFilterToken(prev, { category: "tag", value: tag })
+      );
+      clearPinnedCreatedNotes();
+    },
+    [clearPinnedCreatedNotes]
+  );
+
+  const closeMobileSearch = React.useCallback((restoreFocus = false) => {
+    if (restoreFocus) {
+      mobileSearchToggleRef.current?.focus({ preventScroll: true });
+    }
+    setMobileSearchOpen(false);
+  }, []);
+
+  React.useEffect(() => {
+    const handleGlobalSearchShortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const isSlash =
+        event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey;
+      const isModK =
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        event.key.toLowerCase() === "k";
+      if (!isSlash && !isModK) return;
+
+      const target = event.target;
+      if (isEditableContextTarget(target)) return;
+      if (
+        target instanceof Element &&
+        target.closest('[role="dialog"], [role="menu"]')
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+
+      event.preventDefault();
+      const desktopInput = desktopSearchInputRef.current;
+      if (desktopInput && desktopInput.offsetParent !== null) {
+        desktopInput.focus();
+        desktopInput.select();
+        return;
+      }
+
+      setMobileSearchOpen(true);
+      requestAnimationFrame(() => {
+        const mobileInput = mobileSearchInputRef.current;
+        if (mobileInput) {
+          mobileInput.focus();
+          mobileInput.select();
+        }
+      });
+    };
+
+    window.addEventListener("keydown", handleGlobalSearchShortcut);
+    return () => {
+      window.removeEventListener("keydown", handleGlobalSearchShortcut);
+    };
+  }, []);
 
   // Reveal off-screen notes via camera when keyboard/programmatic focus enters a note,
   // without allowing native scroll or mutating note coordinates.
@@ -1102,15 +1375,25 @@ export function NoteCanvas({
 
   const offscreenNoteIds = React.useMemo(() => {
     if (viewMode !== "canvas") return [];
-    return getOffscreenNoteIdsForCamera(notesList, camera, viewport);
-  }, [camera, notesList, viewMode, viewport]);
+    return getOffscreenNoteIdsForCamera(filteredNotesList, camera, viewport);
+  }, [camera, filteredNotesList, viewMode, viewport]);
 
   const handleCreate = (explicitColor?: NoteColor, explicitPosition?: Point2D) => {
+    if (deleteNoticeTimerRef.current) {
+      clearTimeout(deleteNoticeTimerRef.current);
+      deleteNoticeTimerRef.current = null;
+    }
+    setDeleteConfirmedNotice(null);
     const color = explicitColor ?? NOTE_COLORS[nextColorIndex % NOTE_COLORS.length];
     if (!explicitColor) {
       setNextColorIndex((prev) => (prev + 1) % NOTE_COLORS.length);
     }
-    const pos = explicitPosition ?? getVisibleSpawnPosition(notesList, camera, viewport);
+    if (hasActiveSearch) {
+      setPendingCreateUnderFilter({
+        baselineIds: new Set(snapshot.notes.map((r) => r.note.id)),
+      });
+    }
+    const pos = explicitPosition ?? getVisibleSpawnPosition(filteredNotesList, camera, viewport);
     onCreateNote({ color, x: pos.x, y: pos.y });
   };
 
@@ -1284,7 +1567,7 @@ export function NoteCanvas({
             e.preventDefault();
           }
         }}
-        className="sticky top-0 z-30 flex items-center justify-between gap-2 sm:gap-3 border-b px-3 sm:px-4 py-2.5 backdrop-blur-md"
+        className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b px-3 py-2.5 backdrop-blur-md sm:grid sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center sm:gap-3 sm:px-4"
         style={{
           backgroundColor: "var(--workspace-chrome)",
           borderColor: "var(--workspace-chrome-border)",
@@ -1315,9 +1598,17 @@ export function NoteCanvas({
             className="flex min-w-0 flex-wrap items-center gap-x-2 sm:gap-x-3 gap-y-0.5 text-xs text-muted-foreground"
             data-testid="navbar-save-status"
           >
-            <span className="sr-only shrink-0 sm:not-sr-only">
-              {snapshot.notes.length}{" "}
-              {snapshot.notes.length === 1 ? "note" : "notes"}
+            <span
+              data-testid="navbar-note-count"
+              className="sr-only shrink-0 sm:not-sr-only"
+            >
+              {hasActiveSearch
+                ? `${matchingNotesCount} of ${snapshot.notes.length} ${
+                    snapshot.notes.length === 1 ? "note" : "notes"
+                  }`
+                : `${snapshot.notes.length} ${
+                    snapshot.notes.length === 1 ? "note" : "notes"
+                  }`}
             </span>
             {deletingCount > 0 ? (
               <span
@@ -1388,7 +1679,67 @@ export function NoteCanvas({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        {/* Centered desktop search bar + filter trigger */}
+        <div
+          data-testid="workspace-navbar-search-center"
+          className="hidden sm:flex sm:items-center sm:justify-center sm:gap-1.5"
+        >
+          <WorkspaceSearchBar
+            value={searchQuery}
+            onChange={handleSearchQueryChange}
+            notes={notesList}
+            inputRef={desktopSearchInputRef}
+            className="w-48 md:w-72 lg:w-96"
+          />
+          <WorkspaceFilterPanel
+            searchQuery={searchQuery}
+            parsedQuery={parsedSearch}
+            notes={notesList}
+            onChangeQuery={handleSearchQueryChange}
+            onClearAll={handleClearAllSearch}
+            align="center"
+          />
+        </div>
+
+        <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2">
+          {/* Compact mobile search & filter triggers (< 640px, zero overflow at 320px) */}
+          <div className="flex items-center gap-1 sm:hidden">
+            <Button
+              ref={mobileSearchToggleRef}
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              aria-label={mobileSearchOpen ? "Close search" : "Search notes"}
+              aria-expanded={mobileSearchOpen}
+              title="Search notes"
+              data-testid="workspace-mobile-search-toggle"
+              onClick={() => {
+                setMobileSearchOpen((prev) => !prev);
+              }}
+              className={cn(
+                "relative size-7",
+                (mobileSearchOpen || hasActiveSearch) &&
+                  "border-foreground/30 bg-accent text-foreground dark:border-white/28 dark:bg-white/12"
+              )}
+            >
+              <Search className="size-3.5" aria-hidden="true" />
+              {hasActiveSearch && !mobileSearchOpen && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-primary"
+                />
+              )}
+            </Button>
+            <WorkspaceFilterPanel
+              searchQuery={searchQuery}
+              parsedQuery={parsedSearch}
+              notes={notesList}
+              onChangeQuery={handleSearchQueryChange}
+              onClearAll={handleClearAllSearch}
+              align="end"
+            />
+          </div>
+
           {/* View switcher: Canvas vs Stack */}
           <div
             className="inline-flex items-center rounded-lg border border-black/10 bg-black/[0.04] p-0.5 dark:border-white/10 dark:bg-black/25"
@@ -1586,6 +1937,46 @@ export function NoteCanvas({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+
+        {/* Mobile collapsible search bar overlay (anchored below navbar so header height stays 49px) */}
+        {mobileSearchOpen && (
+          <div
+            data-testid="workspace-mobile-search-bar"
+            className="absolute inset-x-0 top-full z-30 flex items-center gap-2 border-b px-3 py-2 shadow-md backdrop-blur-md sm:hidden"
+            style={{
+              backgroundColor: "var(--workspace-chrome)",
+              borderColor: "var(--workspace-chrome-border)",
+            }}
+          >
+            <WorkspaceSearchBar
+              value={searchQuery}
+              onChange={handleSearchQueryChange}
+              notes={notesList}
+              inputRef={mobileSearchInputRef}
+              autoFocus
+              onEscapeEmpty={() => closeMobileSearch(true)}
+              className="min-w-0 flex-1"
+            />
+            {hasActiveSearch && (
+              <span
+                data-testid="mobile-navbar-note-count"
+                className="shrink-0 text-[11px] font-medium tabular-nums text-muted-foreground"
+              >
+                {matchingNotesCount}/{snapshot.notes.length}
+              </span>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Close search bar"
+              onClick={() => closeMobileSearch(true)}
+              className="size-7 shrink-0"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </Button>
+          </div>
+        )}
       </header>
 
       {/* Main workspace viewport */}
@@ -1726,7 +2117,7 @@ export function NoteCanvas({
               willChange: isCanvasPanning ? "transform" : undefined,
             }}
           >
-            {snapshot.notes.map((record) => (
+            {filteredRecords.map((record) => (
               <StickyNote
                 key={record.note.id}
                 record={record}
@@ -1745,9 +2136,13 @@ export function NoteCanvas({
                 onDismissDeleteError={onDismissDeleteError}
                 onRegisterDraftFlush={registerDraftFlush}
                 onDraftPendingChange={handleDraftPendingChange}
+                onEditingChange={handleNoteEditingChange}
                 onClaimNoteGesture={claimNoteGesture}
                 onReleaseNoteGesture={releaseNoteGesture}
                 isBackgroundGestureActive={isBackgroundGestureActive}
+                workspaceTags={workspaceTags}
+                activeFilterTags={parsedSearch.tags}
+                onTagClick={handleTagClick}
               />
             ))}
           </div>
@@ -1812,13 +2207,54 @@ export function NoteCanvas({
           />
         )}
 
+        {/* Dedicated No matching notes state (both Canvas and List views) */}
+        {hasNoSearchMatches && (
+          <div
+            data-testid="workspace-no-results"
+            data-canvas-hud="true"
+            className={cn(
+              "pointer-events-none flex flex-col items-center justify-center px-4 text-center",
+              viewMode === "canvas"
+                ? "absolute inset-0 z-10 pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))]"
+                : "min-h-full py-16 pb-[calc(6rem+env(safe-area-inset-bottom,0px))]"
+            )}
+          >
+            <div className="pointer-events-auto flex max-w-sm flex-col items-center gap-3">
+              <SearchX
+                className="size-8 text-muted-foreground/80"
+                strokeWidth={1.6}
+                aria-hidden="true"
+              />
+              <div className="grid gap-1">
+                <h2 className="text-lg font-semibold tracking-tight text-foreground sm:text-xl">
+                  No matching notes
+                </h2>
+                <p className="text-sm text-muted-foreground">
+                  Try a different keyword or clear your filters.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="default"
+                data-testid="no-results-clear-all"
+                onClick={handleClearAllSearch}
+                className="mt-1"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+                Clear all
+              </Button>
+            </div>
+          </div>
+        )}
+
         {/* Populated workspace: Stack / narrow-screen list mode */}
-        {snapshot.notes.length > 0 && viewMode === "stack" && (
+        {filteredRecords.length > 0 && viewMode === "stack" && (
           <div
             data-testid="note-stack-surface"
             className="mx-auto grid max-w-2xl grid-cols-1 gap-4 p-4 pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] sm:grid-cols-2 sm:p-6 sm:pb-[calc(6rem+env(safe-area-inset-bottom,0px))]"
           >
-            {snapshot.notes.map((record) => (
+            {filteredRecords.map((record) => (
               <StickyNote
                 key={record.note.id}
                 record={record}
@@ -1837,6 +2273,10 @@ export function NoteCanvas({
                 onDismissDeleteError={onDismissDeleteError}
                 onRegisterDraftFlush={registerDraftFlush}
                 onDraftPendingChange={handleDraftPendingChange}
+                onEditingChange={handleNoteEditingChange}
+                workspaceTags={workspaceTags}
+                activeFilterTags={parsedSearch.tags}
+                onTagClick={handleTagClick}
               />
             ))}
           </div>
@@ -2317,6 +2757,7 @@ export function NoteCanvas({
         provider={provider}
         open={Boolean(editingRecord)}
         initialFocusField={editingSession?.focusField}
+        workspaceTags={workspaceTags}
         onOpenChange={(open) => {
           if (!open) setEditingSession(null);
         }}
@@ -2369,14 +2810,25 @@ export function NoteCanvas({
                     </ToastClose>
                   </div>
                   <div className="mt-1 flex items-center">
-                    <ToastAction
-                      type="button"
-                      data-testid="workspace-toast-open-settings"
-                      onClick={handleOpenSettingsToOffscreenPref}
-                    >
-                      <Settings className="size-3" aria-hidden="true" />
-                      <span>Open Settings</span>
-                    </ToastAction>
+                    {(toast.data as { kind?: string } | undefined)?.kind ===
+                    "created-under-filter" ? (
+                      <ToastAction
+                        type="button"
+                        data-testid="workspace-toast-show-all-notes"
+                        onClick={handleClearAllSearch}
+                      >
+                        <span>Show all notes</span>
+                      </ToastAction>
+                    ) : (
+                      <ToastAction
+                        type="button"
+                        data-testid="workspace-toast-open-settings"
+                        onClick={handleOpenSettingsToOffscreenPref}
+                      >
+                        <Settings className="size-3" aria-hidden="true" />
+                        <span>Open Settings</span>
+                      </ToastAction>
+                    )}
                   </div>
                 </div>
               </ToastContent>

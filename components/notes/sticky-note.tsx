@@ -53,6 +53,10 @@ import {
   getSafeNativeMaxLength,
 } from "@/lib/note-text-limits";
 import {
+  extractNoteTags,
+  type WorkspaceTagSummary,
+} from "@/lib/note-search";
+import {
   NOTE_CARD_ESTIMATED_HEIGHT,
   NOTE_CARD_WIDTH,
   type NoteRecord,
@@ -73,6 +77,10 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { SaveStatus } from "@/components/shared/save-status";
+import {
+  BodyHashtagSuggestMenu,
+  useBodyHashtagSuggest,
+} from "./note-body-tag-suggest";
 import { NoteColorPicker } from "./note-color-picker";
 import { NoteDatePicker } from "./note-date-picker";
 import { NotePriorityIcon } from "./note-priority-icon";
@@ -109,9 +117,13 @@ export interface StickyNoteProps {
   onDismissDeleteError?: (id: string) => void;
   onRegisterDraftFlush?: (id: string, flush: (() => void) | null) => void;
   onDraftPendingChange?: (id: string, status: InlineDraftStatus) => void;
+  onEditingChange?: (id: string, editing: boolean) => void;
   onClaimNoteGesture?: (id: string) => boolean;
   onReleaseNoteGesture?: (id: string) => void;
   isBackgroundGestureActive?: () => boolean;
+  workspaceTags?: readonly WorkspaceTagSummary[];
+  activeFilterTags?: readonly string[];
+  onTagClick?: (tag: string) => void;
 }
 
 const DEBOUNCE_MS = 450;
@@ -141,9 +153,13 @@ export function StickyNote({
   onDismissDeleteError,
   onRegisterDraftFlush,
   onDraftPendingChange,
+  onEditingChange,
   onClaimNoteGesture,
   onReleaseNoteGesture,
   isBackgroundGestureActive,
+  workspaceTags,
+  activeFilterTags,
+  onTagClick,
 }: StickyNoteProps) {
   const { note, syncStatus, error, deleteStatus, deleteError } = record;
   const isDeleting = deleteStatus === "deleting";
@@ -556,6 +572,26 @@ export function StickyNote({
     onValueChange: applyContentDraftChange,
   });
 
+  const handleApplyBodyTagValue = React.useCallback(
+    (nextValue: string) => {
+      applyContentDraftChange(nextValue, false);
+    },
+    [applyContentDraftChange]
+  );
+
+  const bodyTagSuggest = useBodyHashtagSuggest({
+    textareaRef: contentTextareaRef,
+    value: contentDraft,
+    workspaceTags,
+    disabled: isDeleting,
+    onApplyValue: handleApplyBodyTagValue,
+  });
+
+  const extractedTags = React.useMemo(
+    () => extractNoteTags(contentDraft),
+    [contentDraft]
+  );
+
   const composingTitle = titleInputHandlers.isComposingRef;
   const composingContent = contentTextareaHandlers.isComposingRef;
 
@@ -710,8 +746,70 @@ export function StickyNote({
   React.useEffect(() => {
     return () => {
       onDraftPendingChange?.(note.id, "idle");
+      onEditingChange?.(note.id, false);
     };
-  }, [note.id, onDraftPendingChange]);
+  }, [note.id, onDraftPendingChange, onEditingChange]);
+
+  const pointerDownInsideCardRef = React.useRef(false);
+
+  const isFocusWithinCardOrPortal = React.useCallback((target: EventTarget | null) => {
+    if (target === titleInputRef.current || target === contentTextareaRef.current) {
+      return true;
+    }
+    if (target instanceof Node && cardRef.current?.contains(target)) {
+      return true;
+    }
+    if (target instanceof Element) {
+      return Boolean(
+        target.closest(
+          '[data-testid="body-tag-suggestions"], [data-slot="context-menu-content"], [data-slot="context-menu-sub-content"], [data-slot="dropdown-menu-content"], [data-slot="popover-content"]'
+        )
+      );
+    }
+    return false;
+  }, []);
+
+  const handleCardPointerDownCapture = React.useCallback(() => {
+    pointerDownInsideCardRef.current = true;
+    const handlePointerEnd = () => {
+      window.removeEventListener("pointerup", handlePointerEnd, true);
+      window.removeEventListener("pointercancel", handlePointerEnd, true);
+      // Wait past the click dispatch so same-card controls (e.g. Edit button) complete first.
+      requestAnimationFrame(() => {
+        pointerDownInsideCardRef.current = false;
+        if (!isFocusWithinCardOrPortal(document.activeElement)) {
+          onEditingChange?.(note.id, false);
+        }
+      });
+    };
+    window.addEventListener("pointerup", handlePointerEnd, true);
+    window.addEventListener("pointercancel", handlePointerEnd, true);
+  }, [isFocusWithinCardOrPortal, note.id, onEditingChange]);
+
+  const handleInlineFieldFocus = React.useCallback(() => {
+    onFocusNote(note.id);
+    onEditingChange?.(note.id, true);
+  }, [note.id, onEditingChange, onFocusNote]);
+
+  const handleInlineFieldBlur = React.useCallback(
+    (event: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (pointerDownInsideCardRef.current) return;
+      if (!isFocusWithinCardOrPortal(event.relatedTarget)) {
+        onEditingChange?.(note.id, false);
+      }
+    },
+    [isFocusWithinCardOrPortal, note.id, onEditingChange]
+  );
+
+  const handleCardBlur = React.useCallback(
+    (event: React.FocusEvent<HTMLElement>) => {
+      if (pointerDownInsideCardRef.current) return;
+      if (!isFocusWithinCardOrPortal(event.relatedTarget)) {
+        onEditingChange?.(note.id, false);
+      }
+    },
+    [isFocusWithinCardOrPortal, note.id, onEditingChange]
+  );
 
   const effectiveSyncStatus =
     draftPendingStatus === "invalid"
@@ -742,6 +840,8 @@ export function StickyNote({
       data-delete-status={deleteStatus}
       aria-label={note.title.trim() ? `Note: ${note.title}` : "Untitled note"}
       aria-busy={isDeleting || undefined}
+      onBlur={handleCardBlur}
+      onPointerDownCapture={handleCardPointerDownCapture}
       onPointerDown={() => {
         if (callbacksRef.current.isBackgroundGestureActive?.()) return;
         onFocusNote(note.id);
@@ -1107,8 +1207,11 @@ export function StickyNote({
             onPaste={titleInputHandlers.handlePaste}
             onCompositionStart={titleInputHandlers.handleCompositionStart}
             onCompositionEnd={titleInputHandlers.handleCompositionEnd}
-            onFocus={() => onFocusNote(note.id)}
-            onBlur={flushPendingDrafts}
+            onFocus={handleInlineFieldFocus}
+            onBlur={(e) => {
+              flushPendingDrafts();
+              handleInlineFieldBlur(e);
+            }}
             placeholder="Untitled note"
             aria-label="Note title"
             aria-invalid={Boolean(titleFieldError)}
@@ -1119,31 +1222,110 @@ export function StickyNote({
             style={{ color: theme.inkVar }}
           />
 
-          <textarea
-            ref={contentTextareaRef}
-            value={contentDraft}
-            maxLength={getSafeNativeMaxLength(NOTE_LIMITS.contentLength)}
-            data-max-code-points={NOTE_LIMITS.contentLength}
-            disabled={isDeleting}
-            onChange={contentTextareaHandlers.handleChange}
-            onPaste={contentTextareaHandlers.handlePaste}
-            onCompositionStart={contentTextareaHandlers.handleCompositionStart}
-            onCompositionEnd={contentTextareaHandlers.handleCompositionEnd}
-            onFocus={() => onFocusNote(note.id)}
-            onBlur={flushPendingDrafts}
-            placeholder="Jot down a task or thought…"
-            aria-label="Note content"
-            aria-invalid={Boolean(contentFieldError)}
-            rows={4}
-            className="note-scrollbar w-full min-h-[96px] resize-none overflow-y-auto overscroll-contain touch-pan-y break-words bg-transparent text-[13px] leading-relaxed placeholder:text-[var(--note-muted)] placeholder:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5 disabled:opacity-60"
-            style={
-              {
-                color: theme.inkVar,
-                "--note-muted": theme.mutedVar,
-                "--note-scrollbar-ink": theme.inkVar,
-              } as React.CSSProperties
-            }
-          />
+          <div className="relative">
+            <textarea
+              ref={contentTextareaRef}
+              value={contentDraft}
+              maxLength={getSafeNativeMaxLength(NOTE_LIMITS.contentLength)}
+              data-max-code-points={NOTE_LIMITS.contentLength}
+              disabled={isDeleting}
+              onChange={(e) => {
+                contentTextareaHandlers.handleChange(e);
+                bodyTagSuggest.syncFromElement(
+                  e.currentTarget,
+                  e.currentTarget.value,
+                  (e.nativeEvent as InputEvent).inputType
+                );
+              }}
+              onKeyDown={bodyTagSuggest.handleKeyDown}
+              onKeyUp={(e) => {
+                if (
+                  e.key !== "ArrowDown" &&
+                  e.key !== "ArrowUp" &&
+                  e.key !== "Enter" &&
+                  e.key !== "Escape" &&
+                  e.key !== "Tab"
+                ) {
+                  bodyTagSuggest.syncFromElement(e.currentTarget);
+                }
+              }}
+              onClick={(e) => bodyTagSuggest.syncFromElement(e.currentTarget)}
+              onPaste={contentTextareaHandlers.handlePaste}
+              onCompositionStart={(e) => {
+                contentTextareaHandlers.handleCompositionStart(e);
+                bodyTagSuggest.handleCompositionStart();
+              }}
+              onCompositionEnd={(e) => {
+                contentTextareaHandlers.handleCompositionEnd(e);
+                bodyTagSuggest.handleCompositionEnd(e.currentTarget);
+              }}
+              onFocus={handleInlineFieldFocus}
+              onBlur={(e) => {
+                bodyTagSuggest.close();
+                flushPendingDrafts();
+                handleInlineFieldBlur(e);
+              }}
+              placeholder="Jot down a task or thought…"
+              aria-label="Note content"
+              aria-invalid={Boolean(contentFieldError)}
+              rows={4}
+              className="note-scrollbar w-full min-h-[96px] resize-none overflow-y-auto overscroll-contain touch-pan-y break-words bg-transparent text-[13px] leading-relaxed placeholder:text-[var(--note-muted)] placeholder:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5 disabled:opacity-60"
+              style={
+                {
+                  color: theme.inkVar,
+                  "--note-muted": theme.mutedVar,
+                  "--note-scrollbar-ink": theme.inkVar,
+                } as React.CSSProperties
+              }
+            />
+            <BodyHashtagSuggestMenu
+              open={bodyTagSuggest.isOpen}
+              suggestions={bodyTagSuggest.suggestions}
+              activeIndex={bodyTagSuggest.activeIndex}
+              onHoverIndex={bodyTagSuggest.setActiveIndex}
+              onSelect={bodyTagSuggest.selectTag}
+            />
+          </div>
+
+          {extractedTags.length > 0 && (
+            <div
+              data-testid="note-tag-chips"
+              data-clickable="true"
+              className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5"
+            >
+              {extractedTags.map((tag) => {
+                const isFiltered = activeFilterTags?.includes(tag) ?? false;
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    data-clickable="true"
+                    data-testid="note-tag-chip"
+                    data-note-tag={tag}
+                    data-active={isFiltered ? "true" : "false"}
+                    disabled={isDeleting}
+                    aria-pressed={isFiltered}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onTagClick?.(tag);
+                    }}
+                    title={
+                      isFiltered
+                        ? `Remove #${tag} filter`
+                        : `Filter notes by #${tag}`
+                    }
+                    className={cn(
+                      "inline-flex items-center rounded px-0.5 py-0.5 text-[12px] font-medium leading-tight underline decoration-current/60 underline-offset-2 transition-colors hover:bg-black/8 hover:decoration-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50",
+                      isFiltered && "bg-black/12 px-1.5 font-semibold no-underline"
+                    )}
+                    style={{ color: theme.inkVar }}
+                  >
+                    #{tag}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div
             data-testid="note-metadata-chips"

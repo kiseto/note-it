@@ -169,3 +169,25 @@ test("computePasteSnapshot enforces code-point caps, surrogate boundaries, and p
   assert.equal(legacyFull.snapshot.selectionStart, 2);
   assert.equal(legacyFull.snapshot.selectionEnd, 5);
 });
+
+test("FieldHistoryManager treats insertReplacementText as a discrete undoable/redoable edit", () => {
+  const history = new FieldHistoryManager();
+  const field = {};
+
+  history.ensure(field, snap("Note #web", 9, 9));
+  history.markBeforeInput(field, snap("Note #web", 9, 9));
+  history.recordUserInput(
+    field,
+    snap("Note #website ", 14, 14),
+    "insertReplacementText",
+    200
+  );
+
+  assert.equal(history.canUndo(field, snap("Note #website ", 14, 14)), true);
+  const undone = history.undo(field, snap("Note #website ", 14, 14));
+  assert.deepEqual(undone, snap("Note #web", 9, 9));
+
+  assert.equal(history.canRedo(field, snap("Note #web", 9, 9)), true);
+  const redone = history.redo(field, snap("Note #web", 9, 9));
+  assert.deepEqual(redone, snap("Note #website ", 14, 14));
+});

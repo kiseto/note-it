@@ -42,6 +42,7 @@ import {
   countCodePoints,
   getSafeNativeMaxLength,
 } from "@/lib/note-text-limits";
+import type { WorkspaceTagSummary } from "@/lib/note-search";
 import {
   NOTE_CARD_ESTIMATED_HEIGHT,
   NOTE_CARD_WIDTH,
@@ -67,6 +68,10 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { SaveStatus } from "@/components/shared/save-status";
+import {
+  BodyHashtagSuggestMenu,
+  useBodyHashtagSuggest,
+} from "./note-body-tag-suggest";
 import { NoteColorPicker } from "./note-color-picker";
 import { NoteDatePicker } from "./note-date-picker";
 import { resolveNoteEditorDraft, type NoteEditorDraft } from "./note-editor-draft";
@@ -87,6 +92,7 @@ export interface NoteEditorDialogProps {
   provider?: NotesStorageProvider;
   open: boolean;
   initialFocusField?: "title" | "date" | "priority";
+  workspaceTags?: readonly WorkspaceTagSummary[];
   onOpenChange: (open: boolean) => void;
   onUpdate: (id: string, patch: UpdateNoteRequest) => void;
   onRetry: (id: string) => void;
@@ -98,6 +104,7 @@ export function NoteEditorDialog({
   provider,
   open,
   initialFocusField,
+  workspaceTags,
   onOpenChange,
   onUpdate,
   onRetry,
@@ -114,6 +121,7 @@ export function NoteEditorDialog({
         record={record}
         provider={provider}
         initialFocusField={initialFocusField}
+        workspaceTags={workspaceTags}
         onOpenChange={onOpenChange}
         onUpdate={onUpdate}
         onRetry={onRetry}
@@ -127,6 +135,7 @@ interface NoteEditorDialogBodyProps {
   record: NoteRecord;
   provider?: NotesStorageProvider;
   initialFocusField?: "title" | "date" | "priority";
+  workspaceTags?: readonly WorkspaceTagSummary[];
   onOpenChange: (open: boolean) => void;
   onUpdate: (id: string, patch: UpdateNoteRequest) => void;
   onRetry: (id: string) => void;
@@ -142,6 +151,7 @@ function NoteEditorDialogBody({
   record,
   provider,
   initialFocusField,
+  workspaceTags,
   onOpenChange,
   onUpdate,
   onRetry,
@@ -228,6 +238,13 @@ function NoteEditorDialogBody({
     maxCodePoints: NOTE_LIMITS.contentLength,
     singleLine: false,
     onValueChange: handleContentDraftChange,
+  });
+
+  const bodyTagSuggest = useBodyHashtagSuggest({
+    textareaRef: contentTextareaRef,
+    value: content,
+    workspaceTags,
+    onApplyValue: handleContentDraftChange,
   });
 
   const handleSaveText = (e: React.FormEvent) => {
@@ -405,21 +422,57 @@ function NoteEditorDialogBody({
                 </span>
               )}
             </div>
-            <Textarea
-              ref={contentTextareaRef}
-              id="editor-note-content"
-              value={content}
-              maxLength={getSafeNativeMaxLength(NOTE_LIMITS.contentLength)}
-              data-max-code-points={NOTE_LIMITS.contentLength}
-              onChange={contentTextareaHandlers.handleChange}
-              onPaste={contentTextareaHandlers.handlePaste}
-              onCompositionStart={contentTextareaHandlers.handleCompositionStart}
-              onCompositionEnd={contentTextareaHandlers.handleCompositionEnd}
-              placeholder="Write a reminder, checklist, or quick thought…"
-              rows={5}
-              aria-invalid={Boolean(contentFieldError)}
-              className="workspace-scrollbar min-h-28 max-h-60 min-w-0 resize-y overflow-y-auto overscroll-contain break-words"
-            />
+            <div className="relative">
+              <Textarea
+                ref={contentTextareaRef}
+                id="editor-note-content"
+                value={content}
+                maxLength={getSafeNativeMaxLength(NOTE_LIMITS.contentLength)}
+                data-max-code-points={NOTE_LIMITS.contentLength}
+                onChange={(e) => {
+                  contentTextareaHandlers.handleChange(e);
+                  bodyTagSuggest.syncFromElement(
+                    e.currentTarget,
+                    e.currentTarget.value,
+                    (e.nativeEvent as InputEvent).inputType
+                  );
+                }}
+                onKeyDown={bodyTagSuggest.handleKeyDown}
+                onKeyUp={(e) => {
+                  if (
+                    e.key !== "ArrowDown" &&
+                    e.key !== "ArrowUp" &&
+                    e.key !== "Enter" &&
+                    e.key !== "Escape" &&
+                    e.key !== "Tab"
+                  ) {
+                    bodyTagSuggest.syncFromElement(e.currentTarget);
+                  }
+                }}
+                onClick={(e) => bodyTagSuggest.syncFromElement(e.currentTarget)}
+                onBlur={bodyTagSuggest.close}
+                onPaste={contentTextareaHandlers.handlePaste}
+                onCompositionStart={(e) => {
+                  contentTextareaHandlers.handleCompositionStart(e);
+                  bodyTagSuggest.handleCompositionStart();
+                }}
+                onCompositionEnd={(e) => {
+                  contentTextareaHandlers.handleCompositionEnd(e);
+                  bodyTagSuggest.handleCompositionEnd(e.currentTarget);
+                }}
+                placeholder="Write a reminder, checklist, or quick thought…"
+                rows={5}
+                aria-invalid={Boolean(contentFieldError)}
+                className="workspace-scrollbar min-h-28 max-h-60 min-w-0 resize-y overflow-y-auto overscroll-contain break-words"
+              />
+              <BodyHashtagSuggestMenu
+                open={bodyTagSuggest.isOpen}
+                suggestions={bodyTagSuggest.suggestions}
+                activeIndex={bodyTagSuggest.activeIndex}
+                onHoverIndex={bodyTagSuggest.setActiveIndex}
+                onSelect={bodyTagSuggest.selectTag}
+              />
+            </div>
             {contentFieldError && (
               <p className="text-xs text-red-600 dark:text-red-400">
                 {contentFieldError}
