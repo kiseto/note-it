@@ -20,6 +20,39 @@ export const noteDate = z.string().refine(
   "Enter a valid calendar date in YYYY-MM-DD format.",
 );
 
+export const noteChecklistItem = z.strictObject({
+  id: noteId,
+  text: plainText
+    .max(NOTE_LIMITS.checklistItemLength)
+    .refine((value) => value.trim().length > 0, "Checklist items cannot be blank."),
+  checked: z.boolean(),
+});
+
+const uniqueChecklistIds = (items: readonly { id: string }[]) =>
+  new Set(items.map((item) => item.id.toLowerCase())).size === items.length;
+
+export const noteChecklist = z
+  .array(noteChecklistItem)
+  .max(
+    NOTE_LIMITS.checklistMaxItems,
+    `A note can have at most ${NOTE_LIMITS.checklistMaxItems} checklist items.`,
+  )
+  .refine(uniqueChecklistIds, "Checklist item IDs must be unique within a note.");
+
+export const storedChecklistItem = z.strictObject({
+  id: noteId,
+  text: plainText.refine(
+    (value) => value.trim().length > 0,
+    "Checklist items cannot be blank.",
+  ),
+  checked: z.boolean(),
+});
+
+export const storedChecklist = z
+  .array(storedChecklistItem)
+  .max(NOTE_LIMITS.checklistMaxItems)
+  .refine(uniqueChecklistIds, "Checklist item IDs must be unique within a note.");
+
 const fields = z.strictObject({
   title: plainText.max(NOTE_LIMITS.titleLength),
   content: plainText.max(NOTE_LIMITS.contentLength),
@@ -27,6 +60,7 @@ const fields = z.strictObject({
   status: z.enum(NOTE_STATUSES).nullable(),
   priority: z.enum(NOTE_PRIORITIES).nullable(),
   date: noteDate.nullable(),
+  checklist: noteChecklist,
   x: coordinate,
   y: coordinate,
 });
@@ -61,6 +95,7 @@ export const storedNoteShape = {
   // PostgreSQL bounds persisted text by code points, while input limits use JS string length.
   title: plainText,
   content: plainText,
+  checklist: storedChecklist,
   id: noteId,
   zIndex: z.int(),
   createdAt: z.iso.datetime(),

@@ -9,9 +9,17 @@ export type NotePriority = (typeof NOTE_PRIORITIES)[number];
 export const NOTE_LIMITS = {
   titleLength: 120,
   contentLength: 10_000,
+  checklistMaxItems: 50,
+  checklistItemLength: 200,
   coordinateMin: 0,
   coordinateMax: 4096,
 } as const;
+
+export interface NoteChecklistItem {
+  id: string;
+  text: string;
+  checked: boolean;
+}
 
 export const NOTE_DEFAULTS = {
   title: "",
@@ -20,9 +28,27 @@ export const NOTE_DEFAULTS = {
   status: null,
   priority: null,
   date: null,
+  checklist: [] as NoteChecklistItem[],
   x: 0,
   y: 0,
 } as const;
+
+export function checklistsEqual(
+  a: readonly NoteChecklistItem[],
+  b: readonly NoteChecklistItem[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (
+      a[i].id !== b[i].id ||
+      a[i].text !== b[i].text ||
+      a[i].checked !== b[i].checked
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 const CALENDAR_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -64,6 +90,7 @@ interface NoteFields {
   status: NoteStatus | null;
   priority: NotePriority | null;
   date: string | null;
+  checklist: NoteChecklistItem[];
 }
 
 interface NotePosition {

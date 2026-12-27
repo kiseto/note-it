@@ -1,14 +1,14 @@
-import type { NoteColor, NoteDTO, NoteStatus } from "./notes";
+import type { NoteColor, NoteDTO, NotePriority, NoteStatus } from "./notes";
 
 export const NOTES_BACKUP_FORMAT = "note-it-backup";
-export const NOTES_BACKUP_VERSION = 2;
-export const NOTES_BACKUP_SUPPORTED_VERSIONS = [1, 2] as const;
+export const NOTES_BACKUP_VERSION = 3;
+export const NOTES_BACKUP_SUPPORTED_VERSIONS = [1, 2, 3] as const;
 export const NOTES_BACKUP_MAX_BYTES = 16 * 1024 * 1024;
 export const NOTES_BACKUP_API_PATH = "/api/notes/backup";
 
 export type NotesBackupSupportedVersion = (typeof NOTES_BACKUP_SUPPORTED_VERSIONS)[number];
 
-/** Legacy v1 backup note record (required non-null status; lacked priority and date). */
+/** Legacy v1 backup note record (required non-null status; lacked priority, date, and checklist). */
 export interface NoteBackupV1Record {
   id: string;
   title: string;
@@ -28,13 +28,35 @@ export interface NotesBackupV1 {
   notes: NoteBackupV1Record[];
 }
 
+/** Legacy v2 backup note record (nullable status, priority, and date; lacked checklist). */
+export interface NoteBackupV2Record {
+  id: string;
+  title: string;
+  content: string;
+  color: NoteColor;
+  status: NoteStatus | null;
+  priority: NotePriority | null;
+  date: string | null;
+  x: number;
+  y: number;
+  zIndex: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface NotesBackupV2 {
+  format: typeof NOTES_BACKUP_FORMAT;
+  version: 2;
+  notes: NoteBackupV2Record[];
+}
+
+export interface NotesBackupV3 {
   format: typeof NOTES_BACKUP_FORMAT;
   version: typeof NOTES_BACKUP_VERSION;
   notes: NoteDTO[];
 }
 
-export type NotesBackupDocument = NotesBackupV2;
+export type NotesBackupDocument = NotesBackupV3;
 
 export type NotesBackupConflict =
   | { type: "id"; id: string }
@@ -74,7 +96,7 @@ export class NotesBackupError extends Error {
 
 /** The workspace passes the original UTF-8 bytes to preview and again to restore. */
 export interface NotesBackupService {
-  exportBackup(): Promise<NotesBackupV2>;
+  exportBackup(): Promise<NotesBackupV3>;
   previewBackup(bytes: ArrayBuffer): Promise<NotesBackupPreview>;
   restoreBackup(bytes: ArrayBuffer): Promise<NotesBackupRestoreResult>;
 }
