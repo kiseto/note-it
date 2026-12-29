@@ -13,12 +13,15 @@ import {
   Flag,
   Home,
   Info,
+  KeyRound,
   Layers,
   LayoutGrid,
   List,
   ListTodo,
   Loader2,
   LocateFixed,
+  Lock,
+  LockOpen,
   Minus,
   Moon,
   Palette,
@@ -76,6 +79,7 @@ import {
 import {
   NOTE_CARD_ESTIMATED_HEIGHT,
   NOTE_CARD_WIDTH,
+  type NoteRecord,
   type NotesWorkspaceSnapshot,
   type ViewportSize,
 } from "@/lib/notes-store";
@@ -145,6 +149,7 @@ import {
 import { SaveStatus } from "@/components/shared/save-status";
 import { StickyNote, type InlineDraftStatus } from "./sticky-note";
 import { EmptyWorkspace } from "./empty-workspace";
+import { HiddenNotesMoveDialog } from "./hidden-notes-move-dialog";
 import { NoteCreationToolbar } from "./note-creation-toolbar";
 import { shouldSuppressChromeContextMenu } from "./note-creation-toolbar-state";
 import { NoteDeleteDialog } from "./note-delete-dialog";
@@ -167,11 +172,57 @@ import {
 } from "./note-theme";
 import { cn } from "@/lib/utils";
 
+export type NoteCanvasMoveResult =
+  | { ok: true }
+  | { ok: false; error?: string; deferred?: true };
+
+export interface MoveRecoveryItem {
+  noteId: string;
+  operationId: string;
+  direction: "to-hidden" | "to-main";
+  errorMessage: string;
+  fallbackRecord?: NoteRecord;
+}
+
+export interface MoveRecoveryQueueController {
+  enqueue: (item: MoveRecoveryItem) => void;
+  shift: () => MoveRecoveryItem | undefined;
+  unshiftIfSameEpoch: (item: MoveRecoveryItem, mountEpoch: number) => void;
+  getEpoch: () => number;
+  registerCanvasMount: () => number;
+}
+
 export interface NoteCanvasProps {
   snapshot: NotesWorkspaceSnapshot;
+  canvasMode?: "main" | "hidden";
   lastSettledBoardStatus?: "ready" | "unavailable";
   provider?: NotesStorageProvider;
   backupService?: NotesBackupService;
+  initialCamera?: CanvasCamera | null;
+  onCameraChange?: (camera: CanvasCamera) => void;
+  initialSearchQuery?: string;
+  onSearchQueryPersist?: (query: string) => void;
+  initialUserViewOverride?: "canvas" | "stack" | null;
+  onUserViewOverrideChange?: (view: "canvas" | "stack" | null) => void;
+  flushAllDraftsRef?: React.MutableRefObject<(() => void) | null>;
+  onOpenHiddenNotes?: () => void;
+  isOpeningHiddenNotes?: boolean;
+  hiddenTriggerRef?: React.RefObject<HTMLButtonElement | null>;
+  onLockAndReturn?: () => void;
+  onChangeHiddenPassword?: () => void;
+  onResetHiddenNotes?: () => void;
+  corruptedHiddenCount?: number;
+  onMoveNoteAcrossCanvas?: (
+    id: string,
+    operationId: string,
+    direction: "to-hidden" | "to-main",
+  ) => Promise<NoteCanvasMoveResult>;
+  onReconcileAfterMoveError?: (operationId?: string) => void;
+  reopenMoveErrorRef?: React.MutableRefObject<
+    ((details: MoveRecoveryItem) => void) | null
+  >;
+  moveRecoveryQueue?: MoveRecoveryQueueController;
+  onUndoMoveToast?: (undoId: string) => void;
   onAfterRestore?: () => Promise<BackupRestoreRefreshResult>;
   onRefresh: () => void;
   onCreateNote: (options: { color: NoteColor; x: number; y: number }) => void;
@@ -292,9 +343,29 @@ function isEditableContextTarget(target: EventTarget | null): boolean {
 
 export function NoteCanvas({
   snapshot,
+  canvasMode = "main",
   lastSettledBoardStatus = "ready",
   provider = "indexeddb",
   backupService,
+  initialCamera = null,
+  onCameraChange,
+  initialSearchQuery = "",
+  onSearchQueryPersist,
+  initialUserViewOverride = null,
+  onUserViewOverrideChange,
+  flushAllDraftsRef,
+  onOpenHiddenNotes,
+  isOpeningHiddenNotes = false,
+  hiddenTriggerRef,
+  onLockAndReturn,
+  onChangeHiddenPassword,
+  onResetHiddenNotes,
+  corruptedHiddenCount = 0,
+  onMoveNoteAcrossCanvas,
+  onReconcileAfterMoveError,
+  reopenMoveErrorRef,
+  moveRecoveryQueue,
+  onUndoMoveToast,
   onAfterRestore,
   onRefresh,
   onCreateNote,
@@ -307,6 +378,7 @@ export function NoteCanvas({
   onRetryDeleteNote,
   onDismissDeleteError,
 }: NoteCanvasProps) {
+  const isHiddenMode = canvasMode === "hidden";
   const viewportRef = React.useRef<HTMLDivElement | null>(null);
   const coordIndicatorRef = React.useRef<HTMLDivElement | null>(null);
   const coordXRef = React.useRef<HTMLSpanElement | null>(null);
@@ -315,10 +387,17 @@ export function NoteCanvas({
   const lastDesktopPointerLocalRef = React.useRef<Point2D | null>(null);
 
   const [viewport, setViewport] = React.useState<ViewportSize>(DEFAULT_VIEWPORT);
-  const [camera, setCamera] = React.useState<CanvasCamera>(() =>
-    createCenteredCamera(DEFAULT_VIEWPORT, { x: WORLD_CENTER_X, y: WORLD_CENTER_Y }, DEFAULT_ZOOM)
+  const [camera, setCamera] = React.useState<CanvasCamera>(
+    () =>
+      initialCamera ??
+      createCenteredCamera(
+        DEFAULT_VIEWPORT,
+        { x: WORLD_CENTER_X, y: WORLD_CENTER_Y },
+        DEFAULT_ZOOM
+      )
   );
   const cameraRef = React.useRef<CanvasCamera>(camera);
+  const hasInitialCameraRef = React.useRef(initialCamera !== null);
   const hasMeasuredViewportRef = React.useRef(false);
   const prevViewportRef = React.useRef<ViewportSize>(DEFAULT_VIEWPORT);
   const viewportSizeRef = React.useRef<ViewportSize>(DEFAULT_VIEWPORT);
@@ -373,8 +452,22 @@ export function NoteCanvas({
   const toastManager = useToastManager();
 
   const [deleteConfirmNoteId, setDeleteConfirmNoteId] = React.useState<string | null>(null);
+  const [moveConfirmNoteId, setMoveConfirmNoteId] = React.useState<string | null>(null);
+  const [moveConfirmDirection, setMoveConfirmDirection] = React.useState<
+    "to-hidden" | "to-main"
+  >(() => (isHiddenMode ? "to-main" : "to-hidden"));
+  const [moveConfirmFallbackRecord, setMoveConfirmFallbackRecord] =
+    React.useState<NoteRecord | null>(null);
+  const [isMovingNote, setIsMovingNote] = React.useState(false);
+  const [moveErrorMessage, setMoveErrorMessage] = React.useState<string | null>(null);
   const [deleteConfirmedNotice, setDeleteConfirmedNotice] = React.useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = React.useState("");
+  const [searchQuery, setSearchQuery] = React.useState(initialSearchQuery);
+  const [hasSettledFirstBoardLoad, setHasSettledFirstBoardLoad] = React.useState(
+    () => snapshot.boardStatus !== "loading"
+  );
+  if (snapshot.boardStatus !== "loading" && !hasSettledFirstBoardLoad) {
+    setHasSettledFirstBoardLoad(true);
+  }
   const [mobileSearchOpen, setMobileSearchOpen] = React.useState(false);
   const desktopSearchInputRef = React.useRef<HTMLInputElement | null>(null);
   const mobileSearchInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -488,6 +581,220 @@ export function NoteCanvas({
     []
   );
 
+  React.useEffect(() => {
+    if (!flushAllDraftsRef) return;
+    flushAllDraftsRef.current = () => {
+      for (const flush of draftFlushMapRef.current.values()) {
+        flush();
+      }
+    };
+    return () => {
+      flushAllDraftsRef.current = null;
+    };
+  }, [flushAllDraftsRef]);
+
+  const moveOperationIdRef = React.useRef<string | null>(null);
+  const moveConfirmNoteIdRef = React.useRef<string | null>(null);
+  const isMovingNoteRef = React.useRef(false);
+  const activeRecoveryItemRef = React.useRef<MoveRecoveryItem | null>(null);
+  const localMoveRecoveryQueueRef = React.useRef<MoveRecoveryItem[]>([]);
+
+  const generateMoveOperationId = () => {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (char) => {
+      const rand = Math.floor(Math.random() * 16);
+      const value = char === "x" ? rand : (rand & 0x3) | 0x8;
+      return value.toString(16);
+    });
+  };
+
+  const presentRecoveryItem = React.useCallback((item: MoveRecoveryItem) => {
+    moveOperationIdRef.current = item.operationId;
+    moveConfirmNoteIdRef.current = item.noteId;
+    activeRecoveryItemRef.current = item;
+    setMoveConfirmNoteId(item.noteId);
+    setMoveConfirmDirection(item.direction);
+    setMoveConfirmFallbackRecord(item.fallbackRecord ?? null);
+    setMoveErrorMessage(item.errorMessage);
+  }, []);
+
+  const openQueuedMoveRecoveryOrClose = React.useCallback(() => {
+    const next = moveRecoveryQueue
+      ? moveRecoveryQueue.shift()
+      : localMoveRecoveryQueueRef.current.shift();
+    if (next) {
+      presentRecoveryItem(next);
+      return;
+    }
+    moveOperationIdRef.current = null;
+    moveConfirmNoteIdRef.current = null;
+    activeRecoveryItemRef.current = null;
+    setMoveConfirmNoteId(null);
+    setMoveConfirmFallbackRecord(null);
+    setMoveErrorMessage(null);
+  }, [moveRecoveryQueue, presentRecoveryItem]);
+
+  React.useLayoutEffect(() => {
+    const mountEpoch = moveRecoveryQueue ? moveRecoveryQueue.getEpoch() : 0;
+    moveRecoveryQueue?.registerCanvasMount();
+
+    if (reopenMoveErrorRef) {
+      reopenMoveErrorRef.current = (details) => {
+        if (!isMountedRef.current) return;
+        // Never clobber an active move dialog or an in-flight move; queue this recovery
+        // in the workspace-owned queue and present it as soon as the active move settles
+        // or the canvas remounts after lock.
+        if (moveConfirmNoteIdRef.current !== null || isMovingNoteRef.current) {
+          if (moveRecoveryQueue) {
+            moveRecoveryQueue.enqueue(details);
+          } else {
+            const queue = localMoveRecoveryQueueRef.current;
+            const existingIndex = queue.findIndex(
+              (item) => item.operationId === details.operationId,
+            );
+            if (existingIndex >= 0) {
+              queue[existingIndex] = details;
+            } else {
+              queue.push(details);
+            }
+          }
+          return;
+        }
+        presentRecoveryItem(details);
+      };
+    }
+
+    let cancelled = false;
+    // Drain any workspace-retained recovery queued prior to a canvas remount (e.g. idle lock).
+    if (moveRecoveryQueue) {
+      queueMicrotask(() => {
+        if (
+          cancelled ||
+          !isMountedRef.current ||
+          moveConfirmNoteIdRef.current !== null ||
+          isMovingNoteRef.current
+        ) {
+          return;
+        }
+        const next = moveRecoveryQueue.shift();
+        if (next) {
+          presentRecoveryItem(next);
+        }
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      if (reopenMoveErrorRef) {
+        reopenMoveErrorRef.current = null;
+      }
+      // Preserve an unresolved Main -> Hidden recovery dialog across canvas remounts
+      // (e.g. Hidden auto-lock), unless vault reset / pagehide invalidated the queue epoch.
+      const unresolved = activeRecoveryItemRef.current;
+      if (
+        unresolved &&
+        unresolved.direction === "to-hidden" &&
+        !isMovingNoteRef.current &&
+        moveRecoveryQueue
+      ) {
+        moveRecoveryQueue.unshiftIfSameEpoch(unresolved, mountEpoch);
+      }
+    };
+  }, [moveRecoveryQueue, presentRecoveryItem, reopenMoveErrorRef]);
+
+  const handleRequestMoveNote = React.useCallback(
+    (id: string) => {
+      draftFlushMapRef.current.get(id)?.();
+      moveOperationIdRef.current = generateMoveOperationId();
+      moveConfirmNoteIdRef.current = id;
+      activeRecoveryItemRef.current = null;
+      setMoveErrorMessage(null);
+      setMoveConfirmNoteId(id);
+      setMoveConfirmDirection(isHiddenMode ? "to-main" : "to-hidden");
+      setMoveConfirmFallbackRecord(
+        snapshot.notes.find((r) => r.note.id === id) ?? null,
+      );
+    },
+    [isHiddenMode, snapshot.notes],
+  );
+
+  const handleConfirmMoveNote = React.useCallback(
+    async (id: string) => {
+      if (!onMoveNoteAcrossCanvas || isMovingNoteRef.current) return;
+      draftFlushMapRef.current.get(id)?.();
+      const opId = moveOperationIdRef.current ?? generateMoveOperationId();
+      const startEpoch = moveRecoveryQueue ? moveRecoveryQueue.getEpoch() : 0;
+      moveOperationIdRef.current = opId;
+      isMovingNoteRef.current = true;
+      setIsMovingNote(true);
+      setMoveErrorMessage(null);
+      try {
+        const result = await onMoveNoteAcrossCanvas(id, opId, moveConfirmDirection);
+        if (!isMountedRef.current || moveOperationIdRef.current !== opId) return;
+        const currentEpoch = moveRecoveryQueue ? moveRecoveryQueue.getEpoch() : 0;
+        if (currentEpoch !== startEpoch) {
+          openQueuedMoveRecoveryOrClose();
+          return;
+        }
+        if (result.ok || result.deferred) {
+          openQueuedMoveRecoveryOrClose();
+        } else {
+          const errorText = result.error ?? "Could not move this note. Try again.";
+          activeRecoveryItemRef.current = {
+            noteId: id,
+            operationId: opId,
+            direction: moveConfirmDirection,
+            errorMessage: errorText,
+            fallbackRecord:
+              snapshot.notes.find((r) => r.note.id === id) ??
+              (moveConfirmFallbackRecord?.note.id === id
+                ? moveConfirmFallbackRecord
+                : undefined),
+          };
+          setMoveErrorMessage(errorText);
+        }
+      } catch (error) {
+        if (!isMountedRef.current || moveOperationIdRef.current !== opId) return;
+        const currentEpoch = moveRecoveryQueue ? moveRecoveryQueue.getEpoch() : 0;
+        if (currentEpoch !== startEpoch) {
+          openQueuedMoveRecoveryOrClose();
+          return;
+        }
+        const errorText =
+          error instanceof Error && error.message
+            ? error.message
+            : "Could not move this note. Try again.";
+        activeRecoveryItemRef.current = {
+          noteId: id,
+          operationId: opId,
+          direction: moveConfirmDirection,
+          errorMessage: errorText,
+          fallbackRecord:
+            snapshot.notes.find((r) => r.note.id === id) ??
+            (moveConfirmFallbackRecord?.note.id === id
+              ? moveConfirmFallbackRecord
+              : undefined),
+        };
+        setMoveErrorMessage(errorText);
+      } finally {
+        isMovingNoteRef.current = false;
+        if (isMountedRef.current) {
+          setIsMovingNote(false);
+        }
+      }
+    },
+    [
+      moveConfirmDirection,
+      moveConfirmFallbackRecord,
+      moveRecoveryQueue,
+      onMoveNoteAcrossCanvas,
+      openQueuedMoveRecoveryOrClose,
+      snapshot.notes,
+    ]
+  );
+
   const handleDraftPendingChange = React.useCallback(
     (id: string, status: InlineDraftStatus) => {
       setInlineDraftStates((prev) => {
@@ -594,7 +901,7 @@ export function NoteCanvas({
   }, []);
 
   const [userViewOverride, setUserViewOverride] = React.useState<"canvas" | "stack" | null>(
-    null
+    initialUserViewOverride
   );
   const reducedMotion = React.useSyncExternalStore(
     subscribeReducedMotion,
@@ -636,9 +943,11 @@ export function NoteCanvas({
 
       if (!hasMeasuredViewportRef.current) {
         hasMeasuredViewportRef.current = true;
-        setCamera(
-          createCenteredCamera(next, { x: WORLD_CENTER_X, y: WORLD_CENTER_Y }, DEFAULT_ZOOM)
-        );
+        if (!hasInitialCameraRef.current) {
+          setCamera(
+            createCenteredCamera(next, { x: WORLD_CENTER_X, y: WORLD_CENTER_Y }, DEFAULT_ZOOM)
+          );
+        }
       } else if (prev.width !== next.width || prev.height !== next.height) {
         setCamera((prevCamera) => preserveCameraOnResize(prevCamera, prev, next));
       }
@@ -704,6 +1013,7 @@ export function NoteCanvas({
   // Keep camera ref and bottom-left coordinate indicator synced without pointer rerenders
   React.useLayoutEffect(() => {
     cameraRef.current = camera;
+    onCameraChange?.(camera);
     if (!canNavigateCanvas) {
       lastDesktopPointerLocalRef.current = null;
       coordModeRef.current = "center";
@@ -717,7 +1027,7 @@ export function NoteCanvas({
     } else {
       writeCoordIndicator(getViewportWorldCenter(camera, viewport), "center");
     }
-  }, [camera, canNavigateCanvas, viewport, writeCoordIndicator]);
+  }, [camera, canNavigateCanvas, onCameraChange, viewport, writeCoordIndicator]);
 
   // End any captured gesture before leaving a navigable canvas.
   React.useLayoutEffect(() => {
@@ -733,10 +1043,14 @@ export function NoteCanvas({
     gestureOwnerRef.current = { kind: "idle" };
   }, [canNavigateCanvas]);
 
-  const switchViewMode = React.useCallback((nextMode: "canvas" | "stack") => {
-    setContextMenu(null);
-    setUserViewOverride(nextMode);
-  }, []);
+  const switchViewMode = React.useCallback(
+    (nextMode: "canvas" | "stack") => {
+      setContextMenu(null);
+      setUserViewOverride(nextMode);
+      onUserViewOverrideChange?.(nextMode);
+    },
+    [onUserViewOverrideChange]
+  );
 
   const isCanvasPanning = canNavigateCanvas && isPanning;
 
@@ -1280,24 +1594,29 @@ export function NoteCanvas({
   const handleSearchQueryChange = React.useCallback(
     (nextQuery: string) => {
       setSearchQuery(nextQuery);
+      onSearchQueryPersist?.(nextQuery);
       clearPinnedCreatedNotes();
     },
-    [clearPinnedCreatedNotes]
+    [clearPinnedCreatedNotes, onSearchQueryPersist]
   );
 
   const handleClearAllSearch = React.useCallback(() => {
-    setSearchQuery(clearAllFilters());
+    const cleared = clearAllFilters();
+    setSearchQuery(cleared);
+    onSearchQueryPersist?.(cleared);
     clearPinnedCreatedNotes();
-  }, [clearPinnedCreatedNotes]);
+  }, [clearPinnedCreatedNotes, onSearchQueryPersist]);
 
   const handleTagClick = React.useCallback(
     (tag: string) => {
-      setSearchQuery((prev) =>
-        toggleFilterToken(prev, { category: "tag", value: tag })
-      );
+      setSearchQuery((prev) => {
+        const next = toggleFilterToken(prev, { category: "tag", value: tag });
+        onSearchQueryPersist?.(next);
+        return next;
+      });
       clearPinnedCreatedNotes();
     },
-    [clearPinnedCreatedNotes]
+    [clearPinnedCreatedNotes, onSearchQueryPersist]
   );
 
   const closeMobileSearch = React.useCallback((restoreFocus = false) => {
@@ -1478,6 +1797,14 @@ export function NoteCanvas({
       ? snapshot.notes.find((r) => r.note.id === deleteConfirmNoteId) ?? null
       : null;
 
+  const moveConfirmRecord =
+    moveConfirmNoteId !== null
+      ? snapshot.notes.find((r) => r.note.id === moveConfirmNoteId) ??
+        (moveConfirmFallbackRecord?.note.id === moveConfirmNoteId
+          ? moveConfirmFallbackRecord
+          : null)
+      : null;
+
   const contextMenuNoteRecord =
     contextMenu?.kind === "note"
       ? snapshot.notes.find((r) => r.note.id === contextMenu.noteId) ?? null
@@ -1582,6 +1909,11 @@ export function NoteCanvas({
   const effectiveEmptyBoardStatus =
     snapshot.boardStatus === "loading" ? lastSettledBoardStatus : snapshot.boardStatus;
   const isRefreshingBoard = snapshot.boardStatus === "loading";
+  const isInitialHiddenDecrypting =
+    isHiddenMode &&
+    !hasSettledFirstBoardLoad &&
+    snapshot.boardStatus === "loading" &&
+    snapshot.notes.length === 0;
 
   const worldCenter = getViewportWorldCenter(camera, viewport);
   const zoomPercent = Math.round(camera.zoom * 100);
@@ -1589,6 +1921,7 @@ export function NoteCanvas({
   return (
     <div
       data-workspace-theme={workspaceTheme}
+      data-canvas-mode={canvasMode}
       className="relative flex h-dvh flex-col overflow-clip bg-[var(--workspace-bg)] text-foreground"
     >
       {/* Top workspace bar */}
@@ -1599,13 +1932,13 @@ export function NoteCanvas({
             e.preventDefault();
           }
         }}
-        className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b px-3 py-2.5 backdrop-blur-md sm:grid sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center sm:gap-3 sm:px-4"
+        className="sticky top-0 z-30 flex items-center justify-between gap-1.5 border-b px-2.5 py-2.5 backdrop-blur-md sm:grid sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center sm:gap-3 sm:px-4"
         style={{
           backgroundColor: "var(--workspace-chrome)",
           borderColor: "var(--workspace-chrome-border)",
         }}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-4">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-4">
           <h1 className="flex min-h-7 shrink-0 items-center sm:min-h-8">
             <WorkspaceBrandLogo
               className="h-[21px] sm:h-[23px]"
@@ -1618,7 +1951,8 @@ export function NoteCanvas({
             data-testid="workspace-navbar-divider"
             className={cn(
               "h-5 sm:h-[22px] w-px shrink-0 bg-border",
-              deletingCount === 0 &&
+              !isHiddenMode &&
+                deletingCount === 0 &&
                 !isRefreshingBoard &&
                 workspaceSaveStatus === "idle" &&
                 !deleteConfirmedNotice &&
@@ -1626,13 +1960,38 @@ export function NoteCanvas({
             )}
           />
 
+          {isHiddenMode && (
+            <span
+              data-testid="hidden-canvas-heading"
+              className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap text-xs font-semibold tracking-tight text-foreground sm:text-sm"
+            >
+              <Lock
+                className="size-3.5 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <span className="truncate">Hidden notes</span>
+            </span>
+          )}
+
           <div
-            className="flex min-w-0 flex-wrap items-center gap-x-2 sm:gap-x-3 gap-y-0.5 text-xs text-muted-foreground"
+            className={cn(
+              "flex min-w-0 flex-nowrap items-center gap-x-1.5 sm:gap-x-3 gap-y-0.5 overflow-hidden text-xs text-muted-foreground",
+              isHiddenMode && "max-lg:gap-x-1.5",
+              isHiddenMode &&
+                deletingCount === 0 &&
+                !isRefreshingBoard &&
+                !deleteConfirmedNotice &&
+                (workspaceSaveStatus === "idle" || workspaceSaveStatus === "saved") &&
+                "max-sm:hidden"
+            )}
             data-testid="navbar-save-status"
           >
             <span
               data-testid="navbar-note-count"
-              className="sr-only shrink-0 sm:not-sr-only"
+              className={cn(
+                "shrink-0",
+                isHiddenMode ? "sr-only lg:not-sr-only" : "sr-only sm:not-sr-only"
+              )}
             >
               {hasActiveSearch
                 ? `${matchingNotesCount} of ${snapshot.notes.length} ${
@@ -1702,7 +2061,7 @@ export function NoteCanvas({
                 role="status"
                 aria-live="polite"
                 data-testid="delete-confirmed-status"
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[11px] font-medium text-emerald-700 dark:text-emerald-400"
               >
                 <Check className="size-3 shrink-0" aria-hidden="true" />
                 <span>{deleteConfirmedNotice}</span>
@@ -1721,7 +2080,12 @@ export function NoteCanvas({
             onChange={handleSearchQueryChange}
             notes={notesList}
             inputRef={desktopSearchInputRef}
-            className="w-48 md:w-72 lg:w-96"
+            placeholder={isHiddenMode ? "Search hidden notes" : "Search notes…"}
+            className={
+              isHiddenMode
+                ? "w-44 md:w-56 lg:w-72 xl:w-96"
+                : "w-48 md:w-72 lg:w-96"
+            }
           />
           <WorkspaceFilterPanel
             searchQuery={searchQuery}
@@ -1733,7 +2097,7 @@ export function NoteCanvas({
           />
         </div>
 
-        <div className="flex shrink-0 items-center justify-end gap-1.5 sm:gap-2">
+        <div className="flex shrink-0 items-center justify-end gap-1 sm:gap-2">
           {/* Compact mobile search & filter triggers (< 640px, zero overflow at 320px) */}
           <div className="flex items-center gap-1 sm:hidden">
             <Button
@@ -1791,7 +2155,9 @@ export function NoteCanvas({
               )}
             >
               <LayoutGrid className="size-3.5" aria-hidden="true" />
-              <span className="sr-only sm:not-sr-only">Canvas</span>
+              <span className={isHiddenMode ? "sr-only lg:not-sr-only" : "sr-only sm:not-sr-only"}>
+                Canvas
+              </span>
             </button>
             <button
               type="button"
@@ -1806,9 +2172,35 @@ export function NoteCanvas({
               )}
             >
               <List className="size-3.5" aria-hidden="true" />
-              <span className="sr-only sm:not-sr-only">List</span>
+              <span className={isHiddenMode ? "sr-only lg:not-sr-only" : "sr-only sm:not-sr-only"}>
+                List
+              </span>
             </button>
           </div>
+
+          {/* Hidden notes lock trigger (Main navbar, between Canvas|List and Settings) */}
+          {!isHiddenMode && onOpenHiddenNotes && (
+            <Button
+              ref={hiddenTriggerRef}
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              disabled={isOpeningHiddenNotes}
+              aria-label="Open hidden notes"
+              title="Hidden notes"
+              data-testid="workspace-hidden-notes-trigger"
+              onClick={onOpenHiddenNotes}
+            >
+              {isOpeningHiddenNotes ? (
+                <Loader2
+                  className="size-4 animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Lock className="size-4" aria-hidden="true" />
+              )}
+            </Button>
+          )}
 
           {/* Workspace settings dropdown */}
           <DropdownMenu
@@ -1883,7 +2275,7 @@ export function NoteCanvas({
                   />
                   Refresh notes
                 </DropdownMenuItem>
-                {backupService && (
+                {!isHiddenMode && backupService && (
                   <DropdownMenuItem
                     onClick={() => {
                       suppressSettingsReturnFocusRef.current = true;
@@ -1893,6 +2285,31 @@ export function NoteCanvas({
                   >
                     <DatabaseBackup className="size-3.5" />
                     Backup &amp; restore
+                  </DropdownMenuItem>
+                )}
+                {isHiddenMode && onChangeHiddenPassword && (
+                  <DropdownMenuItem
+                    data-testid="hidden-settings-change-password"
+                    onClick={() => {
+                      suppressSettingsReturnFocusRef.current = true;
+                      onChangeHiddenPassword();
+                    }}
+                  >
+                    <KeyRound className="size-3.5" />
+                    Change password…
+                  </DropdownMenuItem>
+                )}
+                {isHiddenMode && onResetHiddenNotes && (
+                  <DropdownMenuItem
+                    variant="destructive"
+                    data-testid="hidden-settings-reset"
+                    onClick={() => {
+                      suppressSettingsReturnFocusRef.current = true;
+                      onResetHiddenNotes();
+                    }}
+                  >
+                    <Trash2 className="size-3.5" />
+                    Reset hidden notes…
                   </DropdownMenuItem>
                 )}
               </DropdownMenuGroup>
@@ -1955,19 +2372,39 @@ export function NoteCanvas({
                   Off-screen note alerts
                 </DropdownMenuSwitchItem>
               </DropdownMenuGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuGroup>
-                <DropdownMenuLinkItem render={<Link href="/docs" />}>
-                  <BookOpen className="size-3.5" />
-                  Help &amp; guide
-                </DropdownMenuLinkItem>
-                <DropdownMenuLinkItem render={<Link href="/" />}>
-                  <Home className="size-3.5" />
-                  Back to home
-                </DropdownMenuLinkItem>
-              </DropdownMenuGroup>
+              {!isHiddenMode && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuGroup>
+                    <DropdownMenuLinkItem render={<Link href="/docs" />}>
+                      <BookOpen className="size-3.5" />
+                      Help &amp; guide
+                    </DropdownMenuLinkItem>
+                    <DropdownMenuLinkItem render={<Link href="/" />}>
+                      <Home className="size-3.5" />
+                      Back to home
+                    </DropdownMenuLinkItem>
+                  </DropdownMenuGroup>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
+
+          {isHiddenMode && onLockAndReturn && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              data-testid="hidden-lock-and-return"
+              aria-label="Lock and return"
+              title="Lock and return to main canvas"
+              onClick={onLockAndReturn}
+              className="h-7 max-md:w-7 max-md:px-0 md:px-2.5"
+            >
+              <Lock className="size-3.5" aria-hidden="true" />
+              <span className="sr-only md:not-sr-only">Lock and return</span>
+            </Button>
+          )}
         </div>
 
         {/* Mobile collapsible search bar overlay (anchored below navbar so header height stays 49px) */}
@@ -1985,6 +2422,7 @@ export function NoteCanvas({
               onChange={handleSearchQueryChange}
               notes={notesList}
               inputRef={mobileSearchInputRef}
+              placeholder={isHiddenMode ? "Search hidden notes" : "Search notes…"}
               autoFocus
               onEscapeEmpty={() => closeMobileSearch(true)}
               className="min-w-0 flex-1"
@@ -2048,6 +2486,7 @@ export function NoteCanvas({
       >
         {/* Floating status & recovery banners (never shift canvas layout or block notes underneath) */}
         {((snapshot.boardStatus === "unavailable" && snapshot.notes.length > 0) ||
+          (isHiddenMode && corruptedHiddenCount > 0) ||
           showOffscreenAlert) && (
           <div
             data-canvas-hud="true"
@@ -2058,6 +2497,26 @@ export function NoteCanvas({
                 : "mx-auto w-full max-w-2xl px-4 pt-4 sm:px-6 sm:pt-6"
             )}
           >
+            {isHiddenMode && corruptedHiddenCount > 0 && (
+              <div
+                role="alert"
+                data-canvas-hud="true"
+                data-testid="hidden-corrupted-notes-alert"
+                className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-600/25 bg-amber-50/95 px-3 py-2 text-xs text-amber-950 shadow-sm backdrop-blur-md dark:border-amber-300/25 dark:bg-[#2a2114]/94 dark:text-amber-100"
+              >
+                <span className="inline-flex min-w-0 items-center gap-1.5">
+                  <AlertTriangle
+                    className="size-3.5 shrink-0 text-amber-600 dark:text-amber-300"
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 break-words">
+                    {corruptedHiddenCount === 1
+                      ? "1 hidden note could not be decrypted and was left untouched in storage."
+                      : `${corruptedHiddenCount} hidden notes could not be decrypted and were left untouched in storage.`}
+                  </span>
+                </span>
+              </div>
+            )}
             {snapshot.boardStatus === "unavailable" && snapshot.notes.length > 0 && (
               <div
                 role="alert"
@@ -2163,6 +2622,13 @@ export function NoteCanvas({
                 onBringToFront={onBringToFront}
                 onRetry={onRetryNote}
                 onOpenEditor={handleOpenEditorForNote}
+                moveActionDirection={isHiddenMode ? "to-main" : "to-hidden"}
+                moveActionLabel={
+                  isHiddenMode ? "Move to Main canvas…" : "Move to Hidden notes…"
+                }
+                onRequestMove={
+                  onMoveNoteAcrossCanvas ? handleRequestMoveNote : undefined
+                }
                 onRequestDelete={onDeleteNote ? setDeleteConfirmNoteId : undefined}
                 onRetryDelete={onRetryDeleteNote ? handleRetryDelete : undefined}
                 onDismissDeleteError={onDismissDeleteError}
@@ -2230,14 +2696,57 @@ export function NoteCanvas({
           </div>
         )}
 
-        {effectiveEmptyBoardStatus === "ready" && !hasNotes && (
-          <EmptyWorkspace
-            onCreate={() => handleCreate()}
-            onRestore={backupService ? (e) => {
-              backupReturnFocusRef.current = e.currentTarget;
-              setBackupOpen(true);
-            } : undefined}
-          />
+        {isInitialHiddenDecrypting && (
+          <div
+            data-testid="hidden-canvas-loading"
+            className="absolute inset-0 grid place-items-center px-4"
+          >
+            <div className="flex flex-col items-center gap-2 text-center text-sm text-muted-foreground">
+              <Loader2
+                className="size-5 animate-spin motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+              <span>Loading hidden notes…</span>
+            </div>
+          </div>
+        )}
+
+        {!isInitialHiddenDecrypting && effectiveEmptyBoardStatus === "ready" && !hasNotes && (
+          isHiddenMode ? (
+            <div className="absolute inset-0 grid place-items-center px-4">
+              <div
+                data-testid="workspace-empty-state"
+                className="flex flex-col items-center gap-5 text-center [@media(max-height:420px)]:gap-3"
+              >
+                <div
+                  aria-hidden="true"
+                  className="grid size-16 place-items-center rounded-2xl border border-border bg-muted/60 text-muted-foreground dark:border-white/12 dark:bg-white/[0.05] [@media(max-height:420px)]:size-11"
+                >
+                  <Lock className="size-6" strokeWidth={1.6} />
+                </div>
+                <div className="grid gap-1.5">
+                  <h2 className="text-lg font-semibold tracking-tight text-foreground sm:text-xl">
+                    No hidden notes yet.
+                  </h2>
+                  <p className="max-w-xs text-sm text-muted-foreground">
+                    Create a hidden note or move one from your main canvas.
+                  </p>
+                </div>
+                <Button type="button" size="lg" onClick={() => handleCreate()}>
+                  <Plus className="size-4" aria-hidden="true" />
+                  New note
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <EmptyWorkspace
+              onCreate={() => handleCreate()}
+              onRestore={backupService ? (e) => {
+                backupReturnFocusRef.current = e.currentTarget;
+                setBackupOpen(true);
+              } : undefined}
+            />
+          )
         )}
 
         {/* Dedicated No matching notes state (both Canvas and List views) */}
@@ -2301,6 +2810,13 @@ export function NoteCanvas({
                 onBringToFront={onBringToFront}
                 onRetry={onRetryNote}
                 onOpenEditor={handleOpenEditorForNote}
+                moveActionDirection={isHiddenMode ? "to-main" : "to-hidden"}
+                moveActionLabel={
+                  isHiddenMode ? "Move to Main canvas…" : "Move to Hidden notes…"
+                }
+                onRequestMove={
+                  onMoveNoteAcrossCanvas ? handleRequestMoveNote : undefined
+                }
                 onRequestDelete={onDeleteNote ? setDeleteConfirmNoteId : undefined}
                 onRetryDelete={onRetryDeleteNote ? handleRetryDelete : undefined}
                 onDismissDeleteError={onDismissDeleteError}
@@ -2791,6 +3307,34 @@ export function NoteCanvas({
                   </ContextMenuSubContent>
                 </ContextMenuSub>
               </ContextMenuGroup>
+              {onMoveNoteAcrossCanvas && (
+                <>
+                  <ContextMenuSeparator />
+                  <ContextMenuGroup>
+                    <ContextMenuItem
+                      disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                      data-testid={
+                        isHiddenMode
+                          ? "note-context-move-to-main"
+                          : "note-context-move-to-hidden"
+                      }
+                      onClick={() => {
+                        suppressContextMenuReturnFocusRef.current = true;
+                        handleRequestMoveNote(contextMenuNoteRecord.note.id);
+                      }}
+                    >
+                      {isHiddenMode ? (
+                        <LockOpen className="size-3.5" />
+                      ) : (
+                        <Lock className="size-3.5" />
+                      )}
+                      {isHiddenMode
+                        ? "Move to Main canvas…"
+                        : "Move to Hidden notes…"}
+                    </ContextMenuItem>
+                  </ContextMenuGroup>
+                </>
+              )}
               {onDeleteNote && (
                 <>
                   <ContextMenuSeparator />
@@ -2820,6 +3364,33 @@ export function NoteCanvas({
         closeRef={closeTextEditMenuRef}
         onBeforeOpen={() => setContextMenu(null)}
         noticePlacement="workspace"
+      />
+
+      {/* Move across Main <-> Hidden canvas confirmation dialog */}
+      <HiddenNotesMoveDialog
+        record={moveConfirmRecord}
+        direction={moveConfirmDirection}
+        open={Boolean(moveConfirmRecord)}
+        hasInlineValidationError={
+          moveConfirmRecord
+            ? inlineDraftStates[moveConfirmRecord.note.id] === "invalid"
+            : false
+        }
+        isMoving={isMovingNote}
+        errorMessage={moveErrorMessage}
+        onOpenChange={(open) => {
+          if (!open && !isMovingNoteRef.current) {
+            const hadError = moveErrorMessage !== null;
+            const canceledOpId = moveOperationIdRef.current ?? undefined;
+            openQueuedMoveRecoveryOrClose();
+            if (hadError) {
+              onReconcileAfterMoveError?.(canceledOpId);
+            }
+          }
+        }}
+        onConfirmMove={(id) => {
+          void handleConfirmMoveNote(id);
+        }}
       />
 
       {/* Permanent deletion confirmation dialog */}
@@ -2868,62 +3439,134 @@ export function NoteCanvas({
               : "bottom-[calc(4rem+env(safe-area-inset-bottom,0px))] md:bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))]"
           )}
         >
-          {toastManager.toasts.map((toast) => (
-            <ToastRoot
-              key={toast.id}
-              toast={toast}
-              swipeDirection={["down", "left"]}
-              data-canvas-hud="true"
-              data-testid="workspace-info-toast"
-            >
-              <ToastContent className="items-start gap-2.5 p-3 [@media(max-height:460px)]:p-2.5">
-                <span
-                  className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
-                  aria-hidden="true"
+          {toastManager.toasts.map((toast) => {
+            const toastData = toast.data as
+              | { kind?: string; moveUndoId?: string }
+              | undefined;
+            const kind = toastData?.kind;
+            const isMoveToast =
+              kind === "note-moved-to-hidden" || kind === "note-moved-to-main";
+            const isHiddenInfo = kind === "hidden-info";
+            const isHiddenError = kind === "hidden-error";
+
+            if (isMoveToast) {
+              return (
+                <ToastRoot
+                  key={toast.id}
+                  toast={toast}
+                  swipeDirection={["down", "left"]}
+                  data-canvas-hud="true"
+                  data-testid="workspace-move-toast"
                 >
-                  <Info className="size-3.5" />
-                </span>
-                <div className="grid min-w-0 flex-1 gap-1">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="grid min-w-0 gap-0.5">
-                      {toast.title && <ToastTitle>{toast.title}</ToastTitle>}
-                      {toast.description && (
-                        <ToastDescription>{toast.description}</ToastDescription>
+                  <ToastContent className="items-center justify-between gap-2.5 px-3 py-2.5">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                        aria-hidden="true"
+                      >
+                        <Check className="size-3.5" />
+                      </span>
+                      {toast.title && (
+                        <ToastTitle className="truncate font-medium">
+                          {toast.title}
+                        </ToastTitle>
                       )}
                     </div>
-                    <ToastClose
-                      aria-label="Close notification"
-                      data-testid="workspace-toast-close"
-                      className="-mt-0.5 -mr-1"
-                    >
-                      <X className="size-3.5" aria-hidden="true" />
-                    </ToastClose>
-                  </div>
-                  <div className="mt-1 flex items-center">
-                    {(toast.data as { kind?: string } | undefined)?.kind ===
-                    "created-under-filter" ? (
-                      <ToastAction
-                        type="button"
-                        data-testid="workspace-toast-show-all-notes"
-                        onClick={handleClearAllSearch}
+                    <div className="flex shrink-0 items-center gap-1">
+                      {toastData?.moveUndoId && onUndoMoveToast && (
+                        <ToastAction
+                          type="button"
+                          data-testid="workspace-toast-undo-move"
+                          onClick={() => {
+                            const undoId = toastData.moveUndoId!;
+                            onUndoMoveToast(undoId);
+                            toastManager.close(toast.id);
+                          }}
+                        >
+                          Undo
+                        </ToastAction>
+                      )}
+                      <ToastClose
+                        aria-label="Close notification"
+                        data-testid="workspace-toast-close"
                       >
-                        <span>Show all notes</span>
-                      </ToastAction>
+                        <X className="size-3.5" aria-hidden="true" />
+                      </ToastClose>
+                    </div>
+                  </ToastContent>
+                </ToastRoot>
+              );
+            }
+
+            return (
+              <ToastRoot
+                key={toast.id}
+                toast={toast}
+                swipeDirection={["down", "left"]}
+                data-canvas-hud="true"
+                data-testid="workspace-info-toast"
+              >
+                <ToastContent className="items-start gap-2.5 p-3 [@media(max-height:460px)]:p-2.5">
+                  <span
+                    className={cn(
+                      "mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-md",
+                      isHiddenError
+                        ? "bg-destructive/15 text-destructive"
+                        : "bg-muted text-muted-foreground"
+                    )}
+                    aria-hidden="true"
+                  >
+                    {isHiddenInfo ? (
+                      <Lock className="size-3.5" />
+                    ) : isHiddenError ? (
+                      <AlertTriangle className="size-3.5" />
                     ) : (
-                      <ToastAction
-                        type="button"
-                        data-testid="workspace-toast-open-settings"
-                        onClick={handleOpenSettingsToOffscreenPref}
+                      <Info className="size-3.5" />
+                    )}
+                  </span>
+                  <div className="grid min-w-0 flex-1 gap-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="grid min-w-0 gap-0.5">
+                        {toast.title && <ToastTitle>{toast.title}</ToastTitle>}
+                        {toast.description && (
+                          <ToastDescription>{toast.description}</ToastDescription>
+                        )}
+                      </div>
+                      <ToastClose
+                        aria-label="Close notification"
+                        data-testid="workspace-toast-close"
+                        className="-mt-0.5 -mr-1"
                       >
-                        <Settings className="size-3" aria-hidden="true" />
-                        <span>Open Settings</span>
-                      </ToastAction>
+                        <X className="size-3.5" aria-hidden="true" />
+                      </ToastClose>
+                    </div>
+                    {!isHiddenInfo && !isHiddenError && (
+                      <div className="mt-1 flex items-center">
+                        {kind === "created-under-filter" ? (
+                          <ToastAction
+                            type="button"
+                            data-testid="workspace-toast-show-all-notes"
+                            onClick={handleClearAllSearch}
+                          >
+                            <span>Show all notes</span>
+                          </ToastAction>
+                        ) : (
+                          <ToastAction
+                            type="button"
+                            data-testid="workspace-toast-open-settings"
+                            onClick={handleOpenSettingsToOffscreenPref}
+                          >
+                            <Settings className="size-3" aria-hidden="true" />
+                            <span>Open Settings</span>
+                          </ToastAction>
+                        )}
+                      </div>
                     )}
                   </div>
-                </div>
-              </ToastContent>
-            </ToastRoot>
-          ))}
+                </ToastContent>
+              </ToastRoot>
+            );
+          })}
         </ToastViewport>
       </ToastPortal>
 

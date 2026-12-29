@@ -6,6 +6,7 @@ import {
   DatabaseBackup,
   HardDrive,
   Info,
+  Lock,
   ShieldAlert,
 } from "lucide-react";
 import { NOTE_LIMITS } from "@/lib/contracts/notes";
@@ -1082,7 +1083,167 @@ export default function DocsPage() {
             </div>
           </section>
 
-          {/* 7. Browser storage & offline limits */}
+          {/* 7. Hidden notes */}
+          <section aria-labelledby="hidden-notes" className="space-y-4">
+            <SectionHeading id="hidden-notes">
+              Hidden notes (separate password-protected canvas)
+            </SectionHeading>
+            <p>
+              Click the{" "}
+              <strong className="font-medium text-[var(--pub-fg)]">Lock</strong>{" "}
+              button in the main workspace navbar (between the{" "}
+              <InlineCode>Canvas | List</InlineCode> switcher and{" "}
+              <InlineCode>Settings</InlineCode>) to set up or unlock{" "}
+              <strong className="font-medium text-[var(--pub-fg)]">
+                Hidden notes
+              </strong>
+              —a separate canvas for personal or private sticky notes.
+            </p>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div
+                className="rounded-xl border p-4 space-y-2"
+                style={{
+                  backgroundColor: "var(--pub-surface)",
+                  borderColor: "var(--pub-border)",
+                }}
+              >
+                <div className="flex items-center gap-2 text-sm font-semibold text-[var(--pub-fg)]">
+                  <Lock className="size-4" aria-hidden="true" />
+                  <span>Setup, unlocking &amp; isolation</span>
+                </div>
+                <ul className="list-disc space-y-1.5 pl-4 text-xs leading-relaxed">
+                  <li>
+                    <strong className="font-medium text-[var(--pub-fg)]">
+                      First-time setup:
+                    </strong>{" "}
+                    Choose a password between 8 and 128 characters. Unlocked
+                    encryption keys and decrypted hidden notes stay in tab
+                    memory only—never in <InlineCode>localStorage</InlineCode>{" "}
+                    or <InlineCode>sessionStorage</InlineCode>.
+                  </li>
+                  <li>
+                    <strong className="font-medium text-[var(--pub-fg)]">
+                      Complete workspace isolation:
+                    </strong>{" "}
+                    Hidden notes have their own canvas, camera, note count,
+                    search bar (<InlineCode>Search hidden notes</InlineCode>),
+                    filters, and tag suggestions. Main canvas search and counts
+                    never include hidden notes.
+                  </li>
+                  <li>
+                    <strong className="font-medium text-[var(--pub-fg)]">
+                      Auto-lock &amp; return:
+                    </strong>{" "}
+                    Click <InlineCode>Lock and return</InlineCode> at any time.
+                    Hidden notes also lock automatically after{" "}
+                    <strong className="font-medium text-[var(--pub-fg)]">
+                      15 minutes of inactivity
+                    </strong>
+                    , on page reload or tab close, or when another tab changes
+                    the password or resets hidden notes.
+                  </li>
+                </ul>
+              </div>
+
+              <div
+                className="rounded-xl border p-4 space-y-2"
+                style={{
+                  backgroundColor: "var(--pub-surface)",
+                  borderColor: "var(--pub-border)",
+                }}
+              >
+                <div className="flex items-center gap-2 text-sm font-semibold text-[var(--pub-fg)]">
+                  <ArrowRight className="size-4" aria-hidden="true" />
+                  <span>Moving notes &amp; Undo</span>
+                </div>
+                <ul className="list-disc space-y-1.5 pl-4 text-xs leading-relaxed">
+                  <li>
+                    Open a note&apos;s <InlineCode>•••</InlineCode> menu or
+                    right-click context menu and choose{" "}
+                    <InlineCode>Move to Hidden notes…</InlineCode> (on Main) or{" "}
+                    <InlineCode>Move to Main canvas…</InlineCode> (on Hidden).
+                  </li>
+                  <li>
+                    Once Hidden notes are set up, you can move a note from Main
+                    into Hidden{" "}
+                    <strong className="font-medium text-[var(--pub-fg)]">
+                      even while Hidden notes are locked
+                    </strong>
+                    —it is sealed locally with the vault&apos;s public key and
+                    appears intact when you next unlock.
+                  </li>
+                  <li>
+                    Moving a note shows a 6-second toast with an{" "}
+                    <InlineCode>Undo</InlineCode> button so you can immediately
+                    return it to its previous canvas with its original fields
+                    intact.
+                  </li>
+                </ul>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-base font-semibold text-[var(--pub-fg)]">
+                Encryption, password changes &amp; reset
+              </h3>
+              <ul className="list-disc space-y-1.5 pl-5">
+                <li>
+                  <strong className="font-medium text-[var(--pub-fg)]">
+                    Client-side encryption:
+                  </strong>{" "}
+                  Hidden note fields (title, body, color, status, priority,
+                  date, checklist, card size, minimized state, and coordinates)
+                  are encrypted in your browser with{" "}
+                  <InlineCode>AES-256-GCM</InlineCode> under a random vault key
+                  wrapped with <InlineCode>PBKDF2-SHA256</InlineCode> (600,000
+                  iterations), plus <InlineCode>RSA-OAEP-256</InlineCode>{" "}
+                  public-key sealing for moves while locked.
+                </li>
+                <li>
+                  <strong className="font-medium text-[var(--pub-fg)]">
+                    Secure Context requirement:
+                  </strong>{" "}
+                  Because browser Web Crypto is required, Hidden notes work over{" "}
+                  <InlineCode>HTTPS</InlineCode>,{" "}
+                  <InlineCode>localhost</InlineCode>, and loopback addresses
+                  such as <InlineCode>127.0.0.1</InlineCode> or{" "}
+                  <InlineCode>[::1]</InlineCode>. Over plain HTTP on a LAN IP,
+                  the dialog reports Hidden notes as unavailable.
+                </li>
+                <li>
+                  <strong className="font-medium text-[var(--pub-fg)]">
+                    Change password &amp; no-recovery reset:
+                  </strong>{" "}
+                  While unlocked, open Hidden{" "}
+                  <InlineCode>Settings</InlineCode> to change your password or
+                  reset hidden notes. There is{" "}
+                  <strong className="font-medium text-[var(--pub-fg)]">
+                    no password recovery
+                  </strong>
+                  —if you forget your password, use{" "}
+                  <InlineCode>Forgot password? Reset hidden notes…</InlineCode>{" "}
+                  and type <InlineCode>RESET</InlineCode> to permanently delete
+                  all hidden notes and start fresh (main canvas notes stay
+                  untouched).
+                </li>
+              </ul>
+            </div>
+
+            <Callout title="Honest security scope (especially with PostgreSQL)" tone="warning">
+              Client-side encryption keeps hidden note contents unreadable at
+              rest in IndexedDB or PostgreSQL without your password, and hides
+              them from casual shoulder-surfing. However, in a self-hosted{" "}
+              <InlineCode>NOTES_STORAGE=postgres</InlineCode> deployment without
+              user accounts or network access control, anyone who can reach the
+              app URL could still delete or reset encrypted rows, or copy
+              encrypted vault metadata for offline password guessing. Use a
+              strong password and protect hosted deployments with your own
+              access control.
+            </Callout>
+          </section>
+
+          {/* 8. Browser storage & offline limits */}
           <section aria-labelledby="storage-and-offline" className="space-y-4">
             <SectionHeading id="storage-and-offline">
               Browser storage (IndexedDB) &amp; offline limits
@@ -1177,10 +1338,14 @@ export default function DocsPage() {
                   <li>
                     Includes{" "}
                     <strong className="font-medium text-[var(--pub-fg)]">
-                      committed (saved) live notes only
+                      committed (saved) main-canvas notes only
                     </strong>
-                    . Unsaved edits are excluded until saved, and permanently
-                    deleted notes are not exported.
+                    —<strong className="font-medium text-[var(--pub-fg)]">
+                      hidden notes are excluded
+                    </strong>{" "}
+                    from <InlineCode>v4</InlineCode> backups. Unsaved edits are
+                    excluded until saved, and permanently deleted notes are not
+                    exported.
                   </li>
                   <li>
                     Downloads as plain-text JSON (

@@ -1,0 +1,513 @@
+{
+  "id": "54d0b677-8bbe-46cb-a07a-468709c02d8f",
+  "prevId": "88aa1f2d-95dd-4ddf-948c-e568e1c1750d",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.hidden_move_receipts": {
+      "name": "hidden_move_receipts",
+      "schema": "",
+      "columns": {
+        "operation_id": {
+          "name": "operation_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "vault_id": {
+          "name": "vault_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "direction": {
+          "name": "direction",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "note_id": {
+          "name": "note_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "result_record": {
+          "name": "result_record",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "superseded": {
+          "name": "superseded",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "hidden_move_receipts_direction": {
+          "name": "hidden_move_receipts_direction",
+          "value": "\"hidden_move_receipts\".\"direction\" in ('to-hidden', 'to-main')"
+        },
+        "hidden_move_receipts_result_object": {
+          "name": "hidden_move_receipts_result_object",
+          "value": "jsonb_typeof(\"hidden_move_receipts\".\"result_record\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.hidden_notes": {
+      "name": "hidden_notes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "envelope": {
+          "name": "envelope",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "z_index": {
+          "name": "z_index",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revision": {
+          "name": "revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "hidden_notes_z_index_key": {
+          "name": "hidden_notes_z_index_key",
+          "columns": [
+            {
+              "expression": "z_index",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "hidden_notes_z_index_bounds": {
+          "name": "hidden_notes_z_index_bounds",
+          "value": "\"hidden_notes\".\"z_index\" between 1 and 9007199254740991"
+        },
+        "hidden_notes_revision_bounds": {
+          "name": "hidden_notes_revision_bounds",
+          "value": "\"hidden_notes\".\"revision\" between 1 and 9007199254740991"
+        },
+        "hidden_notes_envelope_shape": {
+          "name": "hidden_notes_envelope_shape",
+          "value": "\n    jsonb_typeof(\"hidden_notes\".\"envelope\") = 'object'\n    and \"hidden_notes\".\"envelope\" ?& array['v', 'mode', 'iv', 'ciphertext']\n    and \"hidden_notes\".\"envelope\" - array['v', 'mode', 'iv', 'ciphertext', 'wrappedKey'] = '{}'::jsonb\n    and \"hidden_notes\".\"envelope\"->'v' = '1'::jsonb\n    and jsonb_typeof(\"hidden_notes\".\"envelope\"->'iv') = 'string'\n    and jsonb_typeof(\"hidden_notes\".\"envelope\"->'ciphertext') = 'string'\n    and (\n      (\"hidden_notes\".\"envelope\"->'mode' = '\"vault\"'::jsonb and not (\"hidden_notes\".\"envelope\" ? 'wrappedKey'))\n      or (\"hidden_notes\".\"envelope\"->'mode' = '\"sealed\"'::jsonb and \"hidden_notes\".\"envelope\" ? 'wrappedKey'\n        and jsonb_typeof(\"hidden_notes\".\"envelope\"->'wrappedKey') = 'string')\n    )\n  "
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.hidden_vault": {
+      "name": "hidden_vault",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "'default'"
+        },
+        "vault_id": {
+          "name": "vault_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key_version": {
+          "name": "key_version",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "next_revision": {
+          "name": "next_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "kdf": {
+          "name": "kdf",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wrapped_vault_key": {
+          "name": "wrapped_vault_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wrapped_vault_key_iv": {
+          "name": "wrapped_vault_key_iv",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verifier": {
+          "name": "verifier",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verifier_iv": {
+          "name": "verifier_iv",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "seal_public_key_jwk": {
+          "name": "seal_public_key_jwk",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wrapped_seal_private_key": {
+          "name": "wrapped_seal_private_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wrapped_seal_private_key_iv": {
+          "name": "wrapped_seal_private_key_iv",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "hidden_vault_singleton": {
+          "name": "hidden_vault_singleton",
+          "value": "\"hidden_vault\".\"id\" = 'default'"
+        },
+        "hidden_vault_version": {
+          "name": "hidden_vault_version",
+          "value": "\"hidden_vault\".\"version\" = 1"
+        },
+        "hidden_vault_key_version": {
+          "name": "hidden_vault_key_version",
+          "value": "\"hidden_vault\".\"key_version\" between 1 and 9007199254740991"
+        },
+        "hidden_vault_next_revision": {
+          "name": "hidden_vault_next_revision",
+          "value": "\"hidden_vault\".\"next_revision\" between 1 and 9007199254740991"
+        },
+        "hidden_vault_kdf_object": {
+          "name": "hidden_vault_kdf_object",
+          "value": "jsonb_typeof(\"hidden_vault\".\"kdf\") = 'object'"
+        },
+        "hidden_vault_public_key_object": {
+          "name": "hidden_vault_public_key_object",
+          "value": "jsonb_typeof(\"hidden_vault\".\"seal_public_key_jwk\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.note_tombstones": {
+      "name": "note_tombstones",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.notes": {
+      "name": "notes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "content": {
+          "name": "content",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "color": {
+          "name": "color",
+          "type": "note_color",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'yellow'"
+        },
+        "status": {
+          "name": "status",
+          "type": "note_status",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "priority": {
+          "name": "priority",
+          "type": "note_priority",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "date": {
+          "name": "date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "checklist": {
+          "name": "checklist",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "width": {
+          "name": "width",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "height": {
+          "name": "height",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_minimized": {
+          "name": "is_minimized",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "x": {
+          "name": "x",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "y": {
+          "name": "y",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "z_index": {
+          "name": "z_index",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "notes_z_index_key": {
+          "name": "notes_z_index_key",
+          "columns": [
+            {
+              "expression": "z_index",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "notes_priority_requires_status": {
+          "name": "notes_priority_requires_status",
+          "value": "\"notes\".\"priority\" is null or \"notes\".\"status\" is not null"
+        },
+        "notes_title_length": {
+          "name": "notes_title_length",
+          "value": "char_length(\"notes\".\"title\") <= 120"
+        },
+        "notes_content_length": {
+          "name": "notes_content_length",
+          "value": "char_length(\"notes\".\"content\") <= 10000"
+        },
+        "notes_checklist_bounds": {
+          "name": "notes_checklist_bounds",
+          "value": "jsonb_typeof(\"notes\".\"checklist\") = 'array' and jsonb_array_length(\"notes\".\"checklist\") <= 50"
+        },
+        "notes_width_bounds": {
+          "name": "notes_width_bounds",
+          "value": "\"notes\".\"width\" is null or \"notes\".\"width\" between 220 and 680"
+        },
+        "notes_height_bounds": {
+          "name": "notes_height_bounds",
+          "value": "\"notes\".\"height\" is null or \"notes\".\"height\" between 160 and 720"
+        },
+        "notes_position_bounds": {
+          "name": "notes_position_bounds",
+          "value": "\n    \"notes\".\"x\" between 0 and 4096\n    and \"notes\".\"y\" between 0 and 4096\n  "
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {
+    "public.note_color": {
+      "name": "note_color",
+      "schema": "public",
+      "values": [
+        "yellow",
+        "peach",
+        "sage",
+        "lavender"
+      ]
+    },
+    "public.note_priority": {
+      "name": "note_priority",
+      "schema": "public",
+      "values": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "public.note_status": {
+      "name": "note_status",
+      "schema": "public",
+      "values": [
+        "todo",
+        "in_progress",
+        "done"
+      ]
+    }
+  },
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}

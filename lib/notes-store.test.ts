@@ -2643,4 +2643,149 @@ describe("Milestone 1: optional task status, task priority, and calendar date", 
     assert.equal(reloaded.getSnapshot().notes[0].note.height, 300);
     assert.equal(reloaded.getSnapshot().notes[0].note.isMinimized, true);
   });
+
+  it("removeMovedNote removes without retiring UUID, blocks stale overlapping loadNotes, and allows clean Undo / move-back reconciliation", async () => {
+    const movedNote: NoteDTO = {
+      id: "aaaaaaaa-1111-4111-8111-111111111111",
+      title: "Local dev commands",
+      content: "pnpm dev\npnpm lint\n#dev",
+      color: "lavender",
+      status: null,
+      priority: null,
+      date: null,
+      checklist: [],
+      width: null,
+      height: null,
+      isMinimized: false,
+      x: 2048,
+      y: 2048,
+      zIndex: 1,
+      createdAt: "2026-12-27T00:00:00.000Z",
+      updatedAt: "2026-12-27T00:00:00.000Z",
+    };
+    const backend = new ContractMockBackend();
+    backend.seed(movedNote);
+    const store = new NotesStore(backend);
+    await store.loadNotes();
+    store.setActiveNote(movedNote.id);
+    assert.equal(store.getSnapshot().notes.length, 1);
+    assert.equal(store.getSnapshot().activeNoteId, movedNote.id);
+
+    // Start a loadNotes that still sees movedNote on the backend before move commits
+    let releaseStaleList!: () => void;
+    const staleListStarted = new Promise<void>((resolve) => {
+      backend.setListGate(
+        () =>
+          new Promise<void>((release) => {
+            releaseStaleList = release;
+            resolve();
+          })
+      );
+    });
+    const staleLoadPromise = store.loadNotes({ background: true });
+    await staleListStarted;
+
+    // Move completes while stale GET is in flight
+    backend.notes.delete(movedNote.id);
+    store.removeMovedNote(movedNote.id.toUpperCase());
+    assert.equal(store.getSnapshot().notes.length, 0);
+    assert.equal(store.getSnapshot().activeNoteId, null);
+
+    // Stale GET resolves (returning pre-move snapshot) -> must NOT resurrect moved note
+    releaseStaleList();
+    await staleLoadPromise;
+    assert.equal(store.getSnapshot().notes.length, 0);
+
+    // Undo / Move back restores the exact same UUID on backend -> fresh loadNotes brings it right back!
+    backend.seed(movedNote);
+    await store.loadNotes({ background: true });
+    assert.equal(store.getSnapshot().notes.length, 1);
+    assert.equal(store.getSnapshot().notes[0].note.id, movedNote.id);
+    assert.equal(store.getSnapshot().notes[0].note.title, movedNote.title);
+
+    // Another tab observing the note disappear on background refresh can ALSO reconcile when Undo restores it
+    const peerStore = new NotesStore(backend);
+    await peerStore.loadNotes();
+    assert.equal(peerStore.getSnapshot().notes.length, 1);
+
+    backend.notes.delete(movedNote.id);
+    await peerStore.loadNotes({ background: true });
+    assert.equal(peerStore.getSnapshot().notes.length, 0);
+
+    backend.seed(movedNote);
+    await peerStore.loadNotes({ background: true });
+    assert.equal(peerStore.getSnapshot().notes.length, 1);
+    assert.equal(peerStore.getSnapshot().notes[0].note.id, movedNote.id);
+  });
+
+  it("superseded loadNotes awaits the newer active load so callers always observe an applied snapshot", async () => {
+    const backend = new ContractMockBackend();
+    const noteId = "77777777-2222-4222-8222-222222222222";
+    backend.seed({
+      id: noteId,
+      title: "Moved note",
+      content: "",
+      color: "yellow",
+      status: null,
+      priority: null,
+      date: null,
+      checklist: [],
+      width: null,
+      height: null,
+      isMinimized: false,
+      x: 100,
+      y: 100,
+      zIndex: 1,
+      createdAt: "2026-12-29T00:00:00.000Z",
+      updatedAt: "2026-12-29T00:00:00.000Z",
+    });
+
+    const store = new NotesStore(backend);
+    await store.loadNotes();
+    assert.equal(store.getSnapshot().notes.length, 1);
+
+    // Move removes note from backend storage
+    backend.notes.delete(noteId);
+
+    // Hold load #1 and supersede it with held load #2
+    let releaseLoad1!: () => void;
+    let releaseLoad2!: () => void;
+    const load1Started = new Promise<void>((resolve) => {
+      backend.setListGate(() => {
+        resolve();
+        return new Promise<void>((r) => {
+          releaseLoad1 = r;
+        });
+      });
+    });
+
+    let load1Resolved = false;
+    const load1Promise = store.loadNotes({ background: true }).then(() => {
+      load1Resolved = true;
+    });
+    await load1Started;
+
+    const load2Started = new Promise<void>((resolve) => {
+      backend.setListGate(() => {
+        resolve();
+        return new Promise<void>((r) => {
+          releaseLoad2 = r;
+        });
+      });
+    });
+    const load2Promise = store.loadNotes({ background: true });
+    await load2Started;
+
+    // Releasing superseded load #1 MUST NOT resolve load1Promise while load #2 is still applying
+    releaseLoad1();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(load1Resolved, false);
+    assert.equal(store.getSnapshot().notes.length, 1);
+
+    // Once load #2 resolves and applies the fresh snapshot, BOTH promises settle with the updated snapshot
+    releaseLoad2();
+    await Promise.all([load1Promise, load2Promise]);
+    assert.equal(load1Resolved, true);
+    assert.equal(store.getSnapshot().notes.length, 0);
+  });
 });

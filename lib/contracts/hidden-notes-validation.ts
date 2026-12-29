@@ -102,6 +102,7 @@ export const setupHiddenVaultInput = z.strictObject({
 });
 
 export const updateHiddenVaultInput = z.strictObject({
+  expectedVaultId: noteId,
   expectedKeyVersion: z.number().int().min(1),
   kdf: hiddenVaultKdfSchema,
   wrappedVaultKey: base64ExactBytes(48, "Wrapped vault key"),
@@ -109,6 +110,7 @@ export const updateHiddenVaultInput = z.strictObject({
 });
 
 export const storedHiddenVaultMetadataSchema = setupHiddenVaultInput.extend({
+  vaultId: noteId,
   keyVersion: z.number().int().min(1),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
@@ -151,22 +153,39 @@ export function isValidEncryptedNoteEnvelope(value: unknown): value is Encrypted
 export const createHiddenNoteInput = z.strictObject({
   id: noteId,
   envelope: encryptedNoteEnvelopeSchema,
+  expectedVaultId: noteId,
 });
 
 export const updateHiddenNoteInput = z
   .strictObject({
+    expectedVaultId: noteId,
+    expectedRevision: z.number().int().min(1).optional(),
     envelope: encryptedNoteEnvelopeSchema.optional(),
     bringToFront: z.literal(true).optional(),
   })
   .refine(
     (value) => value.envelope !== undefined || value.bringToFront === true,
     "Send an updated envelope or bringToFront.",
+  )
+  .refine(
+    (value) => value.envelope === undefined || value.expectedRevision !== undefined,
+    {
+      path: ["expectedRevision"],
+      message: "Send expectedRevision when updating a hidden note envelope.",
+    },
   );
+
+const noteVersionToken = z
+  .string()
+  .regex(/^[0-9a-f]{64}$/, "Source version token must be a valid 64-character lowercase hex digest.");
 
 export const moveMainNoteToHiddenInput = z.strictObject({
   id: noteId,
   envelope: encryptedNoteEnvelopeSchema,
+  expectedVaultId: noteId,
   expectedKeyVersion: z.number().int().min(1),
+  expectedSourceVersion: noteVersionToken,
+  operationId: noteId.optional(),
 });
 
 const plainText = z.string().refine(
@@ -204,11 +223,15 @@ export const moveHiddenNoteToMainInput = z.strictObject({
     .partial()
     .refine(pairedPosition, positionMessage)
     .refine(priorityCreateRule, priorityRequiresStatusMessage),
+  expectedVaultId: noteId,
+  expectedSourceRevision: z.number().int().min(1),
+  operationId: noteId.optional(),
 });
 
 export const storedHiddenNoteRecordSchema = z.strictObject({
   id: noteId,
   zIndex: z.int(),
+  revision: z.number().int().min(1),
   envelope: encryptedNoteEnvelopeSchema,
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),

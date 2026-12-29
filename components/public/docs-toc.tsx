@@ -13,6 +13,7 @@ export const DOCS_SECTIONS: readonly DocsSectionLink[] = [
   { id: "canvas-and-list", label: "Canvas & List views" },
   { id: "navigation-and-menus", label: "Pan, zoom & context menus" },
   { id: "controls", label: "Keyboard & mobile controls" },
+  { id: "hidden-notes", label: "Hidden notes" },
   { id: "storage-and-offline", label: "Browser storage & offline" },
   { id: "backup-and-restore", label: "JSON backup & restore" },
   { id: "self-hosting", label: "Self-hosting & PostgreSQL" },

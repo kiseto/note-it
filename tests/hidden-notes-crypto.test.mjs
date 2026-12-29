@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 
-import { HIDDEN_NOTES_LIMITS } from "../lib/contracts/hidden-notes.ts";
+import {
+  computeNoteVersionToken,
+  HIDDEN_NOTES_LIMITS,
+} from "../lib/contracts/hidden-notes.ts";
 import {
   encryptedNoteEnvelopeSchema,
   setupHiddenVaultInput,
@@ -44,10 +48,13 @@ const SAMPLE_PLAINTEXT = {
   y: 1840,
 };
 
-function toStoredVaultMetadata(request, keyVersion = 1) {
+const SAMPLE_VAULT_ID = "44444444-4444-4444-8444-444444444444";
+
+function toStoredVaultMetadata(request, keyVersion = 1, vaultId = SAMPLE_VAULT_ID) {
   const now = new Date().toISOString();
   return {
     ...request,
+    vaultId,
     keyVersion,
     createdAt: now,
     updatedAt: now,
@@ -146,6 +153,7 @@ test("changing password re-wraps Vault DEK without breaking existing vault or se
     { iterations: FAST_TEST_ITERATIONS },
   );
   assert.equal(updateHiddenVaultInput.safeParse(changed.request).success, true);
+  assert.equal(changed.request.expectedVaultId, SAMPLE_VAULT_ID);
   assert.equal(changed.request.expectedKeyVersion, 1);
 
   const vaultV2 = {
@@ -192,4 +200,41 @@ test("rejects short/blank passwords and private JWK parameters", async () => {
     sealPublicKeyJwk: { ...request.sealPublicKeyJwk, d: "leaked-private-component" },
   };
   assert.equal(setupHiddenVaultInput.safeParse(leakedPrivateJwk).success, false);
+});
+
+test("computeNoteVersionToken matches node:crypto SHA-256 and distinguishes edits at max timestamp", () => {
+  const maxIso = "9999-12-31T23:59:59.999Z";
+  const baseNote = {
+    id: SAMPLE_NOTE_ID.toUpperCase(),
+    ...SAMPLE_PLAINTEXT,
+    zIndex: 4,
+    createdAt: maxIso,
+    updatedAt: maxIso,
+  };
+  const canonicalPayload = JSON.stringify([
+    baseNote.id.toLowerCase(),
+    baseNote.title,
+    baseNote.content,
+    baseNote.color,
+    baseNote.status,
+    baseNote.priority,
+    baseNote.date,
+    baseNote.checklist.map((item) => [item.id.toLowerCase(), item.text, item.checked]),
+    baseNote.width,
+    baseNote.height,
+    baseNote.isMinimized,
+    baseNote.x,
+    baseNote.y,
+    baseNote.zIndex,
+    baseNote.createdAt,
+    baseNote.updatedAt,
+  ]);
+  const expectedSha256 = createHash("sha256").update(canonicalPayload, "utf8").digest("hex");
+  const token1 = computeNoteVersionToken(baseNote);
+  assert.equal(token1, expectedSha256);
+
+  // Editing title while updatedAt remains clamped at 9999-12-31T23:59:59.999Z produces a new token
+  const token2 = computeNoteVersionToken({ ...baseNote, title: "Gift ideas edited" });
+  assert.notEqual(token2, token1);
+  assert.match(token2, /^[0-9a-f]{64}$/);
 });

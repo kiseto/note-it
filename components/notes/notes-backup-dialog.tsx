@@ -555,8 +555,15 @@ export function NotesBackupDialog({
                   </p>
                 )}
                 <p>
-                  Backups cover <strong className="font-medium text-foreground">saved notes only</strong>{" "}
-                  and are saved as plain JSON text. Unsaved edits are not
+                  Backups cover{" "}
+                  <strong className="font-medium text-foreground">
+                    saved main-canvas notes only
+                  </strong>{" "}
+                  and{" "}
+                  <strong className="font-medium text-foreground">
+                    exclude hidden notes
+                  </strong>
+                  . They are saved as plain JSON text, and unsaved edits are not
                   included until saved.
                 </p>
               </div>

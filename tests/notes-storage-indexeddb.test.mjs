@@ -146,7 +146,7 @@ test("an incompatible version remains unavailable and its data is preserved", as
     const page = await openFixture(context);
     const data = await page.evaluate(async () => {
       const db = await new Promise((resolve, reject) => {
-        const request = indexedDB.open("note-it", 60);
+        const request = indexedDB.open("note-it", 70);
         request.onupgradeneeded = () => {
           const notes = request.result.createObjectStore("notes", { keyPath: "id" });
           notes.put({ id: "retained", content: "Existing data" });
@@ -167,7 +167,7 @@ test("an incompatible version remains unavailable and its data is preserved", as
         db.close();
       }
     });
-    assert.equal(data.version, 60);
+    assert.equal(data.version, 70);
     assert.deepEqual(data.row, { id: "retained", content: "Existing data" });
     assert.equal(data.snapshot.boardStatus, "unavailable");
     assert.match(data.snapshot.boardError, /open your stored notes/i);
@@ -182,7 +182,7 @@ test("a different schema at the same version is left intact", async () => {
     const page = await openFixture(context);
     const result = await page.evaluate(async () => {
       const open = () => new Promise((resolve, reject) => {
-        const request = indexedDB.open("note-it", 50);
+        const request = indexedDB.open("note-it", 60);
         request.onupgradeneeded = () => request.result.createObjectStore("other", { keyPath: "id" });
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
@@ -202,21 +202,22 @@ test("a different schema at the same version is left intact", async () => {
         untouched.close();
       }
     });
-    assert.deepEqual(result, { status: "unavailable", version: 50, stores: ["other"] });
+    assert.deepEqual(result, { status: "unavailable", version: 60, stores: ["other"] });
   } finally {
     await context.close();
   }
 });
 
-for (const [version, makeFile] of [[2, legacyBackupFile], [3, backupFileV2], [4, backupFileV3]]) {
-  test(`the v${version} to v5 upgrade preserves saved fields and retired IDs`, async () => {
+for (const [version, makeFile] of [[2, legacyBackupFile], [3, backupFileV2], [4, backupFileV3], [5, backupFile]]) {
+  test(`the v${version} to v6 upgrade preserves saved fields and retired IDs`, async () => {
     const context = await browser.newContext();
     try {
       const page = await openFixture(context);
       const notes = ["todo", "in_progress", "done"].map((status, index) => backupNote(index + 1, {
         status, x: 11 + index, y: 21 + index,
         ...(version >= 3 ? { priority: "high", date: "2024-02-29" } : {}),
-        ...(version === 4 ? { checklist: [{ id: randomUUID(), text: `Saved item ${index}`, checked: index === 0 }] } : {}),
+        ...(version >= 4 ? { checklist: [{ id: randomUUID(), text: `Saved item ${index}`, checked: index === 0 }] } : {}),
+        ...(version === 5 ? { width: 330, height: 240, isMinimized: true } : {}),
       }));
       if (version >= 3) notes.push(backupNote(4, { status: null }));
       const saved = makeFile(notes).notes;
@@ -242,7 +243,7 @@ for (const [version, makeFile] of [[2, legacyBackupFile], [3, backupFileV2], [4,
       await assert.rejects(() => storage.createNote({ id: retired }), { code: "NOTE_DELETED" });
       const created = await storage.createNote({ id: randomUUID() });
       assert.deepEqual([created.status, created.priority, created.date, created.checklist], [null, null, null, []]);
-      assert.equal(await page.evaluate(async () => (await indexedDB.databases()).find(({ name }) => name === "note-it").version), 50);
+      assert.equal(await page.evaluate(async () => (await indexedDB.databases()).find(({ name }) => name === "note-it").version), 60);
     } finally {
       await context.close();
     }
@@ -279,7 +280,7 @@ test("a blocked schema upgrade reports unavailable and recovers without discardi
     await first.evaluate(() => window.oldConnection.close());
     // A native open queued after the upgrade resolves when the schema is ready.
     await second.evaluate(() => new Promise((resolve, reject) => {
-      const request = indexedDB.open("note-it", 50);
+      const request = indexedDB.open("note-it", 60);
       request.onsuccess = () => { request.result.close(); resolve(); };
       request.onerror = () => reject(request.error);
     }));

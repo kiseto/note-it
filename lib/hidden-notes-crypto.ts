@@ -50,6 +50,7 @@ export class HiddenVaultCryptoError extends Error {
 
 /** Unlocked in-memory session keys. Never serialize or persist outside RAM. */
 export interface HiddenVaultSessionKeys {
+  readonly vaultId: string;
   readonly keyVersion: number;
   readonly vaultKey: CryptoKey;
   readonly sealPublicKey: CryptoKey;
@@ -298,6 +299,7 @@ export async function setupVaultCrypto(
   return {
     request,
     sessionKeys: {
+      vaultId: "",
       keyVersion: 1,
       vaultKey,
       sealPublicKey: rsaPair.publicKey,
@@ -390,6 +392,7 @@ export async function unlockVaultCrypto(
   }
 
   return {
+    vaultId: vault.vaultId,
     keyVersion: vault.keyVersion,
     vaultKey,
     sealPublicKey,
@@ -433,6 +436,7 @@ export async function changeVaultPasswordCrypto(
 
   return {
     request: {
+      expectedVaultId: vault.vaultId,
       expectedKeyVersion: vault.keyVersion,
       kdf: {
         alg: "PBKDF2",
@@ -445,6 +449,7 @@ export async function changeVaultPasswordCrypto(
     },
     sessionKeys: {
       ...currentKeys,
+      vaultId: vault.vaultId,
       keyVersion: vault.keyVersion + 1,
     },
   };

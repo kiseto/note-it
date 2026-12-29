@@ -15,6 +15,8 @@ import {
   Layers,
   ListTodo,
   Loader2,
+  Lock,
+  LockOpen,
   Minus,
   MoreHorizontal,
   MoveDiagonal2,
@@ -121,6 +123,9 @@ export interface StickyNoteProps {
     id: string,
     focusField?: "title" | "date" | "priority" | "checklist"
   ) => void;
+  moveActionLabel?: string;
+  moveActionDirection?: "to-hidden" | "to-main";
+  onRequestMove?: (id: string) => void;
   onRequestDelete?: (id: string) => void;
   onRetryDelete?: (id: string) => void;
   onDismissDeleteError?: (id: string) => void;
@@ -158,6 +163,9 @@ export function StickyNote({
   onBringToFront,
   onRetry,
   onOpenEditor,
+  moveActionLabel,
+  moveActionDirection,
+  onRequestMove,
   onRequestDelete,
   onRetryDelete,
   onDismissDeleteError,
@@ -1727,6 +1735,32 @@ export function StickyNote({
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuGroup>
+                {onRequestMove && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuGroup>
+                      <DropdownMenuItem
+                        disabled={isDeleting}
+                        data-testid={
+                          moveActionDirection === "to-main"
+                            ? "note-menu-move-to-main"
+                            : "note-menu-move-to-hidden"
+                        }
+                        onClick={() => {
+                          flushPendingDrafts();
+                          onRequestMove(note.id);
+                        }}
+                      >
+                        {moveActionDirection === "to-main" ? (
+                          <LockOpen className="size-3.5" />
+                        ) : (
+                          <Lock className="size-3.5" />
+                        )}
+                        {moveActionLabel ?? "Move to Hidden notes…"}
+                      </DropdownMenuItem>
+                    </DropdownMenuGroup>
+                  </>
+                )}
                 {onRequestDelete && (
                   <>
                     <DropdownMenuSeparator />

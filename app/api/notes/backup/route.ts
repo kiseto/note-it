@@ -11,7 +11,7 @@ import {
   parseBackupBytes,
 } from "@/lib/notes-backup-validation";
 import type { NoteDTO } from "@/lib/contracts/notes";
-import { notes, noteTombstones } from "@/lib/notes-schema";
+import { hiddenNotes, notes, noteTombstones } from "@/lib/notes-schema";
 
 import { notesWriteTransaction, toDTO } from "../persistence";
 import { isDatabaseUnavailable, json, postgresRouteError } from "../request";
@@ -94,9 +94,11 @@ const INSERT_BATCH_SIZE = 500;
 async function analyzeStoredBackup(tx: Pick<DatabaseOperations, "select">, incoming: NoteDTO[]) {
   const rows = await tx.select().from(notes);
   const ids = incoming.map(({ id }) => id);
-  const retired = await tx.select({ id: noteTombstones.id }).from(noteTombstones)
-    .where(sql`${noteTombstones.id} = any(${sql.param(ids)}::uuid[])`);
-  return analyzeBackup(incoming, rows.map(toDTO), new Set(retired.map(({ id }) => id)));
+  const unavailable = await tx.select({ id: noteTombstones.id }).from(noteTombstones)
+    .where(sql`${noteTombstones.id} = any(${sql.param(ids)}::uuid[])`)
+    .unionAll(tx.select({ id: hiddenNotes.id }).from(hiddenNotes)
+      .where(sql`${hiddenNotes.id} = any(${sql.param(ids)}::uuid[])`));
+  return analyzeBackup(incoming, rows.map(toDTO), new Set(unavailable.map(({ id }) => id)));
 }
 
 export async function POST(request: Request) {

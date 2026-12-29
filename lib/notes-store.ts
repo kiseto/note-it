@@ -522,9 +522,11 @@ export class NotesStore {
   private activeNoteId: string | null = null;
   private readonly entries = new Map<string, InternalNoteState>();
   private readonly retiredIds = new Set<string>();
+  private readonly movedEpochs = new Map<string, number>();
   private readonly listeners = new Set<() => void>();
   private snapshot: NotesWorkspaceSnapshot;
   private activeFlushPromises = new Map<string, Promise<void>>();
+  private activeLoad: { id: number; promise: Promise<void> } | null = null;
   private writeEpoch = 0;
   private loadRequestSeq = 0;
 
@@ -605,6 +607,24 @@ export class NotesStore {
     this.retireNote(id, { broadcast: false });
   }
 
+  /**
+   * Removes a note moved to the other canvas (Main <-> Hidden) without adding
+   * its UUID to retiredIds so immediate Undo and later move-backs reconcile cleanly.
+   */
+  removeMovedNote(id: string): void {
+    const key = id.toLowerCase();
+    const epoch = ++this.writeEpoch;
+    this.movedEpochs.set(key, epoch);
+    const existed = this.entries.delete(key);
+    const activeChanged = this.activeNoteId === key;
+    if (activeChanged) {
+      this.activeNoteId = null;
+    }
+    if (existed || activeChanged) {
+      this.emit();
+    }
+  }
+
   private nextLocalZIndex(): number {
     let maxZ = 0;
     for (const entry of this.entries.values()) {
@@ -625,7 +645,7 @@ export class NotesStore {
     this.emit();
   }
 
-  async loadNotes({ background = false }: { background?: boolean } = {}): Promise<void> {
+  loadNotes({ background = false }: { background?: boolean } = {}): Promise<void> {
     const loadId = ++this.loadRequestSeq;
     const loadStartEpoch = this.writeEpoch;
     const inFlightIdsAtLoadStart = new Set<string>();
@@ -645,190 +665,213 @@ export class NotesStore {
       this.emit();
     }
 
-    try {
-      const serverNotes = await this.storage.listNotes();
-      if (loadId !== this.loadRequestSeq) {
-        return;
-      }
-
-      const seenServerIds = new Set<string>();
-
-      for (const rawDto of serverNotes) {
-        const canonicalId = rawDto.id.toLowerCase();
-        if (this.retiredIds.has(canonicalId)) {
-          continue;
-        }
-        const dto = rawDto.id === canonicalId ? rawDto : { ...rawDto, id: canonicalId };
-        seenServerIds.add(canonicalId);
-        const existing = this.entries.get(canonicalId);
-
-        if (!existing) {
-          this.entries.set(canonicalId, {
-            note: cloneNote(dto),
-            confirmed: cloneNote(dto),
-            isPersisted: true,
-            syncStatus: "idle",
-            error: null,
-            deleteStatus: "idle",
-            deleteError: null,
-            inFlight: false,
-            inFlightPatch: null,
-            pendingPatch: null,
-            fieldRevisions: {
-              title: 0,
-              content: 0,
-              color: 0,
-              status: 0,
-              priority: 0,
-              date: 0,
-              checklist: 0,
-              width: 0,
-              height: 0,
-              isMinimized: 0,
-              position: 0,
-            },
-            revision: 0,
-            createdEpoch: 0,
-            lastConfirmedEpoch: 0,
-            lastWriteActivityEpoch: 0,
-          });
-          continue;
+    const currentPromise: Promise<void> = (async () => {
+      try {
+        const serverNotes = await this.storage.listNotes();
+        if (loadId !== this.loadRequestSeq) {
+          const latest = this.activeLoad;
+          if (latest && latest.id !== loadId) {
+            await latest.promise;
+          }
+          return;
         }
 
-        // Preserve pending delete state while a deletion request is active
-        if (existing.deleteStatus === "deleting") {
-          existing.isPersisted = true;
-          existing.confirmed = cloneNote(dto);
-          continue;
-        }
+        const seenServerIds = new Set<string>();
 
-        // Ignore stale list data if a newer write acknowledgement happened after this GET began
-        if (existing.lastConfirmedEpoch > loadStartEpoch) {
-          continue;
-        }
+        for (const rawDto of serverNotes) {
+          const canonicalId = rawDto.id.toLowerCase();
+          if (this.retiredIds.has(canonicalId)) {
+            continue;
+          }
+          const movedEpoch = this.movedEpochs.get(canonicalId);
+          if (movedEpoch !== undefined) {
+            if (movedEpoch > loadStartEpoch) {
+              continue;
+            }
+            this.movedEpochs.delete(canonicalId);
+          }
+          const dto = rawDto.id === canonicalId ? rawDto : { ...rawDto, id: canonicalId };
+          seenServerIds.add(canonicalId);
+          const existing = this.entries.get(canonicalId);
 
-        const overlappedWrite =
-          inFlightIdsAtLoadStart.has(canonicalId) ||
-          existing.lastWriteActivityEpoch > loadStartEpoch;
-
-        // Unconfirmed local draft whose UUID already exists on server (e.g. after ambiguous create)
-        if (!existing.isPersisted) {
-          if (existing.inFlight) {
-            // Retain identity and let the in-flight POST finish and reconcile cleanly
+          if (!existing) {
+            this.entries.set(canonicalId, {
+              note: cloneNote(dto),
+              confirmed: cloneNote(dto),
+              isPersisted: true,
+              syncStatus: "idle",
+              error: null,
+              deleteStatus: "idle",
+              deleteError: null,
+              inFlight: false,
+              inFlightPatch: null,
+              pendingPatch: null,
+              fieldRevisions: {
+                title: 0,
+                content: 0,
+                color: 0,
+                status: 0,
+                priority: 0,
+                date: 0,
+                checklist: 0,
+                width: 0,
+                height: 0,
+                isMinimized: 0,
+                position: 0,
+              },
+              revision: 0,
+              createdEpoch: 0,
+              lastConfirmedEpoch: 0,
+              lastWriteActivityEpoch: 0,
+            });
             continue;
           }
 
-          existing.isPersisted = true;
-          existing.confirmed = cloneNote(dto);
-          if (overlappedWrite) {
-            existing.note = applyOverlayToServerNote(
-              dto,
-              existing.pendingPatch,
-              existing.note.zIndex
-            );
-            if (!hasPatchFields(existing.pendingPatch)) {
+          // Preserve pending delete state while a deletion request is active
+          if (existing.deleteStatus === "deleting") {
+            existing.isPersisted = true;
+            existing.confirmed = cloneNote(dto);
+            continue;
+          }
+
+          // Ignore stale list data if a newer write acknowledgement happened after this GET began
+          if (existing.lastConfirmedEpoch > loadStartEpoch) {
+            continue;
+          }
+
+          const overlappedWrite =
+            inFlightIdsAtLoadStart.has(canonicalId) ||
+            existing.lastWriteActivityEpoch > loadStartEpoch;
+
+          // Unconfirmed local draft whose UUID already exists on server (e.g. after ambiguous create)
+          if (!existing.isPersisted) {
+            if (existing.inFlight) {
+              // Retain identity and let the in-flight POST finish and reconcile cleanly
+              continue;
+            }
+
+            existing.isPersisted = true;
+            existing.confirmed = cloneNote(dto);
+            if (overlappedWrite) {
+              existing.note = applyOverlayToServerNote(
+                dto,
+                existing.pendingPatch,
+                existing.note.zIndex
+              );
+              if (!hasPatchFields(existing.pendingPatch)) {
+                existing.syncStatus = "idle";
+                existing.error = null;
+              }
+              continue;
+            }
+
+            const remainingPatch = reconcilePatchAgainstServer(existing.pendingPatch, dto);
+            existing.pendingPatch = remainingPatch;
+            existing.note = applyOverlayToServerNote(dto, remainingPatch, existing.note.zIndex);
+
+            if (!hasPatchFields(remainingPatch)) {
               existing.syncStatus = "idle";
               existing.error = null;
             }
             continue;
           }
 
-          const remainingPatch = reconcilePatchAgainstServer(existing.pendingPatch, dto);
-          existing.pendingPatch = remainingPatch;
-          existing.note = applyOverlayToServerNote(dto, remainingPatch, existing.note.zIndex);
-
-          if (!hasPatchFields(remainingPatch)) {
-            existing.syncStatus = "idle";
-            existing.error = null;
-          }
-          continue;
-        }
-
-        // Existing server-backed note: retain object identity in-place
-        if (existing.inFlight) {
-          const combinedDirty = mergeOptionalPatches(
-            existing.inFlightPatch,
-            existing.pendingPatch
-          );
-          existing.confirmed = cloneNote(dto);
-          existing.note = applyOverlayToServerNote(dto, combinedDirty, existing.note.zIndex);
-          continue;
-        }
-
-        if (hasPatchFields(existing.pendingPatch) || existing.syncStatus === "error") {
-          existing.confirmed = cloneNote(dto);
-          if (overlappedWrite) {
-            // GET overlapped an unacknowledged write; do not strip pendingPatch or clear
-            // error/retry state because the snapshot may predate a committed server mutation.
-            existing.note = applyOverlayToServerNote(
-              dto,
-              existing.pendingPatch,
-              existing.note.zIndex
+          // Existing server-backed note: retain object identity in-place
+          if (existing.inFlight) {
+            const combinedDirty = mergeOptionalPatches(
+              existing.inFlightPatch,
+              existing.pendingPatch
             );
+            existing.confirmed = cloneNote(dto);
+            existing.note = applyOverlayToServerNote(dto, combinedDirty, existing.note.zIndex);
             continue;
           }
 
-          const remainingPatch = reconcilePatchAgainstServer(existing.pendingPatch, dto);
-          existing.pendingPatch = remainingPatch;
-          existing.note = applyOverlayToServerNote(dto, remainingPatch, existing.note.zIndex);
+          if (hasPatchFields(existing.pendingPatch) || existing.syncStatus === "error") {
+            existing.confirmed = cloneNote(dto);
+            if (overlappedWrite) {
+              // GET overlapped an unacknowledged write; do not strip pendingPatch or clear
+              // error/retry state because the snapshot may predate a committed server mutation.
+              existing.note = applyOverlayToServerNote(
+                dto,
+                existing.pendingPatch,
+                existing.note.zIndex
+              );
+              continue;
+            }
 
-          if (!hasPatchFields(remainingPatch)) {
-            existing.syncStatus = "idle";
-            existing.error = null;
+            const remainingPatch = reconcilePatchAgainstServer(existing.pendingPatch, dto);
+            existing.pendingPatch = remainingPatch;
+            existing.note = applyOverlayToServerNote(dto, remainingPatch, existing.note.zIndex);
+
+            if (!hasPatchFields(remainingPatch)) {
+              existing.syncStatus = "idle";
+              existing.error = null;
+            }
+            continue;
           }
-          continue;
+
+          const keepSaved = background && existing.syncStatus === "saved" &&
+            matchesConfirmedNote(dto, existing.confirmed);
+          existing.note = cloneNote(dto);
+          existing.confirmed = cloneNote(dto);
+          existing.syncStatus = keepSaved ? "saved" : "idle";
+          existing.error = null;
         }
 
-        const keepSaved = background && existing.syncStatus === "saved" &&
-          matchesConfirmedNote(dto, existing.confirmed);
-        existing.note = cloneNote(dto);
-        existing.confirmed = cloneNote(dto);
-        existing.syncStatus = keepSaved ? "saved" : "idle";
-        existing.error = null;
-      }
-
-      // Remove persisted notes absent from a fresh read (superseding dirty/failed states),
-      // while preserving unconfirmed local drafts and notes created/confirmed after GET started.
-      for (const [id, existing] of Array.from(this.entries.entries())) {
-        if (seenServerIds.has(id)) {
-          continue;
-        }
-        if (this.retiredIds.has(id)) {
-          this.entries.delete(id);
-          if (this.activeNoteId === id) {
-            this.activeNoteId = null;
+        // Remove persisted notes absent from a fresh read (superseding dirty/failed states),
+        // while preserving unconfirmed local drafts and notes created/confirmed after GET started.
+        for (const [id, existing] of Array.from(this.entries.entries())) {
+          if (seenServerIds.has(id)) {
+            continue;
           }
-          continue;
-        }
+          if (this.retiredIds.has(id)) {
+            this.entries.delete(id);
+            if (this.activeNoteId === id) {
+              this.activeNoteId = null;
+            }
+            continue;
+          }
 
-        const wasPersistedAtLoadStart = persistedIdsAtLoadStart.has(id);
-        const shouldPreserve =
-          !existing.isPersisted ||
-          !wasPersistedAtLoadStart ||
-          existing.createdEpoch > loadStartEpoch ||
-          existing.lastConfirmedEpoch > loadStartEpoch;
+          const wasPersistedAtLoadStart = persistedIdsAtLoadStart.has(id);
+          const shouldPreserve =
+            !existing.isPersisted ||
+            !wasPersistedAtLoadStart ||
+            existing.createdEpoch > loadStartEpoch ||
+            existing.lastConfirmedEpoch > loadStartEpoch;
 
-        if (!shouldPreserve) {
-          this.retiredIds.add(id);
-          this.entries.delete(id);
-          if (this.activeNoteId === id) {
-            this.activeNoteId = null;
+          if (!shouldPreserve) {
+            this.entries.delete(id);
+            if (this.activeNoteId === id) {
+              this.activeNoteId = null;
+            }
           }
         }
-      }
 
-      this.boardStatus = "ready";
-      this.boardError = null;
-      this.emit();
-    } catch (error) {
-      if (loadId !== this.loadRequestSeq) {
-        return;
+        this.boardStatus = "ready";
+        this.boardError = null;
+        this.emit();
+      } catch (error) {
+        if (loadId !== this.loadRequestSeq) {
+          const latest = this.activeLoad;
+          if (latest && latest.id !== loadId) {
+            await latest.promise;
+          }
+          return;
+        }
+        const err = toNoteError(error);
+        this.boardStatus = "unavailable";
+        this.boardError = err.message;
+        this.emit();
+      } finally {
+        if (this.activeLoad?.id === loadId) {
+          this.activeLoad = null;
+        }
       }
-      const err = toNoteError(error);
-      this.boardStatus = "unavailable";
-      this.boardError = err.message;
-      this.emit();
-    }
+    })();
+
+    this.activeLoad = { id: loadId, promise: currentPromise };
+    return currentPromise;
   }
 
   createNote(input: CreateNoteInput = {}): string {
@@ -836,6 +879,7 @@ export class NotesStore {
     if (this.retiredIds.has(id)) {
       return id;
     }
+    this.movedEpochs.delete(id);
     const x = clampCoordinate(input.x ?? NOTE_DEFAULTS.x);
     const y = clampCoordinate(input.y ?? NOTE_DEFAULTS.y);
     const nowIso = new Date().toISOString();

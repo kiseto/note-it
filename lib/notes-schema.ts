@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { bigint, boolean, check, customType, date, integer, jsonb, pgEnum, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { types } from "pg";
 
+import type { EncryptedNoteEnvelope, HiddenVaultKdfParams, RsaOaepPublicKeyJwk } from "./contracts/hidden-notes";
 import { NOTE_COLORS, NOTE_DEFAULTS, NOTE_LIMITS, NOTE_PRIORITIES, NOTE_STATUSES, type NoteChecklistItem } from "./contracts/notes";
 
 export const noteColor = pgEnum("note_color", NOTE_COLORS);
@@ -64,3 +65,67 @@ export const notes = pgTable("notes", {
 export const noteTombstones = pgTable("note_tombstones", {
   id: uuid().primaryKey(),
 });
+
+export const hiddenVault = pgTable("hidden_vault", {
+  id: text().primaryKey().default("default"),
+  vaultId: uuid("vault_id").notNull(),
+  version: integer().$type<1>().notNull(),
+  keyVersion: bigint("key_version", { mode: "number" }).notNull().default(1),
+  nextRevision: bigint("next_revision", { mode: "number" }).notNull().default(1),
+  kdf: jsonb().$type<HiddenVaultKdfParams>().notNull(),
+  wrappedVaultKey: text("wrapped_vault_key").notNull(),
+  wrappedVaultKeyIv: text("wrapped_vault_key_iv").notNull(),
+  verifier: text().notNull(),
+  verifierIv: text("verifier_iv").notNull(),
+  sealPublicKeyJwk: jsonb("seal_public_key_jwk").$type<RsaOaepPublicKeyJwk>().notNull(),
+  wrappedSealPrivateKey: text("wrapped_seal_private_key").notNull(),
+  wrappedSealPrivateKeyIv: text("wrapped_seal_private_key_iv").notNull(),
+  createdAt: noteTimestamp("created_at").notNull().default(sql`now()`),
+  updatedAt: noteTimestamp("updated_at").notNull().default(sql`now()`),
+}, (vault) => [
+  check("hidden_vault_singleton", sql`${vault.id} = 'default'`),
+  check("hidden_vault_version", sql`${vault.version} = 1`),
+  check("hidden_vault_key_version", sql`${vault.keyVersion} between 1 and 9007199254740991`),
+  check("hidden_vault_next_revision", sql`${vault.nextRevision} between 1 and 9007199254740991`),
+  check("hidden_vault_kdf_object", sql`jsonb_typeof(${vault.kdf}) = 'object'`),
+  check("hidden_vault_public_key_object", sql`jsonb_typeof(${vault.sealPublicKeyJwk}) = 'object'`),
+]);
+
+export const hiddenNotes = pgTable("hidden_notes", {
+  id: uuid().primaryKey(),
+  envelope: jsonb().$type<EncryptedNoteEnvelope>().notNull(),
+  zIndex: bigint("z_index", { mode: "number" }).notNull(),
+  revision: bigint({ mode: "number" }).notNull().default(1),
+  createdAt: noteTimestamp("created_at").notNull().default(sql`now()`),
+  updatedAt: noteTimestamp("updated_at").notNull().default(sql`now()`),
+}, (note) => [
+  check("hidden_notes_z_index_bounds", sql`${note.zIndex} between 1 and 9007199254740991`),
+  check("hidden_notes_revision_bounds", sql`${note.revision} between 1 and 9007199254740991`),
+  check("hidden_notes_envelope_shape", sql`
+    jsonb_typeof(${note.envelope}) = 'object'
+    and ${note.envelope} ?& array['v', 'mode', 'iv', 'ciphertext']
+    and ${note.envelope} - array['v', 'mode', 'iv', 'ciphertext', 'wrappedKey'] = '{}'::jsonb
+    and ${note.envelope}->'v' = '1'::jsonb
+    and jsonb_typeof(${note.envelope}->'iv') = 'string'
+    and jsonb_typeof(${note.envelope}->'ciphertext') = 'string'
+    and (
+      (${note.envelope}->'mode' = '"vault"'::jsonb and not (${note.envelope} ? 'wrappedKey'))
+      or (${note.envelope}->'mode' = '"sealed"'::jsonb and ${note.envelope} ? 'wrappedKey'
+        and jsonb_typeof(${note.envelope}->'wrappedKey') = 'string')
+    )
+  `),
+  uniqueIndex("hidden_notes_z_index_key").on(note.zIndex),
+]);
+
+export const hiddenMoveReceipts = pgTable("hidden_move_receipts", {
+  operationId: uuid("operation_id").primaryKey(),
+  vaultId: uuid("vault_id").notNull(),
+  direction: text().$type<"to-hidden" | "to-main">().notNull(),
+  noteId: uuid("note_id").notNull(),
+  resultRecord: jsonb("result_record").$type<Record<string, unknown>>().notNull(),
+  superseded: boolean().notNull().default(false),
+  createdAt: noteTimestamp("created_at").notNull().default(sql`now()`),
+}, (receipt) => [
+  check("hidden_move_receipts_direction", sql`${receipt.direction} in ('to-hidden', 'to-main')`),
+  check("hidden_move_receipts_result_object", sql`jsonb_typeof(${receipt.resultRecord}) = 'object'`),
+]);
