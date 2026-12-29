@@ -1,6 +1,10 @@
 import Dexie, { type ObservabilitySet, type Table } from "dexie";
 
 import { NOTE_DEFAULTS, type NoteDTO } from "./contracts/notes";
+import {
+  HiddenNotesStorageError,
+  type HiddenNotesStorage,
+} from "./contracts/hidden-notes";
 import { NotesBackupError, type NotesBackupService } from "./contracts/notes-backup";
 import { NotesStorageError, type NotesStorage } from "./contracts/notes-storage";
 import {
@@ -340,5 +344,34 @@ export function createIndexedDbNotesBackup(): NotesBackupService {
         });
       }, undefined, backupStorageError);
     },
+  };
+}
+
+/** Notify the workspace after Dexie commits hidden vault or hidden notes changes. */
+export function observeIndexedDbHiddenNotes(_onChange: () => void): () => void {
+  void _onChange;
+  return () => {};
+}
+
+/** IndexedDB HiddenNotesStorage factory (Stage 0 stub; implemented by Codex in Dexie v6). */
+export function createIndexedDbHiddenNotesStorage(): HiddenNotesStorage {
+  const unavailable = () =>
+    Promise.reject(
+      new HiddenNotesStorageError(
+        "IndexedDB hidden notes storage is not yet initialized.",
+        "STORAGE_UNAVAILABLE",
+      ),
+    );
+  return {
+    getVaultStatus: unavailable,
+    setupVault: unavailable,
+    updateVault: unavailable,
+    resetVault: unavailable,
+    listHiddenNotes: unavailable,
+    createHiddenNote: unavailable,
+    updateHiddenNote: unavailable,
+    deleteHiddenNote: unavailable,
+    moveMainNoteToHidden: unavailable,
+    moveHiddenNoteToMain: unavailable,
   };
 }
