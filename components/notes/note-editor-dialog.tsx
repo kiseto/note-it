@@ -13,7 +13,9 @@ import {
   CirclePlus,
   Flag,
   Layers,
+  Minus,
   RotateCcw,
+  Square,
   X,
 } from "lucide-react";
 import {
@@ -33,6 +35,8 @@ import {
   WORLD_CENTER_X,
   WORLD_CENTER_Y,
   clampNoteToWorldBounds,
+  getEffectiveNoteSize,
+  getExpandNotePatch,
 } from "@/lib/canvas-viewport";
 import { formatCalendarDate, formatManilaTimestamp } from "@/lib/notes-client";
 import {
@@ -45,11 +49,7 @@ import {
   getSafeNativeMaxLength,
 } from "@/lib/note-text-limits";
 import type { WorkspaceTagSummary } from "@/lib/note-search";
-import {
-  NOTE_CARD_ESTIMATED_HEIGHT,
-  NOTE_CARD_WIDTH,
-  type NoteRecord,
-} from "@/lib/notes-store";
+import type { NoteRecord } from "@/lib/notes-store";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -79,6 +79,7 @@ import { NoteColorPicker } from "./note-color-picker";
 import { NoteDatePicker } from "./note-date-picker";
 import {
   applyChecklistDraftChange,
+  applyDimensionDraftChange,
   getChecklistDraftValidationIssue,
   resolveNoteEditorDraft,
   sanitizeChecklistForSave,
@@ -174,6 +175,11 @@ function NoteEditorDialogBody({
   const priorityTriggerRef = React.useRef<HTMLButtonElement | null>(null);
   const checklistAddButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const checklistFirstInputRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const widthInputRef = React.useRef<HTMLInputElement | null>(null);
+  const heightInputRef = React.useRef<HTMLInputElement | null>(null);
+  const [widthBadInput, setWidthBadInput] = React.useState(false);
+  const [heightBadInput, setHeightBadInput] = React.useState(false);
+  const [awaitingExpandClamp, setAwaitingExpandClamp] = React.useState(false);
 
   const { note, syncStatus, error } = record;
   const [prevSyncedChecklist, setPrevSyncedChecklist] = React.useState(
@@ -192,16 +198,77 @@ function NoteEditorDialogBody({
       );
     }
   }
+  const [prevSyncedSize, setPrevSyncedSize] = React.useState<{
+    width: number | null;
+    height: number | null;
+  }>({ width: note.width, height: note.height });
+  if (
+    prevSyncedSize.width !== note.width ||
+    prevSyncedSize.height !== note.height
+  ) {
+    setPrevSyncedSize({ width: note.width, height: note.height });
+    if (draft.width !== undefined || draft.height !== undefined) {
+      setDraft((current) => {
+        let next = current;
+        if (next.width !== undefined) {
+          next = applyDimensionDraftChange(next, "width", next.width, note.width);
+        }
+        if (next.height !== undefined) {
+          next = applyDimensionDraftChange(
+            next,
+            "height",
+            next.height,
+            note.height
+          );
+        }
+        return next;
+      });
+    }
+  }
+  const [prevSyncedPos, setPrevSyncedPos] = React.useState<{
+    x: number;
+    y: number;
+  }>({ x: note.x, y: note.y });
+  if (prevSyncedPos.x !== note.x || prevSyncedPos.y !== note.y) {
+    const xMovedInward = note.x < prevSyncedPos.x;
+    const yMovedInward = note.y < prevSyncedPos.y;
+    setPrevSyncedPos({ x: note.x, y: note.y });
+    if (awaitingExpandClamp && (xMovedInward || yMovedInward)) {
+      setDraft((current) => {
+        let changed = false;
+        const next = { ...current };
+        if (xMovedInward && next.x !== undefined) {
+          delete next.x;
+          changed = true;
+        }
+        if (yMovedInward && next.y !== undefined) {
+          delete next.y;
+          changed = true;
+        }
+        return changed ? next : current;
+      });
+    }
+  }
   const latestNoteChecklistRef = React.useRef(note.checklist);
+  const latestNoteSizeRef = React.useRef({
+    width: note.width,
+    height: note.height,
+  });
   React.useLayoutEffect(() => {
     latestNoteChecklistRef.current = note.checklist;
-  }, [note.checklist]);
+    latestNoteSizeRef.current = { width: note.width, height: note.height };
+  }, [note.checklist, note.height, note.width]);
   const {
     title,
     content,
     checklist,
     checklistEdited,
     checklistValid,
+    widthInput,
+    heightInput,
+    widthValid,
+    heightValid,
+    sizeValid,
     xInput,
     yInput,
     positionValid,
@@ -223,11 +290,19 @@ function NoteEditorDialogBody({
   const contentEdited = draft.content !== undefined && content !== note.content;
   const checklistDirtyInDialog =
     draft.checklist !== undefined && !checklistsEqual(checklist, note.checklist);
+  const widthEdited =
+    draft.width !== undefined &&
+    widthInput !== (note.width !== null ? String(note.width) : "");
+  const heightEdited =
+    draft.height !== undefined &&
+    heightInput !== (note.height !== null ? String(note.height) : "");
   const hasDraftChanges =
     titleEdited ||
     contentEdited ||
     checklistEdited ||
     checklistDirtyInDialog ||
+    widthEdited ||
+    heightEdited ||
     xInput !== String(note.x) ||
     yInput !== String(note.y);
   const titleInvalidChars = !title.isWellFormed() || title.includes("\0");
@@ -268,6 +343,26 @@ function NoteEditorDialogBody({
 
   const dateFieldError = getSafeFieldErrorMessage("date", error);
   const priorityFieldError = getSafeFieldErrorMessage("priority", error);
+  const effectiveWidthValid = widthValid && !widthBadInput;
+  const effectiveHeightValid = heightValid && !heightBadInput;
+  const effectiveSizeValid = sizeValid && !widthBadInput && !heightBadInput;
+  const widthFieldError = !effectiveWidthValid
+    ? SAFE_VALIDATION_MESSAGES.width
+    : !widthEdited
+      ? getSafeFieldErrorMessage("width", error)
+      : null;
+  const heightFieldError = !effectiveHeightValid
+    ? SAFE_VALIDATION_MESSAGES.height
+    : !heightEdited
+      ? getSafeFieldErrorMessage("height", error)
+      : null;
+  const hasCustomSize =
+    note.width !== null ||
+    note.height !== null ||
+    widthInput.trim() !== "" ||
+    heightInput.trim() !== "" ||
+    widthBadInput ||
+    heightBadInput;
 
   const safeErrorMessage = error ? getSafeSaveErrorMessage(error, provider) : null;
 
@@ -323,7 +418,8 @@ function NoteEditorDialogBody({
       titleBlocksSave ||
       contentBlocksSave ||
       checklistBlocksSave ||
-      !positionValid
+      !positionValid ||
+      !effectiveSizeValid
     ) {
       return;
     }
@@ -363,27 +459,104 @@ function NoteEditorDialogBody({
   const handleNudge = (dx: number, dy: number) => {
     const nextX = clampCoordinate(note.x + dx);
     const nextY = clampCoordinate(note.y + dy);
-    setDraft(({ title: t, content: c, checklist: cl, checklistBaseline: cb }) => ({
-      title: t,
-      content: c,
-      checklist: cl,
-      checklistBaseline: cb,
-    }));
+    setDraft(
+      ({
+        title: t,
+        content: c,
+        checklist: cl,
+        checklistBaseline: cb,
+        width: w,
+        height: h,
+      }) => ({
+        title: t,
+        content: c,
+        checklist: cl,
+        checklistBaseline: cb,
+        width: w,
+        height: h,
+      })
+    );
     onUpdate(note.id, { x: nextX, y: nextY });
   };
 
   const handleResetPosition = () => {
+    const { width, height } = getEffectiveNoteSize(note);
     const centered = clampNoteToWorldBounds(
-      WORLD_CENTER_X - NOTE_CARD_WIDTH / 2,
-      WORLD_CENTER_Y - NOTE_CARD_ESTIMATED_HEIGHT / 2
+      WORLD_CENTER_X - width / 2,
+      WORLD_CENTER_Y - height / 2,
+      width,
+      height
     );
-    setDraft(({ title: t, content: c, checklist: cl, checklistBaseline: cb }) => ({
-      title: t,
-      content: c,
-      checklist: cl,
-      checklistBaseline: cb,
-    }));
+    setDraft(
+      ({
+        title: t,
+        content: c,
+        checklist: cl,
+        checklistBaseline: cb,
+        width: w,
+        height: h,
+      }) => ({
+        title: t,
+        content: c,
+        checklist: cl,
+        checklistBaseline: cb,
+        width: w,
+        height: h,
+      })
+    );
     onUpdate(note.id, { x: centered.x, y: centered.y, bringToFront: true });
+  };
+
+  const handleToggleMinimized = () => {
+    if (note.isMinimized) {
+      setAwaitingExpandClamp(true);
+      const expandPatch = getExpandNotePatch(note);
+      if (expandPatch.x !== undefined && expandPatch.y !== undefined) {
+        const xClamped = expandPatch.x !== note.x;
+        const yClamped = expandPatch.y !== note.y;
+        if (xClamped || yClamped) {
+          setDraft((current) => {
+            const next = { ...current };
+            if (xClamped) delete next.x;
+            if (yClamped) delete next.y;
+            return next;
+          });
+        }
+      }
+      onUpdate(note.id, expandPatch);
+    } else {
+      setAwaitingExpandClamp(false);
+      onUpdate(note.id, { isMinimized: true });
+    }
+  };
+
+  const handleResetSize = () => {
+    // Move keyboard focus off the button before clearing/persisting disables it.
+    widthInputRef.current?.focus();
+    setWidthBadInput(false);
+    setHeightBadInput(false);
+    if (widthInputRef.current) widthInputRef.current.value = "";
+    if (heightInputRef.current) heightInputRef.current.value = "";
+    setDraft(
+      ({
+        title: t,
+        content: c,
+        checklist: cl,
+        checklistBaseline: cb,
+        x: dx,
+        y: dy,
+      }) => ({
+        title: t,
+        content: c,
+        checklist: cl,
+        checklistBaseline: cb,
+        x: dx,
+        y: dy,
+      })
+    );
+    if (note.width !== null || note.height !== null) {
+      onUpdate(note.id, { width: null, height: null });
+    }
   };
 
   return (
@@ -399,7 +572,7 @@ function NoteEditorDialogBody({
                 : checklistAddButtonRef
               : undefined
       }
-      className="workspace-scrollbar sm:max-w-lg max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto overscroll-contain border-border bg-popover p-0 dark:border-white/12"
+      className="workspace-scrollbar flex flex-col sm:max-w-lg max-h-[calc(100dvh-2rem)] gap-0 overflow-hidden border-border bg-popover p-0 dark:border-white/12"
     >
       <div
         className="h-1.5 w-full shrink-0"
@@ -407,8 +580,12 @@ function NoteEditorDialogBody({
         aria-hidden="true"
       />
 
-      <form ref={formRef} onSubmit={handleSaveText} className="grid min-w-0">
-        <div className="grid min-w-0 gap-4 p-4 sm:p-5">
+      <form
+        ref={formRef}
+        onSubmit={handleSaveText}
+        className="flex min-h-0 min-w-0 flex-1 flex-col"
+      >
+        <div className="shrink-0 border-b border-border/50 px-4 pt-4 pb-3 sm:px-5 dark:border-white/8">
           <DialogHeader className="gap-1">
             <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
               <DialogTitle className="text-base font-semibold tracking-[-0.01em]">
@@ -428,6 +605,12 @@ function NoteEditorDialogBody({
               (Manila time).
             </DialogDescription>
           </DialogHeader>
+        </div>
+
+        <div
+          data-testid="editor-dialog-body"
+          className="workspace-scrollbar grid min-h-0 min-w-0 flex-1 gap-3.5 overflow-y-auto overscroll-contain p-4 sm:px-5 sm:py-4"
+        >
 
           {safeErrorMessage && syncStatus === "error" && (
             <div
@@ -893,6 +1076,7 @@ function NoteEditorDialogBody({
                   value={xInput}
                   onChange={(e) => {
                     const value = e.target.value;
+                    setAwaitingExpandClamp(false);
                     setDraft((current) => ({ ...current, x: value }));
                   }}
                   aria-invalid={!positionValid}
@@ -916,6 +1100,7 @@ function NoteEditorDialogBody({
                   value={yInput}
                   onChange={(e) => {
                     const value = e.target.value;
+                    setAwaitingExpandClamp(false);
                     setDraft((current) => ({ ...current, y: value }));
                   }}
                   aria-invalid={!positionValid}
@@ -972,6 +1157,144 @@ function NoteEditorDialogBody({
               </p>
             )}
           </div>
+
+          {/* Card size & minimize controls */}
+          <div
+            data-testid="editor-card-size-section"
+            className="grid min-w-0 gap-2.5 rounded-lg border border-border bg-muted/45 p-3 dark:border-white/10 dark:bg-black/20"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-foreground">
+                Card size
+              </span>
+              <div className="flex flex-wrap items-center gap-1">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  data-testid="editor-minimize-toggle"
+                  onClick={handleToggleMinimized}
+                >
+                  {note.isMinimized ? (
+                    <>
+                      <Square className="size-3" aria-hidden="true" />
+                      Expand
+                    </>
+                  ) : (
+                    <>
+                      <Minus className="size-3" aria-hidden="true" />
+                      Minimize
+                    </>
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  data-testid="editor-reset-size"
+                  disabled={!hasCustomSize}
+                  onClick={handleResetSize}
+                >
+                  <RotateCcw className="size-3" aria-hidden="true" />
+                  Reset size
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid min-w-0 grid-cols-2 gap-2">
+              <div className="grid min-w-0 gap-1">
+                <label
+                  htmlFor="editor-note-width"
+                  className="text-xs text-muted-foreground"
+                >
+                  Width ({NOTE_LIMITS.widthMin}–{NOTE_LIMITS.widthMax})
+                </label>
+                <Input
+                  ref={widthInputRef}
+                  id="editor-note-width"
+                  data-testid="editor-note-width"
+                  type="number"
+                  inputMode="numeric"
+                  min={NOTE_LIMITS.widthMin}
+                  max={NOTE_LIMITS.widthMax}
+                  step={1}
+                  placeholder="280 (auto)"
+                  value={widthInput}
+                  onInput={(e) => {
+                    setWidthBadInput(Boolean(e.currentTarget.validity.badInput));
+                  }}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setWidthBadInput(Boolean(e.currentTarget.validity.badInput));
+                    setDraft((current) =>
+                      applyDimensionDraftChange(
+                        current,
+                        "width",
+                        value,
+                        latestNoteSizeRef.current.width
+                      )
+                    );
+                  }}
+                  aria-invalid={Boolean(widthFieldError)}
+                  className="h-7 min-w-0 text-xs tabular-nums"
+                />
+              </div>
+              <div className="grid min-w-0 gap-1">
+                <label
+                  htmlFor="editor-note-height"
+                  className="text-xs text-muted-foreground"
+                >
+                  Height ({NOTE_LIMITS.heightMin}–{NOTE_LIMITS.heightMax})
+                </label>
+                <Input
+                  ref={heightInputRef}
+                  id="editor-note-height"
+                  data-testid="editor-note-height"
+                  type="number"
+                  inputMode="numeric"
+                  min={NOTE_LIMITS.heightMin}
+                  max={NOTE_LIMITS.heightMax}
+                  step={1}
+                  placeholder="Auto"
+                  value={heightInput}
+                  onInput={(e) => {
+                    setHeightBadInput(Boolean(e.currentTarget.validity.badInput));
+                  }}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setHeightBadInput(Boolean(e.currentTarget.validity.badInput));
+                    setDraft((current) =>
+                      applyDimensionDraftChange(
+                        current,
+                        "height",
+                        value,
+                        latestNoteSizeRef.current.height
+                      )
+                    );
+                  }}
+                  aria-invalid={Boolean(heightFieldError)}
+                  className="h-7 min-w-0 text-xs tabular-nums"
+                />
+              </div>
+            </div>
+
+            {widthFieldError && (
+              <p
+                data-testid="editor-width-error"
+                className="text-xs text-red-600 dark:text-red-400"
+              >
+                {widthFieldError}
+              </p>
+            )}
+            {heightFieldError && (
+              <p
+                data-testid="editor-height-error"
+                className="text-xs text-red-600 dark:text-red-400"
+              >
+                {heightFieldError}
+              </p>
+            )}
+          </div>
         </div>
 
         <TextEditContextMenu
@@ -979,7 +1302,7 @@ function NoteEditorDialogBody({
           noticePlacement="dialog"
         />
 
-        <DialogFooter className="mx-0 mb-0 px-4 sm:px-5">
+        <DialogFooter className="mx-0 mb-0 shrink-0 px-4 sm:px-5">
           <Button
             type="button"
             variant="outline"
@@ -993,7 +1316,8 @@ function NoteEditorDialogBody({
               titleBlocksSave ||
               contentBlocksSave ||
               checklistBlocksSave ||
-              !positionValid
+              !positionValid ||
+              !effectiveSizeValid
             }
           >
             Save changes

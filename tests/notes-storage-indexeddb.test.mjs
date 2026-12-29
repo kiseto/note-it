@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { backupBytes, backupFile, backupFileV2, backupNote, legacyBackupFile, verifyNotesBackup } from "./notes-backup-contract.mjs";
-import { verifyNoteChecklist, verifyNoteMetadata, verifyNotesDeletion, verifyNotesStorage } from "./notes-storage-contract.mjs";
+import { backupBytes, backupFile, backupFileV2, backupFileV3, backupNote, legacyBackupFile, verifyNotesBackup } from "./notes-backup-contract.mjs";
+import { verifyNoteCardSize, verifyNoteChecklist, verifyNoteMetadata, verifyNotesDeletion, verifyNotesStorage } from "./notes-storage-contract.mjs";
 
 // Point to the Playwright package and a disposable Next app with the fixture page.
 const { chromium } = await import(process.env.NOTES_TEST_PLAYWRIGHT ?? "playwright");
@@ -84,13 +84,14 @@ test("IndexedDB fulfills the storage contract across tabs and persists offline w
   }
 });
 
-test("IndexedDB applies metadata and checklist changes and validation across tabs", async () => {
+test("IndexedDB applies metadata, checklist, and card-size changes and validation across tabs", async () => {
   const context = await browser.newContext({ timezoneId: "Asia/Manila" });
   try {
     const first = storageFor(await openFixture(context));
     const second = storageFor(await openFixture(context));
     await verifyNoteMetadata(first, second);
     await verifyNoteChecklist(first, second);
+    await verifyNoteCardSize(first, second);
   } finally {
     await context.close();
   }
@@ -145,7 +146,7 @@ test("an incompatible version remains unavailable and its data is preserved", as
     const page = await openFixture(context);
     const data = await page.evaluate(async () => {
       const db = await new Promise((resolve, reject) => {
-        const request = indexedDB.open("note-it", 50);
+        const request = indexedDB.open("note-it", 60);
         request.onupgradeneeded = () => {
           const notes = request.result.createObjectStore("notes", { keyPath: "id" });
           notes.put({ id: "retained", content: "Existing data" });
@@ -166,7 +167,7 @@ test("an incompatible version remains unavailable and its data is preserved", as
         db.close();
       }
     });
-    assert.equal(data.version, 50);
+    assert.equal(data.version, 60);
     assert.deepEqual(data.row, { id: "retained", content: "Existing data" });
     assert.equal(data.snapshot.boardStatus, "unavailable");
     assert.match(data.snapshot.boardError, /open your stored notes/i);
@@ -181,7 +182,7 @@ test("a different schema at the same version is left intact", async () => {
     const page = await openFixture(context);
     const result = await page.evaluate(async () => {
       const open = () => new Promise((resolve, reject) => {
-        const request = indexedDB.open("note-it", 40);
+        const request = indexedDB.open("note-it", 50);
         request.onupgradeneeded = () => request.result.createObjectStore("other", { keyPath: "id" });
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
@@ -201,23 +202,24 @@ test("a different schema at the same version is left intact", async () => {
         untouched.close();
       }
     });
-    assert.deepEqual(result, { status: "unavailable", version: 40, stores: ["other"] });
+    assert.deepEqual(result, { status: "unavailable", version: 50, stores: ["other"] });
   } finally {
     await context.close();
   }
 });
 
-for (const version of [2, 3]) {
-  test(`the v${version} to v4 upgrade preserves saved fields and retired IDs`, async () => {
+for (const [version, makeFile] of [[2, legacyBackupFile], [3, backupFileV2], [4, backupFileV3]]) {
+  test(`the v${version} to v5 upgrade preserves saved fields and retired IDs`, async () => {
     const context = await browser.newContext();
     try {
       const page = await openFixture(context);
       const notes = ["todo", "in_progress", "done"].map((status, index) => backupNote(index + 1, {
         status, x: 11 + index, y: 21 + index,
-        ...(version === 3 ? { priority: "high", date: "2024-02-29" } : {}),
+        ...(version >= 3 ? { priority: "high", date: "2024-02-29" } : {}),
+        ...(version === 4 ? { checklist: [{ id: randomUUID(), text: `Saved item ${index}`, checked: index === 0 }] } : {}),
       }));
-      if (version === 3) notes.push(backupNote(4, { status: null }));
-      const saved = version === 2 ? legacyBackupFile(notes).notes : backupFileV2(notes).notes;
+      if (version >= 3) notes.push(backupNote(4, { status: null }));
+      const saved = makeFile(notes).notes;
       const retired = randomUUID();
       await page.evaluate(async ({ notes, retired, version }) => {
         const db = await new Promise((resolve, reject) => {
@@ -240,7 +242,7 @@ for (const version of [2, 3]) {
       await assert.rejects(() => storage.createNote({ id: retired }), { code: "NOTE_DELETED" });
       const created = await storage.createNote({ id: randomUUID() });
       assert.deepEqual([created.status, created.priority, created.date, created.checklist], [null, null, null, []]);
-      assert.equal(await page.evaluate(async () => (await indexedDB.databases()).find(({ name }) => name === "note-it").version), 40);
+      assert.equal(await page.evaluate(async () => (await indexedDB.databases()).find(({ name }) => name === "note-it").version), 50);
     } finally {
       await context.close();
     }
@@ -277,11 +279,13 @@ test("a blocked schema upgrade reports unavailable and recovers without discardi
     await first.evaluate(() => window.oldConnection.close());
     // A native open queued after the upgrade resolves when the schema is ready.
     await second.evaluate(() => new Promise((resolve, reject) => {
-      const request = indexedDB.open("note-it", 40);
+      const request = indexedDB.open("note-it", 50);
       request.onsuccess = () => { request.result.close(); resolve(); };
       request.onerror = () => reject(request.error);
     }));
-    assert.deepEqual(await storageFor(second).listNotes(), [{ ...note, priority: null, date: null, checklist: [] }]);
+    assert.deepEqual(await storageFor(second).listNotes(), [{
+      ...note, priority: null, date: null, checklist: [], width: null, height: null, isMinimized: false,
+    }]);
   } finally {
     await context.close();
   }
@@ -428,10 +432,12 @@ test("complete backups transfer between IndexedDB and PostgreSQL in both directi
     const postgresNote = backupNote(1800001, {
       content: "From local PostgreSQL", date: "0001-01-01",
       checklist: [{ id: randomUUID(), text: "Transfer to IndexedDB", checked: false }],
+      width: 680, height: 160, isMinimized: true,
     });
     const browserNote = backupNote(1800000, {
       content: "From local IndexedDB", status: "todo", priority: "high", date: "9999-12-31",
       checklist: [{ id: randomUUID(), text: "Transfer to PostgreSQL", checked: true }],
+      width: 220, height: 720, isMinimized: false,
     });
     assert.deepEqual(await get(), backupFile([]));
     assert.deepEqual(await restore(backupFile([postgresNote])), { status: "restored", added: 1, unchanged: 0 });
@@ -454,7 +460,8 @@ test("IndexedDB backup rolls back a partial insert and reports quota failures", 
     const service = backupFor(page);
     const before = await storageFor(page).createNote({ id: randomUUID(), title: "Retained note" });
     const notes = [backupNote(10), backupNote(11)];
-    const result = await page.evaluate(async (notes) => {
+    const result = await page.evaluate(async (backup) => {
+      const { notes } = backup;
       const add = IDBObjectStore.prototype.add;
       let firstWrote = false;
       IDBObjectStore.prototype.add = function (note, ...rest) {
@@ -468,16 +475,14 @@ test("IndexedDB backup rolls back a partial insert and reports quota failures", 
         return request;
       };
       try {
-        await window.fixtureNotesBackup.restoreBackup(new TextEncoder().encode(JSON.stringify({
-          format: "note-it-backup", version: 3, notes,
-        })).buffer);
+        await window.fixtureNotesBackup.restoreBackup(new TextEncoder().encode(JSON.stringify(backup)).buffer);
         return { firstWrote };
       } catch (error) {
         return { code: error.code, firstWrote };
       } finally {
         IDBObjectStore.prototype.add = add;
       }
-    }, notes);
+    }, backupFile(notes));
     assert.deepEqual(result, { code: "STORAGE_UNAVAILABLE", firstWrote: true });
     assert.deepEqual(await service.exportBackup(), backupFile([before]));
 
@@ -534,7 +539,7 @@ test("IndexedDB atomically retires UUIDs across tabs and persists only the key",
 
     const state = await second.evaluate(async (id) => {
       const db = await new Promise((resolve, reject) => {
-        const request = indexedDB.open("note-it", 40);
+        const request = indexedDB.open("note-it");
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });

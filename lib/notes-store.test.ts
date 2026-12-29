@@ -159,6 +159,12 @@ class ContractMockBackend implements NotesStorage {
       priority: payload.priority !== undefined ? payload.priority : NOTE_DEFAULTS.priority,
       date: payload.date !== undefined ? payload.date : NOTE_DEFAULTS.date,
       checklist: payload.checklist ? payload.checklist.map((item) => ({ ...item })) : [],
+      width: payload.width !== undefined ? payload.width : NOTE_DEFAULTS.width,
+      height: payload.height !== undefined ? payload.height : NOTE_DEFAULTS.height,
+      isMinimized:
+        payload.isMinimized !== undefined
+          ? payload.isMinimized
+          : NOTE_DEFAULTS.isMinimized,
       x: payload.x ?? NOTE_DEFAULTS.x,
       y: payload.y ?? NOTE_DEFAULTS.y,
       zIndex: this.zCounter++,
@@ -223,6 +229,11 @@ class ContractMockBackend implements NotesStorage {
       priority: nextPriority,
       date: nextDate,
       checklist: nextChecklist,
+      ...(payload.width !== undefined ? { width: payload.width } : {}),
+      ...(payload.height !== undefined ? { height: payload.height } : {}),
+      ...(payload.isMinimized !== undefined
+        ? { isMinimized: payload.isMinimized }
+        : {}),
       ...(payload.x !== undefined && payload.y !== undefined
         ? { x: payload.x, y: payload.y }
         : {}),
@@ -273,6 +284,9 @@ describe("createHttpNotesApi (same-origin fetch adapter)", () => {
       priority: null,
       date: null,
       checklist: [],
+      width: null,
+      height: null,
+      isMinimized: false,
       x: 40,
       y: 60,
       zIndex: 1,
@@ -589,6 +603,9 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       priority: null,
       date: null,
       checklist: [],
+      width: null,
+      height: null,
+      isMinimized: false,
       x: 2400,
       y: 1800,
       zIndex: 1,
@@ -783,6 +800,9 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       priority: null,
       date: null,
       checklist: [],
+      width: null,
+      height: null,
+      isMinimized: false,
       x: 40,
       y: 60,
       zIndex: 1,
@@ -819,6 +839,9 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       priority: null,
       date: null,
       checklist: [],
+      width: null,
+      height: null,
+      isMinimized: false,
       x: 120,
       y: 120,
       zIndex: 2,
@@ -925,6 +948,9 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       priority: null,
       date: null,
       checklist: [],
+      width: null,
+      height: null,
+      isMinimized: false,
       x: 20,
       y: 20,
       zIndex: 1,
@@ -1019,6 +1045,9 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       priority: null,
       date: null,
       checklist: [],
+      width: null,
+      height: null,
+      isMinimized: false,
       x: 20,
       y: 20,
       zIndex: 1,
@@ -1133,6 +1162,9 @@ describe("NotesStore lifecycle, drag-end saves, retries, and stale writes", () =
       priority: null,
       date: null,
       checklist: [],
+      width: null,
+      height: null,
+      isMinimized: false,
       x: 20,
       y: 20,
       zIndex: 1,
@@ -2256,6 +2288,9 @@ describe("Milestone 1: optional task status, task priority, and calendar date", 
       priority: "medium",
       date: "2026-12-27",
       checklist: [],
+      width: null,
+      height: null,
+      isMinimized: false,
       x: 40,
       y: 40,
       zIndex: 1,
@@ -2474,5 +2509,138 @@ describe("Milestone 1: optional task status, task priority, and calendar date", 
       store.getSnapshot().notes[0].error?.message,
       "Check your checklist items (up to 50 non-empty items, 200 characters each)."
     );
+  });
+
+  it("supports Milestone 4 card size (width, height, isMinimized) lifecycle, explicit null resets, LWW concurrency, validation, and retry", async () => {
+    const backend = new ContractMockBackend();
+    const store = new NotesStore(backend, {
+      generateId: () => "99999999-1111-4111-8111-111111111111",
+    });
+
+    await store.loadNotes();
+    const id = store.createNote({
+      title: "Resizable note",
+      width: 420,
+      height: 340,
+      isMinimized: false,
+      x: 120,
+      y: 140,
+    });
+    await store.waitForAll();
+
+    const created = store.getSnapshot().notes[0];
+    assert.equal(created.syncStatus, "saved");
+    assert.equal(created.note.width, 420);
+    assert.equal(created.note.height, 340);
+    assert.equal(created.note.isMinimized, false);
+
+    // Background refresh keeps "saved" when size and minimized state match confirmed
+    await store.loadNotes({ background: true });
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "saved");
+
+    // Concurrent in-flight PATCHes: resize + minimize queued while title PATCH is in flight,
+    // followed by explicit null reset of width/height
+    let releaseFirstPatch!: () => void;
+    const firstPatchStarted = new Promise<void>((resolve) => {
+      backend.setUpdateGate(
+        () =>
+          new Promise<void>((release) => {
+            releaseFirstPatch = release;
+            resolve();
+          })
+      );
+    });
+
+    store.updateNote(id, { title: "Updated while resizing" });
+    await firstPatchStarted;
+
+    store.updateNote(id, { width: 520, height: 480 });
+    store.updateNote(id, { isMinimized: true });
+
+    const optimistic = store.getSnapshot().notes[0].note;
+    assert.equal(optimistic.title, "Updated while resizing");
+    assert.equal(optimistic.width, 520);
+    assert.equal(optimistic.height, 480);
+    assert.equal(optimistic.isMinimized, true);
+
+    releaseFirstPatch();
+    await store.waitForAll();
+
+    const afterConcurrent = store.getSnapshot().notes[0];
+    assert.equal(afterConcurrent.syncStatus, "saved");
+    assert.equal(afterConcurrent.note.title, "Updated while resizing");
+    assert.equal(afterConcurrent.note.width, 520);
+    assert.equal(afterConcurrent.note.height, 480);
+    assert.equal(afterConcurrent.note.isMinimized, true);
+    assert.equal(backend.notes.get(id)?.width, 520);
+    assert.equal(backend.notes.get(id)?.height, 480);
+    assert.equal(backend.notes.get(id)?.isMinimized, true);
+
+    // Explicit null reset ({ width: null, height: null }) clears custom size cleanly
+    store.updateNote(id, { width: null, height: null, isMinimized: false });
+    await store.waitForAll();
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "saved");
+    assert.equal(store.getSnapshot().notes[0].note.width, null);
+    assert.equal(store.getSnapshot().notes[0].note.height, null);
+    assert.equal(store.getSnapshot().notes[0].note.isMinimized, false);
+    assert.equal(backend.notes.get(id)?.width, null);
+    assert.equal(backend.notes.get(id)?.height, null);
+    assert.equal(backend.notes.get(id)?.isMinimized, false);
+
+    // Out-of-range width and height fail validation locally without hitting storage
+    const patchesBeforeInvalid = backend.requests.filter((r) => r.method === "PATCH").length;
+    store.updateNote(id, { width: NOTE_LIMITS.widthMin - 1 });
+    await store.waitForAll();
+    assert.equal(
+      backend.requests.filter((r) => r.method === "PATCH").length,
+      patchesBeforeInvalid
+    );
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "error");
+    assert.equal(
+      store.getSnapshot().notes[0].error?.message,
+      "Note width must be between 220 and 680 px."
+    );
+
+    // Fixing width back to valid and sending invalid height reports height validation copy
+    store.updateNote(id, { width: 320, height: NOTE_LIMITS.heightMax + 1 });
+    await store.waitForAll();
+    assert.equal(
+      backend.requests.filter((r) => r.method === "PATCH").length,
+      patchesBeforeInvalid
+    );
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "error");
+    assert.equal(
+      store.getSnapshot().notes[0].error?.message,
+      "Note height must be between 160 and 720 px."
+    );
+
+    // Transient storage failure on valid resize retains pending size and succeeds on retry
+    backend.setFailNextUpdate(
+      new NotesApiError({
+        status: 503,
+        code: NOTE_ERROR_CODES.DATABASE_UNAVAILABLE,
+        message: "Temporary storage failure",
+      })
+    );
+    store.updateNote(id, { width: 360, height: 300 });
+    await store.waitForAll();
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "error");
+    assert.equal(store.getSnapshot().notes[0].note.width, 360);
+    assert.equal(store.getSnapshot().notes[0].note.height, 300);
+
+    store.retryNote(id);
+    await store.waitForAll();
+    assert.equal(store.getSnapshot().notes[0].syncStatus, "saved");
+    assert.equal(backend.notes.get(id)?.width, 360);
+    assert.equal(backend.notes.get(id)?.height, 300);
+
+    // Fresh store reload preserves custom width, height, and minimized state
+    store.updateNote(id, { isMinimized: true });
+    await store.waitForAll();
+    const reloaded = new NotesStore(backend);
+    await reloaded.loadNotes();
+    assert.equal(reloaded.getSnapshot().notes[0].note.width, 360);
+    assert.equal(reloaded.getSnapshot().notes[0].note.height, 300);
+    assert.equal(reloaded.getSnapshot().notes[0].note.isMinimized, true);
   });
 });

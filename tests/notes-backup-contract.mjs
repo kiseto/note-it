@@ -4,22 +4,36 @@ import { randomUUID } from "node:crypto";
 export function backupNote(zIndex, fields = {}) {
   return {
     id: randomUUID(), title: "Synthetic 🗒️", content: "Line one\nLine two", color: "sage",
-    status: "in_progress", priority: null, date: null, checklist: [], x: 4096, y: 0, zIndex,
+    status: "in_progress", priority: null, date: null, checklist: [],
+    width: null, height: null, isMinimized: false, x: 4096, y: 0, zIndex,
     createdAt: "2000-02-29T00:00:00.123Z", updatedAt: "2026-11-28T12:00:00.987Z",
     ...fields,
   };
 }
 
 export function backupFile(notes) {
-  return { format: "note-it-backup", version: 3, notes };
+  return { format: "note-it-backup", version: 4, notes };
+}
+
+export function backupFileV3(notes) {
+  return {
+    format: "note-it-backup",
+    version: 3,
+    notes: notes.map((note) => {
+      const record = { ...note };
+      delete record.width;
+      delete record.height;
+      delete record.isMinimized;
+      return record;
+    }),
+  };
 }
 
 export function backupFileV2(notes) {
   return {
     format: "note-it-backup",
     version: 2,
-    notes: notes.map((note) => {
-      const record = { ...note };
+    notes: backupFileV3(notes).notes.map((record) => {
       delete record.checklist;
       return record;
     }),
@@ -52,6 +66,7 @@ export async function verifyNotesBackup(service, concurrent = service) {
     { id: randomUUID(), text: "Second item", checked: false },
   ];
   const high = backupNote(base - 1, { status: null, checklist });
+  const sized = backupNote(base - 4, { width: 680, height: 160, isMinimized: true });
   const legacy = backupBytes(legacyBackupFile([{ ...low, id: low.id.toUpperCase() }]));
 
   assert.deepEqual(await service.previewBackup(legacy), { total: 1, added: 1, unchanged: 0, conflicts: [] });
@@ -64,14 +79,19 @@ export async function verifyNotesBackup(service, concurrent = service) {
   assert.deepEqual(await service.previewBackup(v2), { total: 2, added: 1, unchanged: 1, conflicts: [] });
   assert.deepEqual(await service.restoreBackup(v2), { status: "restored", added: 1, unchanged: 1 });
 
-  const incoming = backupBytes(backupFile([{ ...high, checklist: [
+  const v3 = backupBytes(backupFileV3([{ ...high, checklist: [
     { ...checklist[0], id: checklist[0].id.toUpperCase() }, checklist[1],
   ] }, low]));
-  assert.deepEqual(await service.previewBackup(incoming), { total: 2, added: 1, unchanged: 1, conflicts: [] });
-  assert.deepEqual(await service.restoreBackup(incoming), { status: "restored", added: 1, unchanged: 1 });
+  assert.deepEqual(await service.previewBackup(v3), { total: 2, added: 1, unchanged: 1, conflicts: [] });
+  assert.deepEqual(await service.restoreBackup(v3), { status: "restored", added: 1, unchanged: 1 });
+  assert.deepEqual(await concurrent.previewBackup(v3), { total: 2, added: 0, unchanged: 2, conflicts: [] });
+
+  const v4 = backupBytes(backupFile([sized, high]));
+  assert.deepEqual(await service.previewBackup(v4), { total: 2, added: 1, unchanged: 1, conflicts: [] });
+  assert.deepEqual(await service.restoreBackup(v4), { status: "restored", added: 1, unchanged: 1 });
   const exported = await concurrent.exportBackup();
-  assert.deepEqual(exported, backupFile([low, middle, high, ...initial.notes]));
-  assert.deepEqual(await concurrent.previewBackup(incoming), { total: 2, added: 0, unchanged: 2, conflicts: [] });
+  assert.deepEqual(exported, backupFile([sized, low, middle, high, ...initial.notes]));
+  assert.deepEqual(await concurrent.previewBackup(v4), { total: 2, added: 0, unchanged: 2, conflicts: [] });
   assert.deepEqual(await service.restoreBackup(backupBytes(exported)), {
     status: "restored", added: 0, unchanged: exported.notes.length,
   });
@@ -79,7 +99,20 @@ export async function verifyNotesBackup(service, concurrent = service) {
     status: "restored", added: 0, unchanged: 0,
   });
 
-  const addition = backupNote(base - 4);
+  const sizeConflict = { total: 1, added: 0, unchanged: 0, conflicts: [{ type: "id", id: sized.id }] };
+  for (const document of [
+    backupFileV3([sized]),
+    backupFile([{ ...sized, width: null }]),
+    backupFile([{ ...sized, height: null }]),
+    backupFile([{ ...sized, isMinimized: false }]),
+  ]) {
+    const bytes = backupBytes(document);
+    assert.deepEqual(await concurrent.previewBackup(bytes), sizeConflict);
+    assert.deepEqual(await service.restoreBackup(bytes), { status: "conflict", preview: sizeConflict });
+  }
+  assert.deepEqual(await service.exportBackup(), exported);
+
+  const addition = backupNote(base - 5);
   const idConflict = { ...high, checklist: [...checklist].reverse() };
   const stackConflict = backupNote(low.zIndex);
   const conflicting = backupBytes(backupFile([idConflict, stackConflict, addition]));

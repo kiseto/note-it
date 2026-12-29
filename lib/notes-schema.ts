@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, check, customType, date, integer, jsonb, pgEnum, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, customType, date, integer, jsonb, pgEnum, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { types } from "pg";
 
 import { NOTE_COLORS, NOTE_DEFAULTS, NOTE_LIMITS, NOTE_PRIORITIES, NOTE_STATUSES, type NoteChecklistItem } from "./contracts/notes";
@@ -39,6 +39,9 @@ export const notes = pgTable("notes", {
   // The Drizzle node-postgres adapter returns DATE values as text.
   date: date({ mode: "string" }),
   checklist: jsonb("checklist").$type<NoteChecklistItem[]>().notNull().default(sql`'[]'::jsonb`),
+  width: integer("width"),
+  height: integer("height"),
+  isMinimized: boolean("is_minimized").notNull().default(NOTE_DEFAULTS.isMinimized),
   x: integer().notNull().default(NOTE_DEFAULTS.x),
   y: integer().notNull().default(NOTE_DEFAULTS.y),
   zIndex: bigint("z_index", { mode: "number" }).notNull(),
@@ -49,6 +52,8 @@ export const notes = pgTable("notes", {
   check("notes_title_length", sql`char_length(${note.title}) <= ${sql.raw(String(NOTE_LIMITS.titleLength))}`),
   check("notes_content_length", sql`char_length(${note.content}) <= ${sql.raw(String(NOTE_LIMITS.contentLength))}`),
   check("notes_checklist_bounds", sql`jsonb_typeof(${note.checklist}) = 'array' and jsonb_array_length(${note.checklist}) <= ${sql.raw(String(NOTE_LIMITS.checklistMaxItems))}`),
+  check("notes_width_bounds", sql`${note.width} is null or ${note.width} between ${sql.raw(String(NOTE_LIMITS.widthMin))} and ${sql.raw(String(NOTE_LIMITS.widthMax))}`),
+  check("notes_height_bounds", sql`${note.height} is null or ${note.height} between ${sql.raw(String(NOTE_LIMITS.heightMin))} and ${sql.raw(String(NOTE_LIMITS.heightMax))}`),
   check("notes_position_bounds", sql`
     ${note.x} between ${sql.raw(String(NOTE_LIMITS.coordinateMin))} and ${sql.raw(String(NOTE_LIMITS.coordinateMax))}
     and ${note.y} between ${sql.raw(String(NOTE_LIMITS.coordinateMin))} and ${sql.raw(String(NOTE_LIMITS.coordinateMax))}

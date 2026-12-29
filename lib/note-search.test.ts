@@ -29,6 +29,9 @@ function makeNote(overrides: Partial<NoteDTO> & { id: string }): NoteDTO {
     priority: null,
     date: null,
     checklist: [],
+    width: null,
+    height: null,
+    isMinimized: false,
     x: 100,
     y: 200,
     zIndex: 1,
@@ -360,6 +363,43 @@ test("filterNotes applies OR within categories, AND across categories and terms,
 
   // Immutability check
   assert.equal(JSON.stringify(SAMPLE_NOTES), beforeSnapshot);
+});
+
+test("minimized and resized notes still match search keywords, tags, and metadata filters", () => {
+  const minimizedNotes = [
+    makeNote({
+      id: "min-1",
+      title: "Website refresh",
+      content: "Hidden body while collapsed.\n#website",
+      color: "yellow",
+      status: "in_progress",
+      priority: "high",
+      date: "2026-12-06",
+      width: 420,
+      height: 360,
+      isMinimized: true,
+    }),
+    makeNote({
+      id: "min-2",
+      title: "Other note",
+      content: "Unrelated text",
+      color: "sage",
+      isMinimized: true,
+    }),
+  ];
+
+  assert.deepEqual(
+    filterNotes(minimizedNotes, "Hidden body").map((n) => n.id),
+    ["min-1"]
+  );
+  assert.deepEqual(
+    filterNotes(minimizedNotes, "tag:#website priority:high").map((n) => n.id),
+    ["min-1"]
+  );
+  assert.deepEqual(
+    filterNotes(minimizedNotes, "color:sage").map((n) => n.id),
+    ["min-2"]
+  );
 });
 
 test("toggleFilterToken, setDateRangeToken, and clearAllFilters preserve unrelated user keywords and phrases", () => {

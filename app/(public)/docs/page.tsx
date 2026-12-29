@@ -351,8 +351,36 @@ export default function DocsPage() {
                   <InlineCode>Bring to front</InlineCode>, type exact{" "}
                   <InlineCode>X</InlineCode>/<InlineCode>Y</InlineCode>{" "}
                   coordinates (<InlineCode>0–4096</InlineCode>), nudge by 40 px,
-                  or click <InlineCode>Center</InlineCode>. Timestamps display
+                  click <InlineCode>Center</InlineCode>, or adjust{" "}
+                  <InlineCode>Card size</InlineCode> (minimize/expand, set{" "}
+                  <InlineCode>Width</InlineCode>{" "}
+                  <InlineCode>
+                    {NOTE_LIMITS.widthMin}–{NOTE_LIMITS.widthMax} px
+                  </InlineCode>
+                  , <InlineCode>Height</InlineCode>{" "}
+                  <InlineCode>
+                    {NOTE_LIMITS.heightMin}–{NOTE_LIMITS.heightMax} px
+                  </InlineCode>
+                  , or <InlineCode>Reset size</InlineCode>). Timestamps display
                   in Manila time (<InlineCode>Asia/Manila</InlineCode>).
+                </li>
+                <li>
+                  <strong className="font-medium text-[var(--pub-fg)]">
+                    Minimize, expand &amp; resize:
+                  </strong>{" "}
+                  Click the minimize button (<InlineCode>-</InlineCode>) in a
+                  note&apos;s header (or choose{" "}
+                  <InlineCode>Minimize note</InlineCode> in the{" "}
+                  <InlineCode>…</InlineCode> menu, note context menu, or{" "}
+                  <InlineCode>Edit note</InlineCode> dialog) to collapse a card
+                  to a compact title bar in either Canvas or List view—minimized
+                  notes remain draggable on the canvas and match search and
+                  filters. Click the expand button (<InlineCode>□</InlineCode>)
+                  to restore the card with its saved dimensions. In Canvas view,
+                  drag the bottom-right corner handle of any expanded note to
+                  resize it smoothly (double-click the handle or choose{" "}
+                  <InlineCode>Reset size</InlineCode> to return to the default
+                  280 px width and automatic height).
                 </li>
                 <li>
                   <strong className="font-medium text-[var(--pub-fg)]">
@@ -769,6 +797,9 @@ export default function DocsPage() {
                 <KeyCap>Shift</KeyCap>+<KeyCap>F10</KeyCap> /{" "}
                 <KeyCap>ContextMenu</KeyCap> on a focused non-text note control)
                 for <InlineCode>Edit note</InlineCode>,{" "}
+                <InlineCode>Minimize note</InlineCode> /{" "}
+                <InlineCode>Expand note</InlineCode>,{" "}
+                <InlineCode>Reset size</InlineCode> (when resized),{" "}
                 <InlineCode>Bring to front</InlineCode>,{" "}
                 <InlineCode>Move to center</InlineCode>,{" "}
                 <InlineCode>Status</InlineCode>, <InlineCode>Color</InlineCode>,
@@ -949,6 +980,74 @@ export default function DocsPage() {
               </div>
             </div>
 
+            <div className="space-y-2.5">
+              <h3 className="text-base font-semibold text-[var(--pub-fg)]">
+                Resize handle shortcuts (when a note&apos;s bottom-right resize
+                handle is focused in Canvas view)
+              </h3>
+              <div
+                className="overflow-x-auto rounded-xl border"
+                style={{ borderColor: "var(--pub-border)" }}
+              >
+                <table className="w-full min-w-[420px] border-collapse text-left text-xs sm:text-sm">
+                  <thead>
+                    <tr
+                      className="border-b"
+                      style={{
+                        backgroundColor: "var(--pub-surface)",
+                        borderColor: "var(--pub-border)",
+                      }}
+                    >
+                      <th className="px-4 py-2.5 font-semibold text-[var(--pub-fg)]">
+                        Keys
+                      </th>
+                      <th className="px-4 py-2.5 font-semibold text-[var(--pub-fg)]">
+                        Action
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y" style={{ borderColor: "var(--pub-border)" }}>
+                    {[
+                      {
+                        keys: <KeyCap>↑ ↓ ← →</KeyCap>,
+                        action: "Resize width or height by 20 px",
+                      },
+                      {
+                        keys: (
+                          <span className="inline-flex items-center gap-1">
+                            <KeyCap>Shift</KeyCap>+<KeyCap>↑ ↓ ← →</KeyCap>
+                          </span>
+                        ),
+                        action: "Resize width or height by 60 px",
+                      },
+                      {
+                        keys: (
+                          <span className="inline-flex items-center gap-1">
+                            <KeyCap>0</KeyCap> or <KeyCap>Backspace</KeyCap>
+                          </span>
+                        ),
+                        action: "Reset card size to auto-fit",
+                      },
+                      {
+                        keys: <KeyCap>Escape</KeyCap>,
+                        action: "Cancel an active drag resize without saving",
+                      },
+                    ].map((row, idx) => (
+                      <tr
+                        key={idx}
+                        style={{ borderColor: "var(--pub-border)" }}
+                      >
+                        <td className="px-4 py-2.5 whitespace-nowrap">
+                          {row.keys}
+                        </td>
+                        <td className="px-4 py-2.5">{row.action}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
             <div className="space-y-2">
               <h3 className="text-base font-semibold text-[var(--pub-fg)]">
                 Mobile &amp; touch controls
@@ -1056,9 +1155,10 @@ export default function DocsPage() {
               <InlineCode>Backup &amp; restore</InlineCode>. Both IndexedDB and
               PostgreSQL use the exact same versioned JSON format (
               <InlineCode>format: &quot;note-it-backup&quot;</InlineCode>,{" "}
-              <InlineCode>version: 3</InlineCode>, with full restore
-              compatibility for legacy <InlineCode>v1</InlineCode> and{" "}
-              <InlineCode>v2</InlineCode> backups).
+              <InlineCode>version: 4</InlineCode>, with full restore
+              compatibility for legacy <InlineCode>v1</InlineCode>,{" "}
+              <InlineCode>v2</InlineCode>, and <InlineCode>v3</InlineCode>{" "}
+              backups).
             </p>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -1316,8 +1416,8 @@ pnpm start --hostname 127.0.0.1`}</pre>
                   a: "While the tab stays open, unsaved edits remain in memory with a Try again button. Note It! does not currently persist uncommitted drafts across tab closes or reloads—wait for Saved before closing.",
                 },
                 {
-                  q: "Can I resize notes, search/filter, or create multiple boards?",
-                  a: "Not currently. Note It! focuses on a single, distraction-free board. Resizable notes, snap-to-grid, connectors, search/filtering, folders, and built-in user accounts are outside the current release.",
+                  q: "Can I create multiple boards, folders, or connectors?",
+                  a: "Not currently. Note It! focuses on a single, distraction-free board with resizable and minimizable cards, inline checklists, hashtags, and real-time search/filtering. Snap-to-grid, connectors, multiple boards/folders, and built-in user accounts are outside the current release.",
                 },
                 {
                   q: "Why did an import fail even though my file is under 16 MiB?",

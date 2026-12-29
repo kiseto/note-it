@@ -4,6 +4,7 @@ import test from "node:test";
 
 import { NOTE_LIMITS } from "../lib/contracts/notes.ts";
 import { PRIORITY_REQUIRES_STATUS_MESSAGE } from "../lib/contracts/notes-validation.ts";
+import { invalidCardSizes } from "./notes-storage-contract.mjs";
 
 // Run against a local Next.js server backed by a disposable database.
 const base = process.env.NOTES_TEST_ORIGIN ?? "http://127.0.0.1:3000";
@@ -52,6 +53,7 @@ test("concurrent create, replay, partial edit, move and fresh list", async () =>
   const [a, replay] = await Promise.all(initial.map(async (response) => (await response.json()).data));
   assert.deepEqual(a, replay);
   assert.equal(a.id, first);
+  assert.deepEqual([a.width, a.height, a.isMinimized], [null, null, false]);
   assert.deepEqual(
     [a.title, a.content, a.color, a.status, a.priority, a.date, a.x, a.y],
     ["", "", "yellow", null, null, null, 0, 0],
@@ -129,6 +131,29 @@ test("metadata validation has field errors and calendar dates round-trip exactly
     assert.deepEqual(error.fieldErrors, fieldErrors);
   }
   assert.deepEqual((await request("POST", "", 200, { id })).data, plain);
+});
+
+test("card-size validation returns 422 and identifies the invalid field on create and patch", async () => {
+  const id = randomUUID();
+  const { data: note } = await request("POST", "", 201, { id, width: 360, height: 240, isMinimized: true });
+  assert.deepEqual([note.width, note.height, note.isMinimized], [360, 240, true]);
+  const unusedId = randomUUID();
+  for (const [field, values] of Object.entries(invalidCardSizes)) {
+    for (const value of values) {
+      const fields = { [field]: value };
+      const created = await request("POST", "", 422, { id: unusedId, ...fields });
+      const patched = await request("PATCH", "/" + id, 422, fields);
+      for (const { error } of [created, patched]) {
+        assert.equal(error.code, "VALIDATION_ERROR");
+        assert.deepEqual(Object.keys(error.fieldErrors), [field]);
+        assert.equal(error.fieldErrors[field].length, 1);
+        assert.match(error.fieldErrors[field][0], /\S/);
+      }
+    }
+  }
+  const { data: listed } = await request("GET", "", 200);
+  assert.deepEqual(listed.find((row) => row.id === id), note);
+  assert.ok(listed.every((row) => row.id !== unusedId));
 });
 
 test("a fully JSON-escaped maximum-sized astral-Unicode note and checklist fit the 256 KiB request limit", async () => {

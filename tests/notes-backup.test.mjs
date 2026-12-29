@@ -5,7 +5,8 @@ import { NOTE_LIMITS } from "../lib/contracts/notes.ts";
 import { NOTES_BACKUP_MAX_BYTES } from "../lib/contracts/notes-backup.ts";
 import { analyzeBackup, makeBackupExport, parseBackupBytes, validateBackupExport } from "../lib/notes-backup-validation.ts";
 import { createHttpNotesBackup, createNotesBackupService } from "../lib/notes-backup.ts";
-import { backupBytes, backupFile, backupFileV2, backupNote, legacyBackupFile } from "./notes-backup-contract.mjs";
+import { backupBytes, backupFile, backupFileV2, backupFileV3, backupNote, legacyBackupFile } from "./notes-backup-contract.mjs";
+import { invalidCardSizes } from "./notes-storage-contract.mjs";
 
 const a = backupNote(10);
 const b = backupNote(11);
@@ -16,7 +17,7 @@ test("backup validation rejects malformed UTF-8 and JSON and distinguishes docum
     [raw("{"), "INVALID_BACKUP"],
     [raw("\ufeff{}"), "INVALID_BACKUP"],
     [Uint8Array.of(0xc3, 0x28).buffer, "INVALID_BACKUP"],
-    [backupBytes({ ...backupFile([]), version: 4 }), "UNSUPPORTED_VERSION"],
+    [backupBytes({ ...backupFile([]), version: 5 }), "UNSUPPORTED_VERSION"],
     [backupBytes({ ...backupFile([]), version: "1" }), "INVALID_BACKUP"],
     [backupBytes({ ...backupFile([]), other: [] }), "INVALID_BACKUP"],
     [backupBytes({ format: "note-it-backup", version: 1 }), "INVALID_BACKUP"],
@@ -51,7 +52,7 @@ test("backup validation rejects malformed UTF-8 and JSON and distinguishes docum
   assert.deepEqual(parseBackupBytes(backupBytes(backupFile([edge]))), backupFile([edge]));
 });
 
-test("v1 and v2 retain their strict fields and normalize to v3", () => {
+test("v1 and v2 retain their strict fields and normalize to v4", () => {
   const notes = ["todo", "in_progress", "done"].map((status, index) => backupNote(index, { status }));
   const legacy = legacyBackupFile(notes);
   const parsed = parseBackupBytes(backupBytes(legacy));
@@ -79,14 +80,16 @@ test("v1 and v2 retain their strict fields and normalize to v3", () => {
   }
 });
 
-test("v3 checks strict checklist fields and Unicode bounds and canonicalizes item IDs on import", () => {
+test("v3 and v4 enforce checklist field and Unicode bounds and canonicalize item IDs", () => {
   const item = { id: "abcdef00-1234-4567-89ab-0123456789ab", text: "🎵".repeat(NOTE_LIMITS.checklistItemLength), checked: true };
   const checklist = [item, { ...item, id: b.id, text: "Second", checked: false }];
   const exported = backupFile([{ ...a, checklist }]);
-  const incoming = backupFile([{ ...a, checklist: [{ ...item, id: item.id.toUpperCase() }, checklist[1]] }]);
+  const incoming = { ...a, checklist: [{ ...item, id: item.id.toUpperCase() }, checklist[1]] };
   assert.deepEqual(makeBackupExport([{ ...a, checklist }]), exported);
-  assert.deepEqual(parseBackupBytes(backupBytes(incoming)), exported);
-  assert.throws(() => validateBackupExport(incoming), { code: "INVALID_BACKUP" });
+  for (const makeFile of [backupFileV3, backupFile]) {
+    assert.deepEqual(parseBackupBytes(backupBytes(makeFile([incoming]))), exported);
+  }
+  assert.throws(() => validateBackupExport(backupFile([incoming])), { code: "INVALID_BACKUP" });
 
   for (const invalid of [
     null, {}, [item, { ...item, id: item.id.toUpperCase() }],
@@ -101,6 +104,32 @@ test("v3 checks strict checklist fields and Unicode bounds and canonicalizes ite
     assert.throws(() => parseBackupBytes(backupBytes(backupFile([{ ...a, checklist: invalid }]))),
       { code: "INVALID_BACKUP" });
   }
+});
+
+test("legacy backups reject card-size fields and v4 requires all three with exact bounds", () => {
+  const { widthMin, widthMax, heightMin, heightMax } = NOTE_LIMITS;
+  for (const makeFile of [legacyBackupFile, backupFileV2, backupFileV3]) {
+    const document = makeFile([a]);
+    assert.deepEqual(parseBackupBytes(backupBytes(document)), backupFile([a]));
+    for (const field of Object.keys(invalidCardSizes)) {
+      const invalid = { ...document, notes: [{ ...document.notes[0], [field]: a[field] }] };
+      assert.throws(() => parseBackupBytes(backupBytes(invalid)), { code: "INVALID_BACKUP" });
+    }
+    assert.throws(() => validateBackupExport(document), { code: "UNSUPPORTED_VERSION" });
+  }
+
+  for (const [field, values] of Object.entries(invalidCardSizes)) {
+    for (const value of [...values, undefined]) {
+      const bytes = backupBytes(backupFile([{ ...a, [field]: value }]));
+      assert.throws(() => parseBackupBytes(bytes), { code: "INVALID_BACKUP" });
+    }
+  }
+  const sized = [
+    { ...a, width: widthMin, height: heightMax, isMinimized: true },
+    { ...b, width: widthMax, height: heightMin, isMinimized: false },
+  ];
+  assert.deepEqual(parseBackupBytes(backupBytes(backupFile(sized))), backupFile(sized));
+  assert.deepEqual(makeBackupExport([...sized]), backupFile(sized));
 });
 
 test("confirmed export rejects invalid existing records and compact UTF-8 over the byte limit", () => {
@@ -119,6 +148,7 @@ test("conflict comparison checks every persisted field after ID normalization", 
   for (const patch of [
     { title: "Other" }, { content: "" }, { color: "peach" }, { status: "todo" },
     { priority: "low" }, { date: "2024-02-29" }, { x: 0 }, { y: 1 },
+    { width: 360 }, { height: 480 }, { isMinimized: true },
     { zIndex: b.zIndex }, { createdAt: a.updatedAt }, { updatedAt: a.createdAt },
   ]) {
     const { preview } = analyzeBackup([{ ...a, ...patch }], [a, b], new Set());

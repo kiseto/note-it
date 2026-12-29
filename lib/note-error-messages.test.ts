@@ -105,6 +105,44 @@ describe("note-error-messages (safe allowlisted save error explanations)", () =>
       getSafeFieldErrorMessage("checklist", invalidChecklist),
       SAFE_VALIDATION_MESSAGES.checklist
     );
+
+    const invalidWidth = sanitizeValidationError({
+      width: ["Too small: expected number to be >=220"],
+    });
+    assert.equal(invalidWidth.code, "VALIDATION_ERROR");
+    assert.equal(invalidWidth.message, SAFE_VALIDATION_MESSAGES.width);
+    assert.equal(invalidWidth.message, "Note width must be between 220 and 680 px.");
+    assert.deepEqual(invalidWidth.fieldErrors?.width, [SAFE_VALIDATION_MESSAGES.width]);
+    assert.equal(
+      getSafeFieldErrorMessage("width", invalidWidth),
+      SAFE_VALIDATION_MESSAGES.width
+    );
+
+    const invalidHeight = sanitizeValidationError({
+      height: ["Too big: expected number to be <=720"],
+    });
+    assert.equal(invalidHeight.message, SAFE_VALIDATION_MESSAGES.height);
+    assert.equal(invalidHeight.message, "Note height must be between 160 and 720 px.");
+    assert.deepEqual(invalidHeight.fieldErrors?.height, [SAFE_VALIDATION_MESSAGES.height]);
+    assert.equal(
+      getSafeFieldErrorMessage("height", invalidHeight),
+      SAFE_VALIDATION_MESSAGES.height
+    );
+
+    const invalidBothSizes = sanitizeValidationError({
+      width: ["invalid"],
+      height: ["invalid"],
+    });
+    assert.equal(invalidBothSizes.message, SAFE_VALIDATION_MESSAGES.size);
+
+    const invalidMinimized = sanitizeValidationError({
+      isMinimized: ["Invalid input: expected boolean"],
+    });
+    assert.equal(invalidMinimized.message, SAFE_VALIDATION_MESSAGES.isMinimized);
+    assert.equal(
+      getSafeFieldErrorMessage("isMinimized", invalidMinimized),
+      SAFE_VALIDATION_MESSAGES.isMinimized
+    );
   });
 
   it("does not infer a length or character problem from an unknown field error", () => {

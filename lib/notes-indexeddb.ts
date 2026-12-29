@@ -15,7 +15,7 @@ import {
 import { analyzeBackup, makeBackupExport, parseBackupBytes } from "./notes-backup-validation";
 
 const DATABASE_NAME = "note-it";
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const NATIVE_VERSION = SCHEMA_VERSION * 10; // Dexie expresses versions in tenths.
 const TOMBSTONES = "noteTombstones";
 const NOTES_PART = `idb://${DATABASE_NAME}/notes/`;
@@ -128,8 +128,15 @@ function createNotesDatabaseRunner() {
       database.version(3).stores({}).upgrade(async (tx) => {
         await tx.table("notes").toCollection().modify({ priority: null, date: null });
       });
-      database.version(SCHEMA_VERSION).stores({}).upgrade(async (tx) => {
+      database.version(4).stores({}).upgrade(async (tx) => {
         await tx.table("notes").toCollection().modify({ checklist: [] });
+      });
+      database.version(SCHEMA_VERSION).stores({}).upgrade(async (tx) => {
+        await tx.table("notes").toCollection().modify({
+          width: NOTE_DEFAULTS.width,
+          height: NOTE_DEFAULTS.height,
+          isMinimized: NOTE_DEFAULTS.isMinimized,
+        });
       });
     }
 
@@ -205,7 +212,7 @@ export function createIndexedDbNotesStorage(): NotesStorage {
         const zIndex = await nextStackPosition(notes);
         const now = new Date().toISOString();
         // Undefined optional fields are valid input and still receive the create defaults.
-        const { title, content, color, status, priority, date, checklist, x, y } = validated.data;
+        const { title, content, color, status, priority, date, checklist, width, height, isMinimized, x, y } = validated.data;
         const note: NoteDTO = {
           id,
           title: title ?? NOTE_DEFAULTS.title,
@@ -215,6 +222,9 @@ export function createIndexedDbNotesStorage(): NotesStorage {
           priority: priority !== undefined ? priority : NOTE_DEFAULTS.priority,
           date: date !== undefined ? date : NOTE_DEFAULTS.date,
           checklist: (checklist ?? []).map((item) => ({ ...item, id: item.id.toLowerCase() })),
+          width: width ?? NOTE_DEFAULTS.width,
+          height: height ?? NOTE_DEFAULTS.height,
+          isMinimized: isMinimized ?? NOTE_DEFAULTS.isMinimized,
           x: x ?? NOTE_DEFAULTS.x,
           y: y ?? NOTE_DEFAULTS.y,
           zIndex,
@@ -244,7 +254,7 @@ export function createIndexedDbNotesStorage(): NotesStorage {
         if (existing === undefined) throw new NotesStorageError("Note was not found.", "NOT_FOUND");
 
         const current = readStoredNote(existing);
-        const { title, content, color, status, priority, date, checklist, x, y } = fields;
+        const { title, content, color, status, priority, date, checklist, width, height, isMinimized, x, y } = fields;
         const nextStatus = status !== undefined ? status : current.status;
         const nextPriority = priority !== undefined ? priority : current.priority;
         if (nextStatus === null && priority !== undefined && priority !== null) {
@@ -261,6 +271,9 @@ export function createIndexedDbNotesStorage(): NotesStorage {
           priority: nextStatus === null ? null : nextPriority,
           date: date !== undefined ? date : current.date,
           checklist: (checklist ?? current.checklist).map((item) => ({ ...item, id: item.id.toLowerCase() })),
+          width: width !== undefined ? width : current.width,
+          height: height !== undefined ? height : current.height,
+          isMinimized: isMinimized ?? current.isMinimized,
           x: x ?? current.x,
           y: y ?? current.y,
           zIndex: bringToFront ? await nextStackPosition(notes) : current.zIndex,

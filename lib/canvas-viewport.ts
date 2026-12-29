@@ -1,9 +1,48 @@
-import { clampCoordinate, NOTE_LIMITS, type NoteDTO } from "./contracts/notes";
+import {
+  clampCoordinate,
+  NOTE_LIMITS,
+  type NoteDTO,
+  type UpdateNoteRequest,
+} from "./contracts/notes";
 import {
   NOTE_CARD_ESTIMATED_HEIGHT,
+  NOTE_CARD_MINIMIZED_HEIGHT,
   NOTE_CARD_WIDTH,
   type ViewportSize,
 } from "./notes-store";
+
+export function getEffectiveNoteSize(
+  note: Pick<NoteDTO, "width" | "height" | "isMinimized">
+): { width: number; height: number } {
+  return {
+    width: note.width ?? NOTE_CARD_WIDTH,
+    height: note.isMinimized
+      ? NOTE_CARD_MINIMIZED_HEIGHT
+      : (note.height ?? NOTE_CARD_ESTIMATED_HEIGHT),
+  };
+}
+
+/**
+ * Returns the patch to expand a minimized note, clamping (x, y) inside the
+ * 4096x4096 world if expanding at the right/bottom edge would push the card
+ * body or resize handle beyond reachable canvas bounds.
+ */
+export function getExpandNotePatch(
+  note: Pick<NoteDTO, "x" | "y" | "width" | "height">
+): UpdateNoteRequest {
+  const expandedWidth = note.width ?? NOTE_CARD_WIDTH;
+  const expandedHeight = note.height ?? NOTE_CARD_ESTIMATED_HEIGHT;
+  const clamped = clampNoteToWorldBounds(
+    note.x,
+    note.y,
+    expandedWidth,
+    expandedHeight
+  );
+  if (clamped.x !== note.x || clamped.y !== note.y) {
+    return { isMinimized: false, x: clamped.x, y: clamped.y };
+  }
+  return { isMinimized: false };
+}
 
 export const WORLD_WIDTH = NOTE_LIMITS.coordinateMax;
 export const WORLD_HEIGHT = NOTE_LIMITS.coordinateMax;
@@ -299,8 +338,9 @@ export function getOffscreenNoteIdsForCamera(
 
   return notes
     .filter((note) => {
-      const noteRight = note.x + NOTE_CARD_WIDTH;
-      const noteBottom = note.y + NOTE_CARD_ESTIMATED_HEIGHT;
+      const { width, height } = getEffectiveNoteSize(note);
+      const noteRight = note.x + width;
+      const noteBottom = note.y + height;
       const horizontallyOutside =
         noteRight < visible.left + overlapThreshold ||
         note.x > visible.right - overlapThreshold;
@@ -319,22 +359,23 @@ export function computeReachablePositionForCamera(
   offsetIndex: number = 0
 ): Point2D {
   const visible = getVisibleWorldRect(camera, viewport);
+  const { width, height } = getEffectiveNoteSize(note);
   const margin = 24;
   const minX = visible.left + margin;
-  const maxX = visible.right - NOTE_CARD_WIDTH - margin;
+  const maxX = visible.right - width - margin;
   const minY = visible.top + margin;
-  const maxY = visible.bottom - NOTE_CARD_ESTIMATED_HEIGHT - margin;
+  const maxY = visible.bottom - height - margin;
 
   const targetX =
     maxX >= minX
       ? Math.min(maxX, Math.max(minX, note.x)) + offsetIndex * 20
-      : visible.left + (visible.width - NOTE_CARD_WIDTH) / 2;
+      : visible.left + (visible.width - width) / 2;
   const targetY =
     maxY >= minY
       ? Math.min(maxY, Math.max(minY, note.y)) + offsetIndex * 20
-      : visible.top + (visible.height - NOTE_CARD_ESTIMATED_HEIGHT) / 2;
+      : visible.top + (visible.height - height) / 2;
 
-  return clampNoteToWorldBounds(targetX, targetY);
+  return clampNoteToWorldBounds(targetX, targetY, width, height);
 }
 
 export interface WorldRect {

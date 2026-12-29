@@ -5,7 +5,7 @@ import {
   NOTES_BACKUP_ERROR_CODES,
   NotesBackupError,
   type NotesBackupService,
-  type NotesBackupV3,
+  type NotesBackupV4,
 } from "./contracts/notes-backup";
 import type { NotesStorageProvider } from "./contracts/notes-storage";
 import {
@@ -68,7 +68,7 @@ export function createHttpNotesBackup(fetchImpl: typeof fetch = fetch): NotesBac
   function postBackup<T>(
     mode: "preview" | "restore",
     bytes: ArrayBuffer,
-    validate: (value: unknown, backup: NotesBackupV3) => T,
+    validate: (value: unknown, backup: NotesBackupV4) => T,
   ): Promise<T> {
     const backup = parseBackupBytes(bytes);
     return request(`${NOTES_BACKUP_API_PATH}?mode=${mode}`, {

@@ -16,6 +16,8 @@ import {
   computeReachablePositionForCamera,
   createCenteredCamera,
   getContextCreatePosition,
+  getEffectiveNoteSize,
+  getExpandNotePatch,
   getOffscreenNoteIdsForCamera,
   getViewportWorldCenter,
   getVisibleSpawnPosition,
@@ -37,6 +39,9 @@ function makeNote(overrides: Partial<NoteDTO> = {}): NoteDTO {
     priority: overrides.priority !== undefined ? overrides.priority : null,
     date: overrides.date !== undefined ? overrides.date : null,
     checklist: overrides.checklist ?? [],
+    width: overrides.width !== undefined ? overrides.width : null,
+    height: overrides.height !== undefined ? overrides.height : null,
+    isMinimized: overrides.isMinimized ?? false,
     x: overrides.x ?? 2000,
     y: overrides.y ?? 2000,
     zIndex: overrides.zIndex ?? 1,
@@ -243,6 +248,132 @@ describe("canvas-viewport finite 4096x4096 camera and bounds", () => {
     assert.deepEqual(getContextCreatePosition(farEdgeScreen, bottomRightCam, 280, 250), {
       x: WORLD_WIDTH - 280,
       y: WORLD_HEIGHT - 250,
+    });
+  });
+
+  it("uses effective note dimensions (custom width/height and minimized height) for offscreen detection, reachability, and reveal", () => {
+    assert.deepEqual(getEffectiveNoteSize(makeNote()), { width: 280, height: 250 });
+    assert.deepEqual(
+      getEffectiveNoteSize(makeNote({ width: 520, height: 480, isMinimized: false })),
+      { width: 520, height: 480 }
+    );
+    assert.deepEqual(
+      getEffectiveNoteSize(makeNote({ width: 520, height: 480, isMinimized: true })),
+      { width: 520, height: 40 }
+    );
+
+    const viewport = { width: 1200, height: 700 };
+    const camera = createCenteredCamera(viewport);
+    const visible = getVisibleWorldRect(camera, viewport);
+
+    // Wide note anchored to the left of the viewport so only its right edge extends inside
+    const wideNote = makeNote({
+      id: "wide",
+      x: Math.round(visible.left - 350),
+      y: 1950,
+      width: 520,
+      height: 300,
+    });
+    // Default 280px note at the same x would be offscreen, but 520px wide note overlaps by 170px -> NOT offscreen
+    const narrowNote = makeNote({
+      id: "narrow",
+      x: Math.round(visible.left - 350),
+      y: 1950,
+      width: null,
+      height: null,
+    });
+    assert.deepEqual(
+      getOffscreenNoteIdsForCamera([wideNote, narrowNote], camera, viewport),
+      ["narrow"]
+    );
+
+    // Minimized note positioned just above visible top: an expanded 250px card would overlap,
+    // but a 40px minimized header sits completely above the viewport -> detected as offscreen.
+    const minimizedAbove = makeNote({
+      id: "min-above",
+      x: 1950,
+      y: Math.round(visible.top - 80),
+      width: 300,
+      height: 400,
+      isMinimized: true,
+    });
+    const expandedAbove = makeNote({
+      id: "exp-above",
+      x: 1950,
+      y: Math.round(visible.top - 80),
+      width: 300,
+      height: 400,
+      isMinimized: false,
+    });
+    assert.deepEqual(
+      getOffscreenNoteIdsForCamera([minimizedAbove, expandedAbove], camera, viewport),
+      ["min-above"]
+    );
+
+    // Reachable position keeps wide/tall note fully inside visible viewport bounds
+    const offscreenLarge = makeNote({
+      id: "large-edge",
+      x: 4096,
+      y: 4096,
+      width: 600,
+      height: 500,
+    });
+    const reachableLarge = computeReachablePositionForCamera(
+      offscreenLarge,
+      camera,
+      viewport,
+      0
+    );
+    assert.ok(reachableLarge.x >= visible.left);
+    assert.ok(reachableLarge.x + 600 <= visible.right);
+    assert.ok(reachableLarge.y >= visible.top);
+    assert.ok(reachableLarge.y + 500 <= visible.bottom);
+
+    // Reveal pans camera cleanly for a tall custom-sized offscreen note
+    const tallOffscreen = makeNote({
+      id: "tall-off",
+      x: 3400,
+      y: 3300,
+      width: 500,
+      height: 520,
+    });
+    const effective = getEffectiveNoteSize(tallOffscreen);
+    const revealed = revealNoteInCamera(camera, viewport, {
+      x: tallOffscreen.x,
+      y: tallOffscreen.y,
+      width: effective.width,
+      height: effective.height,
+    });
+    const revRect = getVisibleWorldRect(revealed, viewport);
+    assert.ok(tallOffscreen.x >= revRect.left);
+    assert.ok(tallOffscreen.x + effective.width <= revRect.right);
+    assert.ok(tallOffscreen.y >= revRect.top);
+    assert.ok(tallOffscreen.y + effective.height <= revRect.bottom);
+
+    // Expanding at the bottom/right world edge clamps (x, y) so body & resize handle stay reachable
+    const bottomMinimized = makeNote({
+      id: "bottom-min",
+      x: 1800,
+      y: 4054,
+      width: 240,
+      height: 200,
+      isMinimized: true,
+    });
+    assert.deepEqual(getExpandNotePatch(bottomMinimized), {
+      isMinimized: false,
+      x: 1800,
+      y: 3896,
+    });
+    const centeredMinimized = makeNote({
+      id: "center-min",
+      x: 1800,
+      y: 1900,
+      width: 240,
+      height: 200,
+      isMinimized: true,
+    });
+    assert.deepEqual(getExpandNotePatch(centeredMinimized), {
+      isMinimized: false,
     });
   });
 });

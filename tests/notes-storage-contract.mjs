@@ -24,6 +24,7 @@ export async function verifyNotesStorage(first, second = first) {
   assert.deepEqual(replay, created);
   assert.equal(created.id, a);
   assert.deepEqual(created.checklist, []);
+  assert.deepEqual([created.width, created.height, created.isMinimized], [null, null, false]);
   assert.deepEqual(
     [created.title, created.content, created.color, created.status, created.priority, created.date, created.x, created.y],
     ["", "", "yellow", null, null, null, 0, 0],
@@ -154,6 +155,49 @@ export async function verifyNoteChecklist(first, second = first) {
   const cleared = await second.updateNote(id, { checklist: [] });
   assert.deepEqual([cleared.status, cleared.priority, cleared.checklist], ["in_progress", "high", []]);
   assert.deepEqual((await first.listNotes()).find((note) => note.id === id), cleared);
+}
+
+export const invalidCardSizes = {
+  width: [NOTE_LIMITS.widthMin - 1, NOTE_LIMITS.widthMax + 1, NOTE_LIMITS.widthMin + 0.5, "320"],
+  height: [NOTE_LIMITS.heightMin - 1, NOTE_LIMITS.heightMax + 1, NOTE_LIMITS.heightMin + 0.5, "240"],
+  isMinimized: [0, "true", null],
+};
+
+export async function verifyNoteCardSize(first, second = first) {
+  const id = randomUUID();
+  const { widthMin, widthMax, heightMin, heightMax } = NOTE_LIMITS;
+  const size = { width: widthMin, height: heightMax, isMinimized: true };
+  const metadata = {
+    status: "todo", priority: "high", date: "2024-02-29",
+    checklist: [{ id: randomUUID(), text: "Keep checklist", checked: true }],
+  };
+
+  for (const [field, values] of Object.entries(invalidCardSizes)) {
+    for (const value of values) {
+      await assert.rejects(() => first.createNote({ id, [field]: value }), (error) =>
+        error.code === "VALIDATION_ERROR" && error.fieldErrors?.[field]?.length === 1);
+    }
+  }
+  const created = await first.createNote({ id, ...metadata, ...size });
+  assert.deepEqual([created.width, created.height, created.isMinimized], [widthMin, heightMax, true]);
+  for (const [field, values] of Object.entries(invalidCardSizes)) {
+    for (const value of values) {
+      await assert.rejects(() => second.updateNote(id, { [field]: value }), (error) =>
+        error.code === "VALIDATION_ERROR" && error.fieldErrors?.[field]?.length === 1);
+    }
+  }
+  assert.deepEqual((await second.listNotes()).find((note) => note.id === id), created);
+
+  for (const patch of [
+    { isMinimized: false }, { width: widthMax }, { height: heightMin }, { isMinimized: true },
+    { width: null }, { width: widthMin }, { height: null }, { height: heightMax },
+    { width: null, height: null }, { isMinimized: false },
+  ]) {
+    Object.assign(size, patch);
+    const updated = await second.updateNote(id, patch);
+    assert.deepEqual(updated, { ...created, ...size, updatedAt: updated.updatedAt });
+    assert.deepEqual((await first.listNotes()).find((note) => note.id === id), updated);
+  }
 }
 
 export async function verifyNotesDeletion(first, backup, second = first, otherBackup = backup) {

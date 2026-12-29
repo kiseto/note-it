@@ -26,6 +26,9 @@ export type EditableField =
   | "priority"
   | "date"
   | "checklist"
+  | "width"
+  | "height"
+  | "isMinimized"
   | "position";
 
 export interface NoteErrorState {
@@ -80,6 +83,9 @@ export interface CreateNoteInput {
   priority?: NotePriority | null;
   date?: string | null;
   checklist?: NoteChecklistItem[];
+  width?: number | null;
+  height?: number | null;
+  isMinimized?: boolean;
   x?: number;
   y?: number;
 }
@@ -91,6 +97,7 @@ export interface ViewportSize {
 
 export const NOTE_CARD_WIDTH = 280;
 export const NOTE_CARD_ESTIMATED_HEIGHT = 250;
+export const NOTE_CARD_MINIMIZED_HEIGHT = 40;
 
 function generateUuid(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -129,6 +136,9 @@ function matchesConfirmedNote(current: NoteDTO, confirmed: NoteDTO | null): bool
     current.priority === confirmed.priority &&
     current.date === confirmed.date &&
     checklistsEqual(current.checklist, confirmed.checklist) &&
+    current.width === confirmed.width &&
+    current.height === confirmed.height &&
+    current.isMinimized === confirmed.isMinimized &&
     current.x === confirmed.x &&
     current.y === confirmed.y &&
     current.zIndex === confirmed.zIndex &&
@@ -166,6 +176,9 @@ function mergePatches(
   if (incoming.checklist !== undefined) {
     merged.checklist = cloneChecklist(incoming.checklist);
   }
+  if (incoming.width !== undefined) merged.width = incoming.width;
+  if (incoming.height !== undefined) merged.height = incoming.height;
+  if (incoming.isMinimized !== undefined) merged.isMinimized = incoming.isMinimized;
   if (incoming.x !== undefined && incoming.y !== undefined) {
     merged.x = incoming.x;
     merged.y = incoming.y;
@@ -187,6 +200,9 @@ function hasPatchFields(patch: UpdateNoteRequest | null): boolean {
     patch.priority !== undefined ||
     patch.date !== undefined ||
     patch.checklist !== undefined ||
+    patch.width !== undefined ||
+    patch.height !== undefined ||
+    patch.isMinimized !== undefined ||
     (patch.x !== undefined && patch.y !== undefined) ||
     patch.bringToFront === true
   );
@@ -233,6 +249,15 @@ function reconcilePatchAgainstServer(
   ) {
     remaining.checklist = cloneChecklist(patch.checklist);
   }
+  if (patch.width !== undefined && patch.width !== serverNote.width) {
+    remaining.width = patch.width;
+  }
+  if (patch.height !== undefined && patch.height !== serverNote.height) {
+    remaining.height = patch.height;
+  }
+  if (patch.isMinimized !== undefined && patch.isMinimized !== serverNote.isMinimized) {
+    remaining.isMinimized = patch.isMinimized;
+  }
   if (
     patch.x !== undefined &&
     patch.y !== undefined &&
@@ -270,6 +295,9 @@ function applyOverlayToServerNote(
   if (overlay.checklist !== undefined) {
     merged.checklist = cloneChecklist(overlay.checklist);
   }
+  if (overlay.width !== undefined) merged.width = overlay.width;
+  if (overlay.height !== undefined) merged.height = overlay.height;
+  if (overlay.isMinimized !== undefined) merged.isMinimized = overlay.isMinimized;
   if (overlay.x !== undefined && overlay.y !== undefined) {
     merged.x = overlay.x;
     merged.y = overlay.y;
@@ -321,6 +349,9 @@ function validatePatchFields(
   if (patch.priority !== undefined) draftFields.priority = patch.priority;
   if (patch.date !== undefined) draftFields.date = patch.date;
   if (patch.checklist !== undefined) draftFields.checklist = patch.checklist;
+  if (patch.width !== undefined) draftFields.width = patch.width;
+  if (patch.height !== undefined) draftFields.height = patch.height;
+  if (patch.isMinimized !== undefined) draftFields.isMinimized = patch.isMinimized;
   if (patch.x !== undefined) draftFields.x = patch.x;
   if (patch.y !== undefined) draftFields.y = patch.y;
 
@@ -357,6 +388,9 @@ function validateEntryWrite(
       priority: entry.note.priority,
       date: entry.note.date,
       checklist: entry.note.checklist,
+      width: entry.note.width,
+      height: entry.note.height,
+      isMinimized: entry.note.isMinimized,
       x: entry.note.x,
       y: entry.note.y,
     });
@@ -391,6 +425,9 @@ function isObsoleteValidationFailure(
       case "status":
       case "date":
       case "checklist":
+      case "width":
+      case "height":
+      case "isMinimized":
         return entry.fieldRevisions[field] > sentRevisions[field];
       case "priority":
         return (
@@ -446,8 +483,12 @@ export function getOffscreenNoteIds(
 
   return notes
     .filter((note) => {
-      const noteRight = note.x + NOTE_CARD_WIDTH;
-      const noteBottom = note.y + NOTE_CARD_ESTIMATED_HEIGHT;
+      const noteWidth = note.width ?? NOTE_CARD_WIDTH;
+      const noteHeight = note.isMinimized
+        ? NOTE_CARD_MINIMIZED_HEIGHT
+        : (note.height ?? NOTE_CARD_ESTIMATED_HEIGHT);
+      const noteRight = note.x + noteWidth;
+      const noteBottom = note.y + noteHeight;
       const horizontallyOutside = noteRight < viewLeft + 48 || note.x > viewRight - 48;
       const verticallyOutside = noteBottom < viewTop + 48 || note.y > viewBottom - 48;
       return horizontallyOutside || verticallyOutside;
@@ -460,8 +501,12 @@ export function computeReachablePosition(
   viewport: ViewportSize
 ): { x: number; y: number } {
   const margin = 24;
-  const maxX = Math.max(margin, viewport.width - NOTE_CARD_WIDTH - margin);
-  const maxY = Math.max(margin, viewport.height - NOTE_CARD_ESTIMATED_HEIGHT - margin);
+  const noteWidth = note.width ?? NOTE_CARD_WIDTH;
+  const noteHeight = note.isMinimized
+    ? NOTE_CARD_MINIMIZED_HEIGHT
+    : (note.height ?? NOTE_CARD_ESTIMATED_HEIGHT);
+  const maxX = Math.max(margin, viewport.width - noteWidth - margin);
+  const maxY = Math.max(margin, viewport.height - noteHeight - margin);
   return {
     x: clampCoordinate(Math.min(Math.max(note.x, margin), maxX)),
     y: clampCoordinate(Math.min(Math.max(note.y, margin), maxY)),
@@ -637,6 +682,9 @@ export class NotesStore {
               priority: 0,
               date: 0,
               checklist: 0,
+              width: 0,
+              height: 0,
+              isMinimized: 0,
               position: 0,
             },
             revision: 0,
@@ -801,6 +849,9 @@ export class NotesStore {
       priority: input.priority !== undefined ? input.priority : NOTE_DEFAULTS.priority,
       date: input.date !== undefined ? input.date : NOTE_DEFAULTS.date,
       checklist: input.checklist !== undefined ? cloneChecklist(input.checklist) : [],
+      width: input.width !== undefined ? input.width : NOTE_DEFAULTS.width,
+      height: input.height !== undefined ? input.height : NOTE_DEFAULTS.height,
+      isMinimized: input.isMinimized !== undefined ? input.isMinimized : NOTE_DEFAULTS.isMinimized,
       x,
       y,
       zIndex: this.nextLocalZIndex(),
@@ -816,6 +867,9 @@ export class NotesStore {
       priority: draft.priority,
       date: draft.date,
       checklist: draft.checklist,
+      width: draft.width,
+      height: draft.height,
+      isMinimized: draft.isMinimized,
       x: draft.x,
       y: draft.y,
     });
@@ -845,6 +899,9 @@ export class NotesStore {
         priority: 0,
         date: 0,
         checklist: 0,
+        width: 0,
+        height: 0,
+        isMinimized: 0,
         position: 0,
       },
       revision: 0,
@@ -940,6 +997,21 @@ export class NotesStore {
       nextNote.checklist = cloneChecklist(normalizedPatch.checklist);
       entry.revision += 1;
       entry.fieldRevisions.checklist = entry.revision;
+    }
+    if (normalizedPatch.width !== undefined) {
+      nextNote.width = normalizedPatch.width;
+      entry.revision += 1;
+      entry.fieldRevisions.width = entry.revision;
+    }
+    if (normalizedPatch.height !== undefined) {
+      nextNote.height = normalizedPatch.height;
+      entry.revision += 1;
+      entry.fieldRevisions.height = entry.revision;
+    }
+    if (normalizedPatch.isMinimized !== undefined) {
+      nextNote.isMinimized = normalizedPatch.isMinimized;
+      entry.revision += 1;
+      entry.fieldRevisions.isMinimized = entry.revision;
     }
     if (normalizedPatch.x !== undefined && normalizedPatch.y !== undefined) {
       nextNote.x = normalizedPatch.x;
@@ -1192,6 +1264,9 @@ export class NotesStore {
           priority: entry.note.priority,
           date: entry.note.date,
           checklist: cloneChecklist(entry.note.checklist),
+          width: entry.note.width,
+          height: entry.note.height,
+          isMinimized: entry.note.isMinimized,
           x: clampCoordinate(entry.note.x),
           y: clampCoordinate(entry.note.y),
         };
@@ -1337,6 +1412,15 @@ export class NotesStore {
         }
         if (entry.fieldRevisions.checklist !== sentRevisions.checklist) {
           merged.checklist = cloneChecklist(entry.note.checklist);
+        }
+        if (entry.fieldRevisions.width !== sentRevisions.width) {
+          merged.width = entry.note.width;
+        }
+        if (entry.fieldRevisions.height !== sentRevisions.height) {
+          merged.height = entry.note.height;
+        }
+        if (entry.fieldRevisions.isMinimized !== sentRevisions.isMinimized) {
+          merged.isMinimized = entry.note.isMinimized;
         }
         if (entry.fieldRevisions.position !== sentRevisions.position) {
           merged.x = entry.note.x;

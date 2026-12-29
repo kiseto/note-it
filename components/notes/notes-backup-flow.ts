@@ -6,7 +6,7 @@ import {
   type NotesBackupConflict,
   type NotesBackupErrorCode,
   type NotesBackupPreview,
-  type NotesBackupV3,
+  type NotesBackupV4,
 } from "../../lib/contracts/notes-backup";
 import type { NoteDTO } from "../../lib/contracts/notes";
 
@@ -143,7 +143,7 @@ export function createBackupFilename(now: Date = new Date()): string {
 }
 
 export function serializeBackupForDownload(
-  backup: NotesBackupV3,
+  backup: NotesBackupV4,
   options: { now?: Date; maxBytes?: number } = {}
 ): SerializeBackupResult {
   const maxBytes = options.maxBytes ?? NOTES_BACKUP_MAX_BYTES;

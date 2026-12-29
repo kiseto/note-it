@@ -15,6 +15,54 @@ export interface NoteEditorDraft {
   checklistBaseline?: readonly NoteChecklistItem[];
   x?: string;
   y?: string;
+  width?: string;
+  height?: string;
+}
+
+const INTEGER_INPUT_PATTERN = /^-?\d+$/;
+
+function parseOptionalDimensionInput(
+  raw: string,
+  min: number,
+  max: number
+): { valid: true; value: number | null } | { valid: false; value: null } {
+  const trimmed = raw.trim();
+  if (trimmed === "") {
+    return { valid: true, value: null };
+  }
+  if (!INTEGER_INPUT_PATTERN.test(trimmed)) {
+    return { valid: false, value: null };
+  }
+  const num = Number(trimmed);
+  if (!Number.isInteger(num) || num < min || num > max) {
+    return { valid: false, value: null };
+  }
+  return { valid: true, value: num };
+}
+
+/**
+ * Updates a width or height input draft and clears the draft entry whenever
+ * the user reverts the value to match the note's currently saved dimension,
+ * so subsequent remote cross-tab size updates are never overwritten on save.
+ */
+export function applyDimensionDraftChange(
+  current: NoteEditorDraft,
+  field: "width" | "height",
+  nextRaw: string,
+  latestNoteValue: number | null
+): NoteEditorDraft {
+  const min =
+    field === "width" ? NOTE_LIMITS.widthMin : NOTE_LIMITS.heightMin;
+  const max =
+    field === "width" ? NOTE_LIMITS.widthMax : NOTE_LIMITS.heightMax;
+  const parsed = parseOptionalDimensionInput(nextRaw, min, max);
+  if (parsed.valid && parsed.value === latestNoteValue) {
+    if (current[field] === undefined) return current;
+    const nextDraft: NoteEditorDraft = { ...current };
+    delete nextDraft[field];
+    return nextDraft;
+  }
+  return { ...current, [field]: nextRaw };
 }
 
 export type ChecklistDraftIssue =
@@ -149,6 +197,24 @@ export function resolveNoteEditorDraft(note: NoteDTO, draft: NoteEditorDraft) {
       : null;
   const checklistValid = checklistIssue === null;
 
+  const widthInput =
+    draft.width ?? (note.width !== null ? String(note.width) : "");
+  const heightInput =
+    draft.height ?? (note.height !== null ? String(note.height) : "");
+  const parsedWidth = parseOptionalDimensionInput(
+    widthInput,
+    NOTE_LIMITS.widthMin,
+    NOTE_LIMITS.widthMax
+  );
+  const parsedHeight = parseOptionalDimensionInput(
+    heightInput,
+    NOTE_LIMITS.heightMin,
+    NOTE_LIMITS.heightMax
+  );
+  const widthValid = parsedWidth.valid;
+  const heightValid = parsedHeight.valid;
+  const sizeValid = widthValid && heightValid;
+
   const xInput = draft.x ?? String(note.x);
   const yInput = draft.y ?? String(note.y);
   const x = Number(xInput);
@@ -170,6 +236,16 @@ export function resolveNoteEditorDraft(note: NoteDTO, draft: NoteEditorDraft) {
     ...(checklistEdited && checklistValid
       ? { checklist: sanitizedChecklist }
       : {}),
+    ...(draft.width !== undefined &&
+    widthValid &&
+    parsedWidth.value !== note.width
+      ? { width: parsedWidth.value }
+      : {}),
+    ...(draft.height !== undefined &&
+    heightValid &&
+    parsedHeight.value !== note.height
+      ? { height: parsedHeight.value }
+      : {}),
   };
   const patch: UpdateNoteRequest =
     positionEdited && positionValid && (x !== note.x || y !== note.y)
@@ -184,6 +260,11 @@ export function resolveNoteEditorDraft(note: NoteDTO, draft: NoteEditorDraft) {
     checklistEdited,
     checklistValid,
     checklistIssue,
+    widthInput,
+    heightInput,
+    widthValid,
+    heightValid,
+    sizeValid,
     xInput,
     yInput,
     positionValid,

@@ -18,6 +18,10 @@ export const SAFE_VALIDATION_MESSAGES = {
   priority: "Choose a valid priority.",
   date: "Enter a valid calendar date.",
   checklist: `Check your checklist items (up to ${NOTE_LIMITS.checklistMaxItems} non-empty items, ${NOTE_LIMITS.checklistItemLength} characters each).`,
+  width: `Note width must be between ${NOTE_LIMITS.widthMin} and ${NOTE_LIMITS.widthMax} px.`,
+  height: `Note height must be between ${NOTE_LIMITS.heightMin} and ${NOTE_LIMITS.heightMax} px.`,
+  size: `Note width must be between ${NOTE_LIMITS.widthMin} and ${NOTE_LIMITS.widthMax} px, and height between ${NOTE_LIMITS.heightMin} and ${NOTE_LIMITS.heightMax} px.`,
+  isMinimized: "Check the minimized state and try again.",
   multipleLimits: "Title and note content exceed the character limit.",
   generic: "Check the highlighted fields and try again.",
 } as const;
@@ -187,6 +191,15 @@ export function sanitizeValidationError(
   if (fieldErrors?.checklist && fieldErrors.checklist.length > 0) {
     safeFieldErrors.checklist = [SAFE_VALIDATION_MESSAGES.checklist];
   }
+  if (fieldErrors?.width && fieldErrors.width.length > 0) {
+    safeFieldErrors.width = [SAFE_VALIDATION_MESSAGES.width];
+  }
+  if (fieldErrors?.height && fieldErrors.height.length > 0) {
+    safeFieldErrors.height = [SAFE_VALIDATION_MESSAGES.height];
+  }
+  if (fieldErrors?.isMinimized && fieldErrors.isMinimized.length > 0) {
+    safeFieldErrors.isMinimized = [SAFE_VALIDATION_MESSAGES.isMinimized];
+  }
 
   const keys = Object.keys(safeFieldErrors);
   let message: string = SAFE_VALIDATION_MESSAGES.generic;
@@ -199,6 +212,12 @@ export function sanitizeValidationError(
     safeFieldErrors.y
   ) {
     message = SAFE_VALIDATION_MESSAGES.position;
+  } else if (
+    keys.length === 2 &&
+    safeFieldErrors.width &&
+    safeFieldErrors.height
+  ) {
+    message = SAFE_VALIDATION_MESSAGES.size;
   } else if (
     keys.length === 2 &&
     safeFieldErrors.title?.[0] === SAFE_VALIDATION_MESSAGES.titleLength &&
@@ -270,7 +289,16 @@ export function getSafeSaveErrorMessage(
 }
 
 export function getSafeFieldErrorMessage(
-  field: "title" | "content" | "position" | "priority" | "date" | "checklist",
+  field:
+    | "title"
+    | "content"
+    | "position"
+    | "priority"
+    | "date"
+    | "checklist"
+    | "width"
+    | "height"
+    | "isMinimized",
   error: NoteErrorState | null | undefined,
   currentValue?: string
 ): string | null {
@@ -303,6 +331,27 @@ export function getSafeFieldErrorMessage(
   if (field === "checklist") {
     if (error.fieldErrors?.checklist?.length) {
       return SAFE_VALIDATION_MESSAGES.checklist;
+    }
+    return null;
+  }
+
+  if (field === "width") {
+    if (error.fieldErrors?.width?.length) {
+      return SAFE_VALIDATION_MESSAGES.width;
+    }
+    return null;
+  }
+
+  if (field === "height") {
+    if (error.fieldErrors?.height?.length) {
+      return SAFE_VALIDATION_MESSAGES.height;
+    }
+    return null;
+  }
+
+  if (field === "isMinimized") {
+    if (error.fieldErrors?.isMinimized?.length) {
+      return SAFE_VALIDATION_MESSAGES.isMinimized;
     }
     return null;
   }

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { NOTE_DEFAULTS, type NoteDTO } from "../../lib/contracts/notes";
 import {
   applyChecklistDraftChange,
+  applyDimensionDraftChange,
   resolveNoteEditorDraft,
 } from "./note-editor-draft";
 
@@ -191,4 +192,75 @@ test("reverting a checklist edit to match the current saved checklist resets bas
   assert.equal(resolvedWithBlank.checklistEdited, false);
   assert.deepEqual(resolvedWithBlank.patch, { title: "Title only with blank" });
   assert.deepEqual(resolvedWithBlank.checklist, [row1TabB, row2TabB, blankRow]);
+});
+
+test("card size width/height draft supports auto empty null, validates 220..680 and 160..720, and stays cross-tab safe", () => {
+  // Default auto size renders empty inputs and emits no size patch
+  const defaults = resolveNoteEditorDraft(initial, {});
+  assert.equal(defaults.widthInput, "");
+  assert.equal(defaults.heightInput, "");
+  assert.equal(defaults.widthValid, true);
+  assert.equal(defaults.heightValid, true);
+  assert.equal(defaults.sizeValid, true);
+  assert.deepEqual(defaults.patch, {});
+
+  // Setting valid width and height emits exact integers
+  const resized = resolveNoteEditorDraft(initial, { width: "420", height: "360" });
+  assert.equal(resized.sizeValid, true);
+  assert.deepEqual(resized.patch, { width: 420, height: 360 });
+
+  // Clearing a custom width/height back to empty string resets to null (auto)
+  const customNote: NoteDTO = { ...initial, width: 420, height: 360 };
+  const cleared = resolveNoteEditorDraft(customNote, { width: "", height: "   " });
+  assert.equal(cleared.sizeValid, true);
+  assert.deepEqual(cleared.patch, { width: null, height: null });
+
+  // Out-of-range or decimal values fail validation honestly and are omitted from patch
+  const tooNarrow = resolveNoteEditorDraft(initial, { width: "219" });
+  assert.equal(tooNarrow.widthValid, false);
+  assert.equal(tooNarrow.sizeValid, false);
+  assert.deepEqual(tooNarrow.patch, {});
+
+  const tooWide = resolveNoteEditorDraft(initial, { width: "681" });
+  assert.equal(tooWide.widthValid, false);
+  assert.deepEqual(tooWide.patch, {});
+
+  const decimalHeight = resolveNoteEditorDraft(initial, { height: "250.5" });
+  assert.equal(decimalHeight.heightValid, false);
+  assert.deepEqual(decimalHeight.patch, {});
+
+  const tooShort = resolveNoteEditorDraft(initial, { height: "159" });
+  assert.equal(tooShort.heightValid, false);
+  const tooTall = resolveNoteEditorDraft(initial, { height: "721" });
+  assert.equal(tooTall.heightValid, false);
+
+  // Cross-tab safety: untouched width/height follow remote updates without overwriting them
+  const remoteResized: NoteDTO = { ...initial, width: 500, height: 440 };
+  const titleOnlyDraft = resolveNoteEditorDraft(remoteResized, { title: "Local title" });
+  assert.equal(titleOnlyDraft.widthInput, "500");
+  assert.equal(titleOnlyDraft.heightInput, "440");
+  assert.deepEqual(titleOnlyDraft.patch, { title: "Local title" });
+
+  // Editing only width preserves untouched remote height
+  const widthOnlyDraft = resolveNoteEditorDraft(remoteResized, { width: "380" });
+  assert.equal(widthOnlyDraft.heightInput, "440");
+  assert.deepEqual(widthOnlyDraft.patch, { width: 380 });
+
+  // Reverted width/height drafts clear cleanly so later remote cross-tab edits survive
+  const startNote: NoteDTO = { ...initial, width: null, height: 200 };
+  let draft = applyDimensionDraftChange({}, "width", "340", startNote.width);
+  draft = applyDimensionDraftChange(draft, "width", "", startNote.width);
+  draft = applyDimensionDraftChange(draft, "height", "260", startNote.height);
+  draft = applyDimensionDraftChange(draft, "height", "200", startNote.height);
+  assert.equal(draft.width, undefined);
+  assert.equal(draft.height, undefined);
+
+  const tabBSaved: NoteDTO = { ...startNote, width: 480, height: 360 };
+  const resolved = resolveNoteEditorDraft(tabBSaved, {
+    ...draft,
+    title: "Title from tab A",
+  });
+  assert.equal(resolved.widthInput, "480");
+  assert.equal(resolved.heightInput, "360");
+  assert.deepEqual(resolved.patch, { title: "Title from tab A" });
 });

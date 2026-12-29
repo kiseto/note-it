@@ -15,11 +15,14 @@ import {
   Layers,
   ListTodo,
   Loader2,
+  Minus,
   MoreHorizontal,
+  MoveDiagonal2,
   Palette,
   Pencil,
   RotateCcw,
   RotateCw,
+  Square,
   Trash2,
   X,
 } from "lucide-react";
@@ -38,6 +41,8 @@ import {
   WORLD_HEIGHT,
   WORLD_WIDTH,
   clampNoteToWorldBounds,
+  getEffectiveNoteSize,
+  getExpandNotePatch,
 } from "@/lib/canvas-viewport";
 import {
   formatCalendarDate,
@@ -125,6 +130,7 @@ export interface StickyNoteProps {
   onClaimNoteGesture?: (id: string) => boolean;
   onReleaseNoteGesture?: (id: string) => void;
   isBackgroundGestureActive?: () => boolean;
+  getCanvasZoom?: () => number;
   workspaceTags?: readonly WorkspaceTagSummary[];
   activeFilterTags?: readonly string[];
   onTagClick?: (tag: string) => void;
@@ -161,6 +167,7 @@ export function StickyNote({
   onClaimNoteGesture,
   onReleaseNoteGesture,
   isBackgroundGestureActive,
+  getCanvasZoom,
   workspaceTags,
   activeFilterTags,
   onTagClick,
@@ -190,6 +197,28 @@ export function StickyNote({
   const dragCanceledRef = React.useRef(false);
   const [isDragging, setIsDragging] = React.useState(false);
 
+  // Local live resize state (Canvas mode only; persists once on pointerup)
+  const [resizeDraft, setResizeDraft] = React.useState<{
+    width?: number;
+    height?: number;
+  } | null>(null);
+  const [isResizing, setIsResizing] = React.useState(false);
+  const resizeDraftRef = React.useRef<{
+    width?: number;
+    height?: number;
+  } | null>(null);
+  const resizeSessionRef = React.useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startWidth: number;
+    startHeight: number;
+    moved: boolean;
+    widthMoved: boolean;
+    heightMoved: boolean;
+    target: HTMLButtonElement;
+  } | null>(null);
+
   // Local text draft state keeps typing responsive without interrupting cursor
   const [titleDraft, setTitleDraft] = React.useState(note.title);
   const [contentDraft, setContentDraft] = React.useState(note.content);
@@ -202,6 +231,9 @@ export function StickyNote({
     id: note.id,
     title: note.title,
     content: note.content,
+    width: note.width,
+    height: note.height,
+    isMinimized: note.isMinimized,
     x: note.x,
     y: note.y,
     isDeleting,
@@ -216,6 +248,7 @@ export function StickyNote({
     onClaimNoteGesture,
     onReleaseNoteGesture,
     isBackgroundGestureActive,
+    getCanvasZoom,
   });
 
   React.useLayoutEffect(() => {
@@ -223,6 +256,9 @@ export function StickyNote({
       id: note.id,
       title: note.title,
       content: note.content,
+      width: note.width,
+      height: note.height,
+      isMinimized: note.isMinimized,
       x: note.x,
       y: note.y,
       isDeleting,
@@ -235,11 +271,15 @@ export function StickyNote({
       onClaimNoteGesture,
       onReleaseNoteGesture,
       isBackgroundGestureActive,
+      getCanvasZoom,
     };
   }, [
     note.id,
     note.title,
     note.content,
+    note.width,
+    note.height,
+    note.isMinimized,
     note.x,
     note.y,
     isDeleting,
@@ -250,6 +290,7 @@ export function StickyNote({
     onClaimNoteGesture,
     onReleaseNoteGesture,
     isBackgroundGestureActive,
+    getCanvasZoom,
   ]);
 
   // Flush any pending pre-queue debounced edits so remounts (e.g. Canvas<->List)
@@ -324,6 +365,367 @@ export function StickyNote({
       onOpenEditor(latestNoteRef.current.id, focusField);
     },
     [flushPendingDrafts, onOpenEditor]
+  );
+
+  const finishResize = React.useCallback((commit: boolean) => {
+    const session = resizeSessionRef.current;
+    if (!session) return;
+    resizeSessionRef.current = null;
+
+    try {
+      if (session.target.hasPointerCapture(session.pointerId)) {
+        session.target.releasePointerCapture(session.pointerId);
+      }
+    } catch {
+      // Ignore synthetic/emulated pointer capture release errors
+    }
+
+    callbacksRef.current.onReleaseNoteGesture?.(latestNoteRef.current.id);
+    const finalDraft = resizeDraftRef.current;
+    resizeDraftRef.current = null;
+    setResizeDraft(null);
+    setIsResizing(false);
+
+    if (commit && session.moved && finalDraft) {
+      const patch: UpdateNoteRequest = {};
+      if (
+        session.widthMoved &&
+        finalDraft.width !== undefined &&
+        finalDraft.width !== session.startWidth &&
+        finalDraft.width !== latestNoteRef.current.width
+      ) {
+        patch.width = finalDraft.width;
+      }
+      if (
+        session.heightMoved &&
+        finalDraft.height !== undefined &&
+        finalDraft.height !== session.startHeight &&
+        finalDraft.height !== latestNoteRef.current.height
+      ) {
+        patch.height = finalDraft.height;
+      }
+      if (Object.keys(patch).length > 0) {
+        callbacksRef.current.onUpdate(latestNoteRef.current.id, patch);
+      }
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (!isResizing) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        finishResize(false);
+      }
+    };
+    const handleWindowBlur = () => {
+      finishResize(false);
+    };
+    window.addEventListener("keydown", handleKeyDown, { capture: true });
+    window.addEventListener("blur", handleWindowBlur);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, { capture: true });
+      window.removeEventListener("blur", handleWindowBlur);
+    };
+  }, [finishResize, isResizing]);
+
+  React.useEffect(() => {
+    if (mode !== "canvas" || note.isMinimized || isDeleting) {
+      finishResize(false);
+    }
+  }, [finishResize, isDeleting, mode, note.isMinimized]);
+
+  React.useEffect(() => {
+    return () => {
+      finishResize(false);
+    };
+  }, [finishResize]);
+
+  // After a minimized card expands on Canvas, measure its real rendered DOM bounds
+  // (using Math.ceil to prevent 1px subpixel overflow) and re-check once syncStatus
+  // settles in case the footer height changes between "saving" and "saved".
+  const wasMinimizedRef = React.useRef(note.isMinimized);
+  const expandedClampPendingRef = React.useRef(false);
+  React.useLayoutEffect(() => {
+    const wasMinimized = wasMinimizedRef.current;
+    wasMinimizedRef.current = note.isMinimized;
+    if (note.isMinimized || mode !== "canvas") {
+      expandedClampPendingRef.current = false;
+      return;
+    }
+    if (wasMinimized) {
+      expandedClampPendingRef.current = true;
+    }
+    if (!expandedClampPendingRef.current) return;
+
+    const cardEl = cardRef.current;
+    if (!cardEl) return;
+    const rawZoom = callbacksRef.current.getCanvasZoom?.() ?? 1;
+    const safeZoom = Number.isFinite(rawZoom) && rawZoom > 0 ? rawZoom : 1;
+    const rect = cardEl.getBoundingClientRect();
+    const measuredWidth = Math.max(
+      cardEl.offsetWidth,
+      Math.ceil(rect.width / safeZoom)
+    );
+    const measuredHeight = Math.max(
+      cardEl.offsetHeight,
+      Math.ceil(rect.height / safeZoom)
+    );
+    const actualWidth =
+      measuredWidth > 0
+        ? measuredWidth
+        : (latestNoteRef.current.width ?? NOTE_CARD_WIDTH);
+    const actualHeight =
+      measuredHeight > 0
+        ? measuredHeight
+        : (latestNoteRef.current.height ?? NOTE_CARD_ESTIMATED_HEIGHT);
+    const clamped = clampNoteToWorldBounds(
+      latestNoteRef.current.x,
+      latestNoteRef.current.y,
+      actualWidth,
+      actualHeight
+    );
+    if (
+      clamped.x < latestNoteRef.current.x ||
+      clamped.y < latestNoteRef.current.y
+    ) {
+      gsap.set(cardEl, { x: clamped.x, y: clamped.y });
+      draggableRef.current?.update(true);
+      callbacksRef.current.onMoveEnd(
+        latestNoteRef.current.id,
+        clamped.x,
+        clamped.y
+      );
+    } else if (syncStatus !== "saving") {
+      expandedClampPendingRef.current = false;
+    }
+  }, [mode, note.isMinimized, syncStatus]);
+
+  const handleToggleMinimized = React.useCallback(() => {
+    if (latestNoteRef.current.isDeleting) return;
+    if (!latestNoteRef.current.isMinimized) {
+      finishResize(false);
+      flushPendingDrafts();
+      onEditingChange?.(latestNoteRef.current.id, false);
+      callbacksRef.current.onUpdate(latestNoteRef.current.id, {
+        isMinimized: true,
+      });
+    } else {
+      callbacksRef.current.onUpdate(
+        latestNoteRef.current.id,
+        getExpandNotePatch(latestNoteRef.current)
+      );
+    }
+  }, [finishResize, flushPendingDrafts, onEditingChange]);
+
+  const handleResetSize = React.useCallback(() => {
+    if (latestNoteRef.current.isDeleting) return;
+    finishResize(false);
+    if (
+      latestNoteRef.current.width !== null ||
+      latestNoteRef.current.height !== null
+    ) {
+      callbacksRef.current.onUpdate(latestNoteRef.current.id, {
+        width: null,
+        height: null,
+      });
+    }
+  }, [finishResize]);
+
+  const getResizeMaxBounds = React.useCallback(() => {
+    const maxWidth = Math.min(
+      NOTE_LIMITS.widthMax,
+      Math.max(
+        NOTE_LIMITS.widthMin,
+        Math.floor(WORLD_WIDTH - latestNoteRef.current.x)
+      )
+    );
+    const maxHeight = Math.min(
+      NOTE_LIMITS.heightMax,
+      Math.max(
+        NOTE_LIMITS.heightMin,
+        Math.floor(WORLD_HEIGHT - latestNoteRef.current.y)
+      )
+    );
+    return { maxWidth, maxHeight };
+  }, []);
+
+  const handleResizePointerDown = React.useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (isDeleting || mode !== "canvas" || note.isMinimized) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+
+      // Ignore secondary pointers (e.g., a second touch finger) while a resize is active.
+      if (resizeSessionRef.current) return;
+
+      const claim = callbacksRef.current.onClaimNoteGesture;
+      if (claim && !claim(latestNoteRef.current.id)) return;
+
+      callbacksRef.current.onFocusNote(latestNoteRef.current.id);
+      const startWidth =
+        latestNoteRef.current.width ??
+        Math.round(cardRef.current?.offsetWidth || NOTE_CARD_WIDTH);
+      const startHeight =
+        latestNoteRef.current.height ??
+        Math.round(cardRef.current?.offsetHeight || NOTE_CARD_ESTIMATED_HEIGHT);
+
+      resizeSessionRef.current = {
+        pointerId: e.pointerId,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startWidth,
+        startHeight,
+        moved: false,
+        widthMoved: false,
+        heightMoved: false,
+        target: e.currentTarget,
+      };
+      setIsResizing(true);
+
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Synthetic/emulated events may not support pointer capture
+      }
+    },
+    [isDeleting, mode, note.isMinimized]
+  );
+
+  const handleResizePointerMove = React.useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      const session = resizeSessionRef.current;
+      if (!session || session.pointerId !== e.pointerId) return;
+      e.stopPropagation();
+
+      const dxClient = e.clientX - session.startClientX;
+      const dyClient = e.clientY - session.startClientY;
+      if (!session.widthMoved && Math.abs(dxClient) >= 1) {
+        session.widthMoved = true;
+      }
+      if (!session.heightMoved && Math.abs(dyClient) >= 1) {
+        session.heightMoved = true;
+      }
+      if (!session.moved && (session.widthMoved || session.heightMoved)) {
+        session.moved = true;
+      }
+      if (!session.moved) return;
+
+      const rawZoom = callbacksRef.current.getCanvasZoom?.() ?? 1;
+      const safeZoom =
+        Number.isFinite(rawZoom) && rawZoom > 0 ? rawZoom : 1;
+      const dxWorld = dxClient / safeZoom;
+      const dyWorld = dyClient / safeZoom;
+      const { maxWidth, maxHeight } = getResizeMaxBounds();
+
+      const nextWidth = session.widthMoved
+        ? Math.min(
+            maxWidth,
+            Math.max(
+              NOTE_LIMITS.widthMin,
+              Math.round(session.startWidth + dxWorld)
+            )
+          )
+        : undefined;
+      const nextHeight = session.heightMoved
+        ? Math.min(
+            maxHeight,
+            Math.max(
+              NOTE_LIMITS.heightMin,
+              Math.round(session.startHeight + dyWorld)
+            )
+          )
+        : undefined;
+
+      const prev = resizeDraftRef.current;
+      if (prev && prev.width === nextWidth && prev.height === nextHeight) {
+        return;
+      }
+      const next = { width: nextWidth, height: nextHeight };
+      resizeDraftRef.current = next;
+      setResizeDraft(next);
+    },
+    [getResizeMaxBounds]
+  );
+
+  const handleResizePointerUp = React.useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (resizeSessionRef.current?.pointerId !== e.pointerId) return;
+      e.stopPropagation();
+      finishResize(true);
+    },
+    [finishResize]
+  );
+
+  const handleResizePointerCancel = React.useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (resizeSessionRef.current?.pointerId !== e.pointerId) return;
+      e.stopPropagation();
+      finishResize(false);
+    },
+    [finishResize]
+  );
+
+  const handleResizeKeyDown = React.useCallback(
+    (e: React.KeyboardEvent<HTMLButtonElement>) => {
+      if (isDeleting || mode !== "canvas" || note.isMinimized) return;
+
+      if (e.key === "0" || e.key === "Backspace") {
+        e.preventDefault();
+        e.stopPropagation();
+        handleResetSize();
+        return;
+      }
+
+      const step = e.shiftKey ? 60 : 20;
+      const { maxWidth, maxHeight } = getResizeMaxBounds();
+
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        e.stopPropagation();
+        const currentWidth =
+          note.width ??
+          Math.round(cardRef.current?.offsetWidth || NOTE_CARD_WIDTH);
+        const delta = e.key === "ArrowRight" ? step : -step;
+        const nextWidth = Math.min(
+          maxWidth,
+          Math.max(NOTE_LIMITS.widthMin, Math.round(currentWidth + delta))
+        );
+        if (nextWidth !== note.width) {
+          onUpdate(note.id, { width: nextWidth });
+        }
+        return;
+      }
+
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        const currentHeight =
+          note.height ??
+          Math.round(cardRef.current?.offsetHeight || NOTE_CARD_ESTIMATED_HEIGHT);
+        const delta = e.key === "ArrowDown" ? step : -step;
+        const nextHeight = Math.min(
+          maxHeight,
+          Math.max(NOTE_LIMITS.heightMin, Math.round(currentHeight + delta))
+        );
+        if (nextHeight !== note.height) {
+          onUpdate(note.id, { height: nextHeight });
+        }
+      }
+    },
+    [
+      getResizeMaxBounds,
+      handleResetSize,
+      isDeleting,
+      mode,
+      note.height,
+      note.id,
+      note.isMinimized,
+      note.width,
+      onUpdate,
+    ]
   );
 
   // Subtle entrance animation on inner wrapper (mount only, respects prefers-reduced-motion)
@@ -615,10 +1017,13 @@ export function StickyNote({
     }
   }, [composingContent, note.content]);
 
-  const getActualDimensions = () => ({
-    width: cardRef.current?.offsetWidth || NOTE_CARD_WIDTH,
-    height: cardRef.current?.offsetHeight || NOTE_CARD_ESTIMATED_HEIGHT,
-  });
+  const getActualDimensions = () => {
+    const fallback = getEffectiveNoteSize(note);
+    return {
+      width: cardRef.current?.offsetWidth || fallback.width,
+      height: cardRef.current?.offsetHeight || fallback.height,
+    };
+  };
 
   const handleMoveToWorldCenter = () => {
     const { width, height } = getActualDimensions();
@@ -733,12 +1138,16 @@ export function StickyNote({
   const priorityFieldError = getSafeFieldErrorMessage("priority", error);
   const dateFieldError = getSafeFieldErrorMessage("date", error);
   const checklistFieldError = getSafeFieldErrorMessage("checklist", error);
+  const widthFieldError = getSafeFieldErrorMessage("width", error);
+  const heightFieldError = getSafeFieldErrorMessage("height", error);
   const fieldCorrectionMessage =
     titleFieldError ??
     contentFieldError ??
     priorityFieldError ??
     dateFieldError ??
     checklistFieldError ??
+    widthFieldError ??
+    heightFieldError ??
     null;
 
   const draftPendingStatus: InlineDraftStatus = isDeleting
@@ -838,6 +1247,15 @@ export function StickyNote({
     onRetry(latestNoteRef.current.id);
   }, [flushPendingDrafts, onRetry]);
 
+  const effectiveWidth = resizeDraft?.width ?? note.width ?? NOTE_CARD_WIDTH;
+  const reportedHeight = resizeDraft?.height ?? note.height ?? "auto";
+  const explicitCanvasHeight =
+    mode === "canvas" && !note.isMinimized
+      ? (resizeDraft?.height ?? note.height)
+      : null;
+  const hasCustomSize = note.width !== null || note.height !== null;
+  const minimizedTitle = note.title.trim() || "Untitled note";
+
   return (
     <article
       ref={cardRef}
@@ -846,7 +1264,11 @@ export function StickyNote({
       data-note-has-status={note.status !== null ? "true" : "false"}
       data-note-priority={priorityMeta?.id}
       data-note-date={note.date ?? undefined}
+      data-note-minimized={note.isMinimized ? "true" : "false"}
+      data-note-width={effectiveWidth}
+      data-note-height={reportedHeight}
       data-dragging={isDragging ? "true" : "false"}
+      data-resizing={isResizing ? "true" : "false"}
       data-delete-status={deleteStatus}
       aria-label={note.title.trim() ? `Note: ${note.title}` : "Untitled note"}
       aria-busy={isDeleting || undefined}
@@ -861,21 +1283,31 @@ export function StickyNote({
         mode === "canvas" ? "absolute top-0 left-0" : "relative w-full"
       )}
       style={{
-        width: mode === "canvas" ? `${NOTE_CARD_WIDTH}px` : undefined,
-        zIndex: mode === "canvas" ? (isDragging ? note.zIndex + 1000 : note.zIndex) : undefined,
+        width: mode === "canvas" ? `${effectiveWidth}px` : undefined,
+        height:
+          explicitCanvasHeight !== null
+            ? `${explicitCanvasHeight}px`
+            : undefined,
+        zIndex:
+          mode === "canvas"
+            ? isDragging || isResizing
+              ? note.zIndex + 1000
+              : note.zIndex
+            : undefined,
       }}
     >
       <div
         ref={innerRef}
         className={cn(
           "flex flex-col rounded-xl border transition-shadow",
+          explicitCanvasHeight !== null && "h-full",
           isDeleting && "opacity-75",
           isActive
             ? "ring-2 ring-zinc-900/35 dark:ring-white/55 ring-offset-2 ring-offset-[var(--workspace-bg)]"
             : "hover:ring-1 hover:ring-zinc-900/18 dark:hover:ring-white/25"
         )}
         style={{
-          backgroundColor: theme.bgVar,
+          backgroundColor: note.isMinimized ? theme.headerVar : theme.bgVar,
           borderColor: theme.borderVar,
           color: theme.inkVar,
           boxShadow: isDragging
@@ -890,7 +1322,12 @@ export function StickyNote({
           ref={handleRef}
           data-drag-handle="true"
           className={cn(
-            "flex items-center justify-between gap-1.5 rounded-t-[var(--note-inner-radius)] border-b px-2.5 py-2",
+            "flex shrink-0 items-center justify-between gap-1.5 px-2.5 py-2",
+            note.isMinimized
+              ? deleteStatus === "error"
+                ? "rounded-t-[var(--note-inner-radius)] border-b"
+                : "rounded-[var(--note-inner-radius)]"
+              : "rounded-t-[var(--note-inner-radius)] border-b",
             mode === "canvas" ? "cursor-grab active:cursor-grabbing touch-none" : ""
           )}
           style={{
@@ -898,7 +1335,7 @@ export function StickyNote({
             borderColor: theme.borderVar,
           }}
         >
-          <div className="flex items-center gap-1.5 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <button
               type="button"
               data-drag-grip={mode === "canvas" ? "true" : undefined}
@@ -929,7 +1366,19 @@ export function StickyNote({
               <GripHorizontal className="size-3.5" aria-hidden="true" />
             </button>
 
-            {note.status !== null && statusMeta ? (
+            {note.isMinimized ? (
+              <span
+                data-testid="note-minimized-title"
+                title={minimizedTitle}
+                className={cn(
+                  "min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em]",
+                  note.status === "done" && "line-through"
+                )}
+                style={{ color: theme.inkVar }}
+              >
+                {minimizedTitle}
+              </span>
+            ) : note.status !== null && statusMeta ? (
               <button
                 type="button"
                 data-clickable="true"
@@ -943,15 +1392,15 @@ export function StickyNote({
                 }}
                 title={`Status: ${statusMeta.label}. Click to cycle status.`}
                 aria-label={`Status: ${statusMeta.label}. Activate to change status.`}
-                className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors hover:bg-black/8 active:bg-black/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
+                className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors hover:bg-black/8 active:bg-black/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
                 style={{ color: theme.inkVar }}
               >
                 <NoteStatusIcon
                   status={note.status}
-                  className="size-3.5"
+                  className="size-3.5 shrink-0"
                   checkColor={theme.headerVar}
                 />
-                <span>{statusMeta.label}</span>
+                <span className="truncate">{statusMeta.label}</span>
               </button>
             ) : (
               <button
@@ -965,7 +1414,7 @@ export function StickyNote({
                 }}
                 title="Add task status"
                 aria-label="Add task status"
-                className="inline-flex items-center gap-1 rounded-md border border-dashed border-black/22 bg-transparent px-1.5 py-0.5 text-[11px] font-medium leading-tight transition-colors hover:border-black/32 hover:bg-black/[0.06] active:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
+                className="inline-flex min-w-0 items-center gap-1 rounded-md border border-dashed border-black/22 bg-transparent px-1.5 py-0.5 text-[11px] font-medium leading-tight transition-colors hover:border-black/32 hover:bg-black/[0.06] active:bg-black/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
                 style={{ color: theme.mutedVar }}
               >
                 <CirclePlus
@@ -973,58 +1422,129 @@ export function StickyNote({
                   strokeWidth={1.6}
                   aria-hidden="true"
                 />
-                <span>Add status</span>
+                <span className="truncate">Add status</span>
               </button>
             )}
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
-            <Popover>
-              <PopoverTrigger
-                render={
+            {note.isMinimized ? (
+              <>
+                {isDeleting && (
+                  <span
+                    role="status"
+                    aria-live="polite"
+                    aria-label="Deleting note"
+                    className="inline-flex size-6 items-center justify-center text-[#7F2121]"
+                  >
+                    <Loader2
+                      className="size-3.5 animate-spin motion-reduce:animate-none"
+                      aria-hidden="true"
+                    />
+                  </span>
+                )}
+                {!isDeleting && effectiveSyncStatus === "error" && (
                   <button
                     type="button"
                     data-clickable="true"
-                    disabled={isDeleting}
-                    aria-label="Change note color"
-                    title="Change color"
-                    className="inline-flex size-6 items-center justify-center rounded-md text-black/60 hover:bg-black/8 hover:text-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
-                  />
-                }
-              >
-                <Palette className="size-3.5" aria-hidden="true" />
-              </PopoverTrigger>
-              <PopoverContent
-                align="end"
-                className="w-auto p-2.5"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <NoteColorPicker
-                  value={note.color}
-                  onChange={(color: NoteColor) => {
-                    if (color !== note.color) {
-                      onUpdate(note.id, { color });
-                    }
+                    data-testid="note-minimized-error-button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (draftPendingStatus !== "invalid") {
+                        handleFooterRetry();
+                      } else {
+                        handleToggleMinimized();
+                      }
+                    }}
+                    title={footerErrorMessage}
+                    aria-label={`Not saved: ${footerErrorMessage}`}
+                    className="inline-flex size-6 items-center justify-center rounded-md text-[#7F2121] hover:bg-[#7F2121]/12 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7F2121]/50"
+                  >
+                    <AlertCircle className="size-3.5" aria-hidden="true" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  data-clickable="true"
+                  data-testid="note-expand-button"
+                  disabled={isDeleting}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggleMinimized();
                   }}
-                  size="sm"
-                />
-              </PopoverContent>
-            </Popover>
+                  aria-label="Expand note"
+                  title="Expand note"
+                  className="inline-flex size-6 items-center justify-center rounded-md text-black/65 hover:bg-black/8 hover:text-black/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
+                >
+                  <Square className="size-3" strokeWidth={2} aria-hidden="true" />
+                </button>
+              </>
+            ) : (
+              <>
+                <Popover>
+                  <PopoverTrigger
+                    render={
+                      <button
+                        type="button"
+                        data-clickable="true"
+                        disabled={isDeleting}
+                        aria-label="Change note color"
+                        title="Change color"
+                        className="inline-flex size-6 items-center justify-center rounded-md text-black/60 hover:bg-black/8 hover:text-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
+                      />
+                    }
+                  >
+                    <Palette className="size-3.5" aria-hidden="true" />
+                  </PopoverTrigger>
+                  <PopoverContent
+                    align="end"
+                    className="w-auto p-2.5"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <NoteColorPicker
+                      value={note.color}
+                      onChange={(color: NoteColor) => {
+                        if (color !== note.color) {
+                          onUpdate(note.id, { color });
+                        }
+                      }}
+                      size="sm"
+                    />
+                  </PopoverContent>
+                </Popover>
 
-            <button
-              type="button"
-              data-clickable="true"
-              disabled={isDeleting}
-              onClick={(e) => {
-                e.stopPropagation();
-                openEditorWithFlush();
-              }}
-              aria-label="Edit note details and position"
-              title="Edit details & position"
-              className="inline-flex size-6 items-center justify-center rounded-md text-black/60 hover:bg-black/8 hover:text-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
-            >
-              <Pencil className="size-3.5" aria-hidden="true" />
-            </button>
+                <button
+                  type="button"
+                  data-clickable="true"
+                  disabled={isDeleting}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openEditorWithFlush();
+                  }}
+                  aria-label="Edit note details and position"
+                  title="Edit details & position"
+                  className="inline-flex size-6 items-center justify-center rounded-md text-black/60 hover:bg-black/8 hover:text-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
+                >
+                  <Pencil className="size-3.5" aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  data-clickable="true"
+                  data-testid="note-minimize-button"
+                  disabled={isDeleting}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggleMinimized();
+                  }}
+                  aria-label="Minimize note"
+                  title="Minimize note"
+                  className="inline-flex size-6 items-center justify-center rounded-md text-black/60 hover:bg-black/8 hover:text-black/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 disabled:opacity-50"
+                >
+                  <Minus className="size-3.5" aria-hidden="true" />
+                </button>
+              </>
+            )}
 
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -1054,6 +1574,25 @@ export function StickyNote({
                     <ListTodo className="size-3.5" />
                     {note.checklist.length > 0 ? "Edit checklist…" : "Add checklist…"}
                   </DropdownMenuItem>
+                  <DropdownMenuItem onClick={handleToggleMinimized} disabled={isDeleting}>
+                    {note.isMinimized ? (
+                      <>
+                        <Square className="size-3" />
+                        Expand note
+                      </>
+                    ) : (
+                      <>
+                        <Minus className="size-3.5" />
+                        Minimize note
+                      </>
+                    )}
+                  </DropdownMenuItem>
+                  {hasCustomSize && (
+                    <DropdownMenuItem onClick={handleResetSize} disabled={isDeleting}>
+                      <RotateCcw className="size-3.5" />
+                      Reset size
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem onClick={() => onBringToFront(note.id)} disabled={isDeleting}>
                     <Layers className="size-3.5" />
                     Bring to front
@@ -1208,10 +1747,70 @@ export function StickyNote({
           </div>
         </div>
 
+        {note.isMinimized ? (
+          deleteStatus === "error" && (
+            <div
+              role="alert"
+              aria-live="assertive"
+              data-testid="note-delete-error"
+              data-clickable="true"
+              className="flex flex-col gap-1.5 rounded-b-[var(--note-inner-radius)] bg-red-950/12 px-2.5 py-1.5 text-[11px] font-medium text-red-950"
+            >
+              <div className="flex items-start gap-1.5">
+                <AlertCircle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 break-words">
+                  Could not delete note: {deleteError?.message ?? "Try again."}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {onRetryDelete && (
+                  <button
+                    type="button"
+                    data-clickable="true"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRetryDelete(note.id);
+                    }}
+                    className="inline-flex items-center gap-1 rounded bg-red-950/15 px-1.5 py-0.5 text-[11px] font-semibold text-red-950 hover:bg-red-950/22 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-900/50"
+                  >
+                    <RotateCw className="size-2.5" aria-hidden="true" />
+                    Retry delete
+                  </button>
+                )}
+                {onDismissDeleteError && (
+                  <button
+                    type="button"
+                    data-clickable="true"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDismissDeleteError(note.id);
+                    }}
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-red-950/80 hover:bg-black/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-900/50"
+                  >
+                    <X className="size-2.5" aria-hidden="true" />
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            </div>
+          )
+        ) : (
+          <>
         {/* Inline editable content area (never initiates drag) */}
         <div
           data-clickable="true"
-          className="flex flex-1 flex-col gap-1.5 px-3 pt-2.5 pb-2 select-text"
+          className={cn(
+            "flex flex-1 flex-col gap-1.5 px-3 pt-2.5 pb-2 select-text",
+            explicitCanvasHeight !== null && "min-h-0",
+            explicitCanvasHeight !== null &&
+              !bodyTagSuggest.isOpen &&
+              "note-scrollbar overflow-y-auto overscroll-contain"
+          )}
+          style={
+            explicitCanvasHeight !== null
+              ? ({ "--note-scrollbar-ink": theme.inkVar } as React.CSSProperties)
+              : undefined
+          }
         >
           <input
             ref={titleInputRef}
@@ -1233,13 +1832,21 @@ export function StickyNote({
             aria-label="Note title"
             aria-invalid={Boolean(titleFieldError)}
             className={cn(
-              "w-full bg-transparent text-sm font-semibold tracking-[-0.01em] placeholder:text-black/38 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5 disabled:opacity-60",
+              "w-full shrink-0 bg-transparent text-sm font-semibold tracking-[-0.01em] placeholder:text-black/38 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5 disabled:opacity-60",
               note.status === "done" && "line-through opacity-70"
             )}
             style={{ color: theme.inkVar }}
           />
 
-          <div className="relative">
+          <div
+            className={cn(
+              "relative",
+              explicitCanvasHeight !== null &&
+                (note.checklist.length > 0
+                  ? "flex min-h-[28px] shrink-0 flex-col"
+                  : "flex min-h-[28px] flex-1 flex-col")
+            )}
+          >
             <textarea
               ref={contentTextareaRef}
               value={contentDraft}
@@ -1285,10 +1892,24 @@ export function StickyNote({
               placeholder="Jot down a task or thought…"
               aria-label="Note content"
               aria-invalid={Boolean(contentFieldError)}
-              rows={note.checklist.length > 0 ? 2 : 4}
+              rows={
+                explicitCanvasHeight !== null
+                  ? note.checklist.length > 0
+                    ? 2
+                    : 1
+                  : note.checklist.length > 0
+                    ? 2
+                    : 4
+              }
               className={cn(
                 "note-scrollbar w-full resize-none overflow-y-auto overscroll-contain touch-pan-y break-words bg-transparent text-[13px] leading-relaxed placeholder:text-[var(--note-muted)] placeholder:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-black/35 rounded px-1 -mx-1 py-0.5 disabled:opacity-60",
-                note.checklist.length > 0 ? "min-h-[44px]" : "min-h-[96px]"
+                explicitCanvasHeight !== null
+                  ? note.checklist.length > 0
+                    ? "min-h-[28px] max-h-[120px]"
+                    : "min-h-[28px] flex-1"
+                  : note.checklist.length > 0
+                    ? "min-h-[44px]"
+                    : "min-h-[96px]"
               )}
               style={
                 {
@@ -1311,7 +1932,7 @@ export function StickyNote({
             <div
               data-testid="note-tag-chips"
               data-clickable="true"
-              className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5"
+              className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 pt-0.5"
             >
               {extractedTags.map((tag) => {
                 const isFiltered = activeFilterTags?.includes(tag) ?? false;
@@ -1351,7 +1972,12 @@ export function StickyNote({
             <div
               data-testid="note-checklist"
               data-clickable="true"
-              className="note-scrollbar flex max-h-[156px] flex-col gap-1 overflow-y-auto overscroll-contain touch-pan-y py-0.5 pr-0.5"
+              className={cn(
+                "note-scrollbar flex flex-col gap-1 overflow-y-auto overscroll-contain touch-pan-y py-0.5 pr-0.5",
+                explicitCanvasHeight !== null
+                  ? "min-h-[28px] flex-1"
+                  : "max-h-[156px]"
+              )}
               style={
                 {
                   "--note-scrollbar-ink": theme.inkVar,
@@ -1418,7 +2044,7 @@ export function StickyNote({
           <div
             data-testid="note-metadata-chips"
             data-clickable="true"
-            className="flex flex-wrap items-center gap-1.5 pt-0.5"
+            className="flex shrink-0 flex-wrap items-center gap-1.5 pt-0.5"
           >
             {note.status !== null && (
               <DropdownMenu>
@@ -1630,9 +2256,9 @@ export function StickyNote({
           )}
         </div>
 
-        {/* Compact footer with truthful save status & timestamp */}
+        {/* Compact footer with truthful save status, timestamp & canvas resize handle */}
         <div
-          className="flex items-center justify-between gap-2 rounded-b-[var(--note-inner-radius)] px-3 py-2 text-[11px]"
+          className="flex shrink-0 items-center justify-between gap-2 rounded-b-[var(--note-inner-radius)] px-3 py-2 text-[11px]"
           style={{ color: theme.mutedVar }}
         >
           <div className="min-w-0 flex items-center gap-1.5">
@@ -1665,7 +2291,34 @@ export function StickyNote({
               </span>
             )}
           </div>
+
+          {mode === "canvas" && (
+            <button
+              type="button"
+              data-testid="note-resize-handle"
+              data-clickable="true"
+              disabled={isDeleting}
+              onPointerDown={handleResizePointerDown}
+              onPointerMove={handleResizePointerMove}
+              onPointerUp={handleResizePointerUp}
+              onPointerCancel={handleResizePointerCancel}
+              onLostPointerCapture={handleResizePointerCancel}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                handleResetSize();
+              }}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={handleResizeKeyDown}
+              aria-label="Resize note. Drag corner or use arrow keys to resize, Shift for larger steps, 0 to reset size."
+              title="Drag corner to resize, double-click to reset size"
+              className="inline-flex size-[26px] -mr-1.5 -my-1.5 shrink-0 items-center justify-center rounded-md text-black/45 transition-colors hover:bg-black/8 hover:text-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/50 cursor-nwse-resize touch-none disabled:cursor-default disabled:opacity-40"
+            >
+              <MoveDiagonal2 className="size-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
+          </>
+        )}
       </div>
     </article>
   );

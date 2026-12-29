@@ -28,6 +28,8 @@ test("PostgreSQL backup route rejects invalid bytes and distinguishes wire error
     [backupBytes(backupFile([{ ...valid, content: undefined }])), 422, "INVALID_BACKUP"],
     [backupBytes(backupFile([{ ...valid, status: null, priority: "high" }])), 422, "INVALID_BACKUP"],
     [backupBytes({ ...backupFile([valid]), version: 1 }), 422, "INVALID_BACKUP"],
+    [backupBytes({ ...backupFile([valid]), version: 3 }), 422, "INVALID_BACKUP"],
+    [backupBytes(backupFile([{ ...valid, height: 721 }])), 422, "INVALID_BACKUP"],
     [backupBytes({ ...backupFile([]), version: 77 }), 422, "UNSUPPORTED_VERSION"],
     [backupBytes(backupFile([valid, { ...valid, id: valid.id.toUpperCase() }])), 422, "DUPLICATE_ID"],
     [backupBytes(backupFile([valid, backupNote(valid.zIndex)])), 422, "DUPLICATE_STACKING"],

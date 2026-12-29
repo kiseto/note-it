@@ -29,6 +29,7 @@ import {
   Search,
   SearchX,
   Settings,
+  Square,
   Sun,
   Tag,
   Trash2,
@@ -59,6 +60,8 @@ import {
   computeReachablePositionForCamera,
   createCenteredCamera,
   getContextCreatePosition,
+  getEffectiveNoteSize,
+  getExpandNotePatch,
   getOffscreenNoteIdsForCamera,
   getViewportWorldCenter,
   getVisibleSpawnPosition,
@@ -253,14 +256,30 @@ function isInteractiveGestureTarget(target: EventTarget | null): boolean {
   );
 }
 
-function shouldDeferWheelToTextarea(event: WheelEvent): boolean {
+function shouldDeferWheelToNoteScrollable(
+  event: WheelEvent,
+  boundary: HTMLElement
+): boolean {
   if (event.ctrlKey || event.metaKey) return false;
-  const target = event.target;
-  if (!(target instanceof HTMLTextAreaElement)) return false;
-  return (
-    target.scrollHeight > target.clientHeight + 1 ||
-    target.scrollWidth > target.clientWidth + 1
-  );
+  let current: Element | null =
+    event.target instanceof Element ? event.target : null;
+  while (current && current !== boundary) {
+    if (
+      current instanceof HTMLTextAreaElement ||
+      (current instanceof HTMLElement &&
+        current.classList.contains("note-scrollbar"))
+    ) {
+      if (
+        current.scrollHeight > current.clientHeight + 1 ||
+        current.scrollWidth > current.clientWidth + 1
+      ) {
+        return true;
+      }
+    }
+    if (current.hasAttribute("data-note-id")) break;
+    current = current.parentElement;
+  }
+  return false;
 }
 
 function isEditableContextTarget(target: EventTarget | null): boolean {
@@ -570,6 +589,10 @@ export function NoteCanvas({
     return gestureOwnerRef.current.kind === "background";
   }, []);
 
+  const getCanvasZoom = React.useCallback((): number => {
+    return cameraRef.current.zoom;
+  }, []);
+
   const [userViewOverride, setUserViewOverride] = React.useState<"canvas" | "stack" | null>(
     null
   );
@@ -654,7 +677,7 @@ export function NoteCanvas({
     if (!el || !canNavigateCanvas) return;
 
     const handleWheel = (event: WheelEvent) => {
-      if (shouldDeferWheelToTextarea(event)) return;
+      if (shouldDeferWheelToNoteScrollable(event, el)) return;
       event.preventDefault();
       if (gestureOwnerRef.current.kind === "note") return;
 
@@ -1360,8 +1383,9 @@ export function NoteCanvas({
       if (intersectsViewport) return;
     }
 
-    const width = noteArticle.offsetWidth || NOTE_CARD_WIDTH;
-    const height = noteArticle.offsetHeight || NOTE_CARD_ESTIMATED_HEIGHT;
+    const effectiveSize = getEffectiveNoteSize(note);
+    const width = noteArticle.offsetWidth || effectiveSize.width;
+    const height = noteArticle.offsetHeight || effectiveSize.height;
     const currentViewport = viewportSizeRef.current;
 
     setCamera((prev) =>
@@ -1402,8 +1426,12 @@ export function NoteCanvas({
     const noteEl = viewportRef.current?.querySelector<HTMLElement>(
       `article[data-note-id="${noteId}"]`
     );
-    const width = noteEl?.offsetWidth || NOTE_CARD_WIDTH;
-    const height = noteEl?.offsetHeight || NOTE_CARD_ESTIMATED_HEIGHT;
+    const noteRecord = snapshot.notes.find((r) => r.note.id === noteId);
+    const fallbackSize = noteRecord
+      ? getEffectiveNoteSize(noteRecord.note)
+      : { width: NOTE_CARD_WIDTH, height: NOTE_CARD_ESTIMATED_HEIGHT };
+    const width = noteEl?.offsetWidth || fallbackSize.width;
+    const height = noteEl?.offsetHeight || fallbackSize.height;
     const centered = clampNoteToWorldBounds(
       WORLD_CENTER_X - width / 2,
       WORLD_CENTER_Y - height / 2,
@@ -2144,6 +2172,7 @@ export function NoteCanvas({
                 onClaimNoteGesture={claimNoteGesture}
                 onReleaseNoteGesture={releaseNoteGesture}
                 isBackgroundGestureActive={isBackgroundGestureActive}
+                getCanvasZoom={getCanvasZoom}
                 workspaceTags={workspaceTags}
                 activeFilterTags={parsedSearch.tags}
                 onTagClick={handleTagClick}
@@ -2519,6 +2548,48 @@ export function NoteCanvas({
                     ? "Edit checklist…"
                     : "Add checklist…"}
                 </ContextMenuItem>
+                <ContextMenuItem
+                  disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                  onClick={() => {
+                    const targetNote = contextMenuNoteRecord.note;
+                    if (!targetNote.isMinimized) {
+                      draftFlushMapRef.current.get(targetNote.id)?.();
+                      onUpdateNote(targetNote.id, { isMinimized: true });
+                    } else {
+                      onUpdateNote(
+                        targetNote.id,
+                        getExpandNotePatch(targetNote)
+                      );
+                    }
+                  }}
+                >
+                  {contextMenuNoteRecord.note.isMinimized ? (
+                    <>
+                      <Square className="size-3" />
+                      Expand note
+                    </>
+                  ) : (
+                    <>
+                      <Minus className="size-3.5" />
+                      Minimize note
+                    </>
+                  )}
+                </ContextMenuItem>
+                {(contextMenuNoteRecord.note.width !== null ||
+                  contextMenuNoteRecord.note.height !== null) && (
+                  <ContextMenuItem
+                    disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
+                    onClick={() =>
+                      onUpdateNote(contextMenuNoteRecord.note.id, {
+                        width: null,
+                        height: null,
+                      })
+                    }
+                  >
+                    <RotateCcw className="size-3.5" />
+                    Reset size
+                  </ContextMenuItem>
+                )}
                 <ContextMenuItem
                   disabled={contextMenuNoteRecord.deleteStatus === "deleting"}
                   onClick={() => onBringToFront(contextMenuNoteRecord.note.id)}

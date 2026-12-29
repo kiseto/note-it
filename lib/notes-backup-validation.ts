@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { checklistsEqual, NOTE_LIMITS, NOTE_STATUSES, type NoteDTO } from "./contracts/notes";
+import { checklistsEqual, NOTE_DEFAULTS, NOTE_LIMITS, NOTE_STATUSES, type NoteDTO } from "./contracts/notes";
 import {
   NOTES_BACKUP_FORMAT,
   NOTES_BACKUP_MAX_BYTES,
@@ -9,7 +9,7 @@ import {
   NotesBackupError,
   type NotesBackupPreview,
   type NotesBackupRestoreResult,
-  type NotesBackupV3,
+  type NotesBackupV4,
 } from "./contracts/notes-backup";
 import { noteId, storedNoteShape } from "./contracts/notes-validation";
 
@@ -51,30 +51,39 @@ const backupNoteFields = z.strictObject({
 });
 const priorityRequiresStatus = ({ status, priority }: Pick<NoteDTO, "status" | "priority">) =>
   status !== null || priority === null;
-const backupNoteV3 = backupNoteFields.refine(priorityRequiresStatus);
-const legacyBackupNote = backupNoteFields.omit({ checklist: true });
-const backupNoteV2 = legacyBackupNote.refine(priorityRequiresStatus)
-  .transform((note): NoteDTO => ({ ...note, checklist: [] }));
+const cardSizeDefaults = {
+  width: NOTE_DEFAULTS.width,
+  height: NOTE_DEFAULTS.height,
+  isMinimized: NOTE_DEFAULTS.isMinimized,
+};
+const backupNoteV4 = backupNoteFields.refine(priorityRequiresStatus);
+const legacyBackupNote = backupNoteFields.omit({ width: true, height: true, isMinimized: true });
+const backupNoteV3 = legacyBackupNote.refine(priorityRequiresStatus)
+  .transform((note): NoteDTO => ({ ...note, ...cardSizeDefaults }));
+const backupNoteV2 = legacyBackupNote.omit({ checklist: true }).refine(priorityRequiresStatus)
+  .transform((note): NoteDTO => ({ ...note, checklist: [], ...cardSizeDefaults }));
 const backupNoteV1 = legacyBackupNote
-  .omit({ priority: true, date: true })
+  .omit({ priority: true, date: true, checklist: true })
   .extend({ status: z.enum(NOTE_STATUSES) })
-  .transform((note): NoteDTO => ({ ...note, priority: null, date: null, checklist: [] }));
+  .transform((note): NoteDTO => ({ ...note, priority: null, date: null, checklist: [], ...cardSizeDefaults }));
+const backupNoteSchemas = { 1: backupNoteV1, 2: backupNoteV2, 3: backupNoteV3, 4: backupNoteV4 };
 const documentHeader = z.strictObject({
   format: z.literal(NOTES_BACKUP_FORMAT),
   version: z.int(),
   notes: z.unknown(),
 });
 
-function validatedDocument(value: unknown, isExport = false): NotesBackupV3 {
+function validatedDocument(value: unknown, isExport = false): NotesBackupV4 {
   const header = documentHeader.safeParse(value);
   if (!header.success) throw invalidBackup();
   const { version, notes: records } = header.data;
-  if (!NOTES_BACKUP_SUPPORTED_VERSIONS.some((supported) => supported === version) ||
+  const supportedVersion = NOTES_BACKUP_SUPPORTED_VERSIONS.find((supported) => supported === version);
+  if (supportedVersion === undefined ||
       (isExport && version !== NOTES_BACKUP_VERSION)) {
     throw new NotesBackupError("UNSUPPORTED_VERSION", "This backup version is not supported.");
   }
   if (!Array.isArray(records)) throw invalidBackup();
-  const recordSchema = version === 1 ? backupNoteV1 : version === 2 ? backupNoteV2 : backupNoteV3;
+  const recordSchema = backupNoteSchemas[supportedVersion];
 
   const notes: NoteDTO[] = [];
   const ids = new Set<string>();
@@ -108,7 +117,7 @@ export function assertBackupSize(size: number) {
   }
 }
 
-export function parseBackupBytes(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>): NotesBackupV3 {
+export function parseBackupBytes(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>): NotesBackupV4 {
   assertBackupSize(bytes.byteLength);
   let value: unknown;
   try {
@@ -123,7 +132,7 @@ function compareStack(a: NoteDTO, b: NoteDTO): number {
   return a.zIndex - b.zIndex || a.id.localeCompare(b.id);
 }
 
-export function validateBackupExport(value: unknown): NotesBackupV3 {
+export function validateBackupExport(value: unknown): NotesBackupV4 {
   const backup = validatedDocument(value, true);
   if (backup.notes.some((note, index, notes) => index > 0 && compareStack(notes[index - 1], note) > 0)) {
     throw invalidBackup();
@@ -132,7 +141,7 @@ export function validateBackupExport(value: unknown): NotesBackupV3 {
   return backup;
 }
 
-export function makeBackupExport(rows: NoteDTO[]): NotesBackupV3 {
+export function makeBackupExport(rows: NoteDTO[]): NotesBackupV4 {
   try {
     return validateBackupExport({
       format: NOTES_BACKUP_FORMAT,
@@ -145,7 +154,7 @@ export function makeBackupExport(rows: NoteDTO[]): NotesBackupV3 {
   }
 }
 
-const persistedFields = Object.keys(legacyBackupNote.shape) as (keyof Omit<NoteDTO, "checklist">)[];
+const persistedFields = Object.keys(backupNoteFields.omit({ checklist: true }).shape) as (keyof Omit<NoteDTO, "checklist">)[];
 
 export function analyzeBackup(incoming: NoteDTO[], existing: NoteDTO[], retired: ReadonlySet<string>) {
   const byId = new Map(existing.map((note) => [note.id.toLowerCase(), note]));
@@ -188,7 +197,7 @@ const restoreSchema = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("conflict"), preview: previewSchema }),
 ]);
 
-export function validateBackupPreview(value: unknown, backup: NotesBackupV3): NotesBackupPreview {
+export function validateBackupPreview(value: unknown, backup: NotesBackupV4): NotesBackupPreview {
   const preview = previewSchema.parse(value);
   if (preview.total !== backup.notes.length ||
       preview.added + preview.unchanged + preview.conflicts.length !== preview.total) {
@@ -206,7 +215,7 @@ export function validateBackupPreview(value: unknown, backup: NotesBackupV3): No
   return preview;
 }
 
-export function validateBackupRestore(value: unknown, backup: NotesBackupV3): NotesBackupRestoreResult {
+export function validateBackupRestore(value: unknown, backup: NotesBackupV4): NotesBackupRestoreResult {
   const result = restoreSchema.parse(value);
   if (result.status === "conflict") {
     if (result.preview.conflicts.length === 0) throw invalidBackup();

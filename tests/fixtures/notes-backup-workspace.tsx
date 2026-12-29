@@ -26,9 +26,13 @@ import {
   type NotesBackupPreview,
   type NotesBackupRestoreResult,
   type NotesBackupService,
-  type NotesBackupV3,
+  type NotesBackupV4,
 } from "@/lib/contracts/notes-backup";
-import { storedChecklist } from "@/lib/contracts/notes-validation";
+import {
+  noteHeight,
+  noteWidth,
+  storedChecklist,
+} from "@/lib/contracts/notes-validation";
 import {
   NotesStorageError,
   type NotesStorage,
@@ -125,6 +129,9 @@ function sameNote(a: NoteDTO, b: NoteDTO): boolean {
     a.priority === b.priority &&
     a.date === b.date &&
     checklistsEqual(a.checklist, b.checklist) &&
+    a.width === b.width &&
+    a.height === b.height &&
+    a.isMinimized === b.isMinimized &&
     a.x === b.x &&
     a.y === b.y &&
     a.zIndex === b.zIndex &&
@@ -137,7 +144,7 @@ function isOneOf<T extends string>(list: readonly T[], value: unknown): value is
   return typeof value === "string" && (list as readonly string[]).includes(value);
 }
 
-function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV3 {
+function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV4 {
   let parsed: unknown;
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -194,6 +201,9 @@ function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV3 {
     let priority: NotePriority | null;
     let date: string | null;
     let checklist: NoteChecklistItem[] = [];
+    let width: number | null = null;
+    let height: number | null = null;
+    let isMinimized = false;
 
     if (version === 1) {
       if (!isOneOf<NoteStatus>(NOTE_STATUSES, raw.status)) {
@@ -221,7 +231,7 @@ function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV3 {
           "Backup note cannot have priority without a task status."
         );
       }
-      if (version === 3) {
+      if (version >= 3) {
         const parsedChecklist = storedChecklist.safeParse(raw.checklist);
         if (!parsedChecklist.success) {
           throw new NotesBackupError(
@@ -230,6 +240,35 @@ function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV3 {
           );
         }
         checklist = cloneChecklist(parsedChecklist.data);
+      }
+      if (version >= 4) {
+        if (raw.width !== null) {
+          const parsedWidth = noteWidth.safeParse(raw.width);
+          if (!parsedWidth.success) {
+            throw new NotesBackupError(
+              "INVALID_BACKUP",
+              "Backup note has an invalid width."
+            );
+          }
+          width = parsedWidth.data;
+        }
+        if (raw.height !== null) {
+          const parsedHeight = noteHeight.safeParse(raw.height);
+          if (!parsedHeight.success) {
+            throw new NotesBackupError(
+              "INVALID_BACKUP",
+              "Backup note has an invalid height."
+            );
+          }
+          height = parsedHeight.data;
+        }
+        if (typeof raw.isMinimized !== "boolean") {
+          throw new NotesBackupError(
+            "INVALID_BACKUP",
+            "Backup note has an invalid minimized state."
+          );
+        }
+        isMinimized = raw.isMinimized;
       }
     }
 
@@ -254,6 +293,9 @@ function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV3 {
       priority,
       date,
       checklist,
+      width,
+      height,
+      isMinimized,
       x: raw.x,
       y: raw.y,
       zIndex: raw.zIndex,
@@ -272,7 +314,7 @@ function parseFixtureBackup(bytes: ArrayBuffer): NotesBackupV3 {
 function analyzeFixturePreview(
   stored: ReadonlyMap<string, NoteDTO>,
   retired: ReadonlySet<string>,
-  backup: NotesBackupV3
+  backup: NotesBackupV4
 ): { preview: NotesBackupPreview; toInsert: NoteDTO[] } {
   const storedByZ = new Map<number, NoteDTO>();
   for (const note of stored.values()) {
@@ -341,6 +383,9 @@ function createFixtureHarness() {
         priority: note.priority ?? null,
         date: note.date ?? null,
         checklist: cloneChecklist(note.checklist),
+        width: note.width ?? NOTE_DEFAULTS.width,
+        height: note.height ?? NOTE_DEFAULTS.height,
+        isMinimized: note.isMinimized ?? NOTE_DEFAULTS.isMinimized,
       });
       nextZ = Math.max(nextZ, note.zIndex + 1);
     }
@@ -458,6 +503,12 @@ function createFixtureHarness() {
         priority: payload.priority !== undefined ? payload.priority : NOTE_DEFAULTS.priority,
         date: payload.date !== undefined ? payload.date : NOTE_DEFAULTS.date,
         checklist: cloneChecklist(payload.checklist),
+        width: payload.width !== undefined ? payload.width : NOTE_DEFAULTS.width,
+        height: payload.height !== undefined ? payload.height : NOTE_DEFAULTS.height,
+        isMinimized:
+          payload.isMinimized !== undefined
+            ? payload.isMinimized
+            : NOTE_DEFAULTS.isMinimized,
         x: payload.x ?? NOTE_DEFAULTS.x,
         y: payload.y ?? NOTE_DEFAULTS.y,
         zIndex: nextZ++,
@@ -527,6 +578,11 @@ function createFixtureHarness() {
         priority: nextPriority,
         date: nextDate,
         checklist: nextChecklist,
+        ...(payload.width !== undefined ? { width: payload.width } : {}),
+        ...(payload.height !== undefined ? { height: payload.height } : {}),
+        ...(payload.isMinimized !== undefined
+          ? { isMinimized: payload.isMinimized }
+          : {}),
         ...(payload.x !== undefined && payload.y !== undefined
           ? { x: payload.x, y: payload.y }
           : {}),
@@ -646,6 +702,9 @@ function createFixtureHarness() {
           priority: note.priority ?? null,
           date: note.date ?? null,
           checklist: cloneChecklist(note.checklist),
+          width: note.width ?? NOTE_DEFAULTS.width,
+          height: note.height ?? NOTE_DEFAULTS.height,
+          isMinimized: note.isMinimized ?? NOTE_DEFAULTS.isMinimized,
         });
         nextZ = Math.max(nextZ, note.zIndex + 1);
       }
