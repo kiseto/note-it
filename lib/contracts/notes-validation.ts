@@ -15,6 +15,8 @@ const plainText = z.string().refine(
   "Enter valid text without null characters.",
 );
 const coordinate = z.number().int().min(NOTE_LIMITS.coordinateMin).max(NOTE_LIMITS.coordinateMax);
+export const noteWidth = z.number().int().min(NOTE_LIMITS.widthMin).max(NOTE_LIMITS.widthMax);
+export const noteHeight = z.number().int().min(NOTE_LIMITS.heightMin).max(NOTE_LIMITS.heightMax);
 export const noteDate = z.string().refine(
   isValidNoteDate,
   "Enter a valid calendar date in YYYY-MM-DD format.",
@@ -61,6 +63,9 @@ const fields = z.strictObject({
   priority: z.enum(NOTE_PRIORITIES).nullable(),
   date: noteDate.nullable(),
   checklist: noteChecklist,
+  width: noteWidth.nullable(),
+  height: noteHeight.nullable(),
+  isMinimized: z.boolean(),
   x: coordinate,
   y: coordinate,
 });

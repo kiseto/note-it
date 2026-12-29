@@ -13,6 +13,10 @@ export const NOTE_LIMITS = {
   checklistItemLength: 200,
   coordinateMin: 0,
   coordinateMax: 4096,
+  widthMin: 220,
+  widthMax: 680,
+  heightMin: 160,
+  heightMax: 720,
 } as const;
 
 export interface NoteChecklistItem {
@@ -29,6 +33,9 @@ export const NOTE_DEFAULTS = {
   priority: null,
   date: null,
   checklist: [] as NoteChecklistItem[],
+  width: null,
+  height: null,
+  isMinimized: false,
   x: 0,
   y: 0,
 } as const;
@@ -83,6 +90,22 @@ export function clampCoordinate(value: number): number {
   return Math.min(NOTE_LIMITS.coordinateMax, Math.max(NOTE_LIMITS.coordinateMin, rounded));
 }
 
+export function clampNoteWidth(value: number): number {
+  if (!Number.isFinite(value)) {
+    return NOTE_LIMITS.widthMin;
+  }
+  const rounded = Math.round(value);
+  return Math.min(NOTE_LIMITS.widthMax, Math.max(NOTE_LIMITS.widthMin, rounded));
+}
+
+export function clampNoteHeight(value: number): number {
+  if (!Number.isFinite(value)) {
+    return NOTE_LIMITS.heightMin;
+  }
+  const rounded = Math.round(value);
+  return Math.min(NOTE_LIMITS.heightMax, Math.max(NOTE_LIMITS.heightMin, rounded));
+}
+
 interface NoteFields {
   title: string;
   content: string;
@@ -91,6 +114,9 @@ interface NoteFields {
   priority: NotePriority | null;
   date: string | null;
   checklist: NoteChecklistItem[];
+  width: number | null;
+  height: number | null;
+  isMinimized: boolean;
 }
 
 interface NotePosition {
